@@ -8,10 +8,11 @@ DIRS += [
     "data-leak-blocker",
     "formautofill",
     "ipp-activator",
-    "webcompat",
+    "movai",
+    "newtab",
     "pictureinpicture",
     "search-detection",
-    "newtab",
+    "webcompat",
 ]
 
 JAR_MANIFESTS += ["jar.mn"]

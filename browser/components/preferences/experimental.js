@@ -43,7 +43,7 @@ const gExperimentalPane = {
     this._firefoxLabs = await FirefoxLabs.create();
 
     const shouldHide = this._firefoxLabs.count === 0;
-    this._setCategoryVisibility(shouldHide);
+    this._setCategoryVisibility(true);
 
     if (shouldHide) {
       return;

@@ -188,6 +188,27 @@ var SidebarController = {
     );
 
     this.registerPrefSidebar(
+    "mov.features.sync_ui",
+    "viewTabsSidebar",
+    {
+      name: "syncedtabs",
+      elementId: "sidebar-switcher-tabs",
+      url: this.sidebarRevampEnabled
+        ? "chrome://browser/content/sidebar/sidebar-syncedtabs.html"
+        : "chrome://browser/content/syncedtabs/sidebar.xhtml",
+      menuId: "menu_tabsSidebar",
+      classAttribute: "sync-ui-item",
+      menuL10nId: "menu-view-synced-tabs-sidebar",
+      revampL10nId: "sidebar-menu-synced-tabs-label",
+      iconUrl: "chrome://browser/skin/synced-tabs.svg",
+      contextMenuId: this.sidebarRevampEnabled
+        ? "sidebar-synced-tabs-context-menu"
+        : undefined,
+      gleanClickEvent: Glean.sidebar.syncedTabsIconClick,
+      }
+    );
+
+    this.registerPrefSidebar(
       "browser.ml.pageAssist.enabled",
       "viewGenaiPageAssistSidebar",
       {
@@ -200,6 +221,23 @@ var SidebarController = {
         iconUrl: "chrome://browser/skin/reader-mode.svg",
       }
     );
+
+    this.registerPrefSidebar(
+      "mov.ai.enabled",
+      "viewMovAiSidebar",
+      {
+        name: "movai",
+        elementId: "sidebar-switcher-movai",
+        url: "chrome://browser/content/movai/sidebar.html",
+        menuId: "menu_movaiSidebar",
+        menuL10nId: "menu-view-movai",
+        revampL10nId: "sidebar-menu-movai-label",
+        iconUrl: "chrome://global/skin/icons/highlights.svg",
+        // optional: if you want a context menu hook like aichat:
+        toolContextMenuId: "movai",
+      }
+    );
+
 
     this.registerPrefSidebar(
       "browser.ml.smartAssist.enabled",

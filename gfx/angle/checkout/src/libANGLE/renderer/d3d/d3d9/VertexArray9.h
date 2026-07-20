@@ -47,8 +47,8 @@ inline angle::Result VertexArray9::syncState(const gl::Context *context,
     mCurrentStateSerial = renderer->generateSerial();
 
     // Clear the dirty bits in the back-end here.
-    memset(attribBits, 0, sizeof(gl::VertexArray::DirtyAttribBitsArray));
-    memset(bindingBits, 0, sizeof(gl::VertexArray::DirtyBindingBitsArray));
+    memset((void*)attribBits, 0, sizeof(gl::VertexArray::DirtyAttribBitsArray));
+    memset((void*)bindingBits, 0, sizeof(gl::VertexArray::DirtyBindingBitsArray));
 
     return angle::Result::Continue;
 }

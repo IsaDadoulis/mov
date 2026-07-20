@@ -1,0 +1,1 @@
+DIRS += ["xpi-build"]

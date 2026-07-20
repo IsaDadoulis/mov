@@ -78,7 +78,7 @@ input {
   --newtab-inner-box-shadow-color: rgba(0, 0, 0, 0.1);
   --newtab-section-card-box-shadow-color: rgba(58, 57, 68, 20%);
   --newtab-overlay-color: color-mix(in srgb, var(--newtab-background-color) 85%, transparent);
-  --border-radius-large: 16px;
+  --border-radius-large: 0px;
   --newtab-textbox-focus-boxshadow: 0 0 0 1px var(--newtab-primary-action-background), 0 0 0 4px rgba(var(--newtab-primary-action-background), 0.3);
   --newtab-button-secondary-color: inherit;
 }

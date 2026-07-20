@@ -16,12 +16,13 @@
 ## For further details, consult:
 ## https://mozilla-l10n.github.io/styleguides/mozilla_general/#brands-copyright-and-trademark
 
--brand-shorter-name = Nightly
--brand-short-name = Nightly
--brand-shortcut-name = Nightly
--brand-full-name = Nightly
+-brand-shorter-name = Mov
+-brand-short-name = Mov
+-firefox-home-brand-name = { -brand-short-name } Start Page
+-brand-shortcut-name = Mov
+-brand-full-name = Mov
 # This brand name can be used in messages where the product name needs to
-# remain unchanged across different versions (Nightly, Beta, etc.).
--brand-product-name = Firefox
--vendor-short-name = Mozilla
+# remain unchanged across different versions (Mov, Beta, etc.).
+-brand-product-name = Mov
+-vendor-short-name = Mountain Bird
 trademarkInfo = { " " }

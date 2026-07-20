@@ -3,20 +3,20 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 toolbar-button-firefox-view-2 =
-  .label = { -firefoxview-brand-name }
+  .label = Mov
   .tooltiptext = View recent browsing across windows and devices
 
 menu-tools-firefox-view =
-  .label = { -firefoxview-brand-name }
+  .label = Mov
   .accesskey = F
 
-firefoxview-page-title = { -firefoxview-brand-name }
+firefoxview-page-title = Mov
 
 firefoxview-page-heading =
-  .heading = { -firefoxview-brand-name }
+  .heading = Mov
 
 firefoxview-page-label =
-  .label = { -firefoxview-brand-name }
+  .label = Mov
 
 # Used instead of the localized relative time when a timestamp is within a minute or so of now
 firefoxview-just-now-timestamp = Just now
