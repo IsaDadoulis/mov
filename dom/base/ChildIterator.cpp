@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -9,7 +7,6 @@
 #include "mozilla/dom/Document.h"
 #include "mozilla/dom/HTMLSlotElement.h"
 #include "mozilla/dom/ShadowRoot.h"
-#include "nsCSSAnonBoxes.h"
 #include "nsContentUtils.h"
 #include "nsIAnonymousContentCreator.h"
 #include "nsIFrame.h"
@@ -60,10 +57,13 @@ Maybe<uint32_t> FlattenedChildIterator::GetIndexOf(
     const nsINode* aParent, const nsINode* aPossibleChild) {
   if (const auto* element = Element::FromNode(aParent)) {
     if (const auto* slot = HTMLSlotElement::FromNode(element)) {
-      const auto& assignedNodes = slot->AssignedNodes();
-      if (!assignedNodes.IsEmpty()) {
-        auto index = assignedNodes.IndexOf(aPossibleChild);
-        return index == assignedNodes.NoIndex ? Nothing() : Some(index);
+      const Span assigned = slot->AssignedNodes();
+      if (!assigned.IsEmpty()) {
+        auto index = assigned.IndexOf(aPossibleChild);
+        if (index == assigned.npos) {
+          return Nothing();
+        }
+        return Some(index);
       }
     } else if (auto* shadowRoot = element->GetShadowRoot()) {
       return shadowRoot->ComputeIndexOf(aPossibleChild);
@@ -75,8 +75,7 @@ Maybe<uint32_t> FlattenedChildIterator::GetIndexOf(
 nsIContent* FlattenedChildIterator::GetNextChild() {
   // If we're already in the inserted-children array, look there first
   if (mParentAsSlot) {
-    const nsTArray<RefPtr<nsINode>>& assignedNodes =
-        mParentAsSlot->AssignedNodes();
+    const Span assignedNodes = mParentAsSlot->AssignedNodes();
     if (mIsFirst) {
       mIsFirst = false;
       MOZ_ASSERT(mIndexInInserted == 0);
@@ -135,8 +134,7 @@ nsIContent* FlattenedChildIterator::GetPreviousChild() {
     return nullptr;
   }
   if (mParentAsSlot) {
-    const nsTArray<RefPtr<nsINode>>& assignedNodes =
-        mParentAsSlot->AssignedNodes();
+    const Span assignedNodes = mParentAsSlot->AssignedNodes();
     MOZ_ASSERT(mIndexInInserted <= assignedNodes.Length());
     if (mIndexInInserted == 0) {
       mIsFirst = true;
@@ -171,6 +169,13 @@ nsIContent* AllChildrenIterator::Get() const {
       return marker;
     }
 
+    case Phase::AtCheckmarkKid: {
+      Element* checkmark = nsLayoutUtils::GetCheckmarkPseudo(Parent());
+      MOZ_ASSERT(checkmark,
+                 "No content checkmark frame at AtCheckmarkKid phase");
+      return checkmark;
+    }
+
     case Phase::AtBeforeKid: {
       Element* before = nsLayoutUtils::GetBeforePseudo(Parent());
       MOZ_ASSERT(before, "No content before frame at AtBeforeKid phase");
@@ -187,6 +192,13 @@ nsIContent* AllChildrenIterator::Get() const {
       Element* after = nsLayoutUtils::GetAfterPseudo(Parent());
       MOZ_ASSERT(after, "No content after frame at AtAfterKid phase");
       return after;
+    }
+
+    case Phase::AtPickerIconKid: {
+      Element* pickerIcon = nsLayoutUtils::GetPickerIconPseudo(Parent());
+      MOZ_ASSERT(pickerIcon,
+                 "No content picker-icon frame at AtPickerIconKid phase");
+      return pickerIcon;
     }
 
     default:
@@ -229,6 +241,13 @@ nsIContent* AllChildrenIterator::GetNextChild() {
       }
       [[fallthrough]];
     case Phase::AtMarkerKid:
+      if (Element* checkmarkContent =
+              nsLayoutUtils::GetCheckmarkPseudo(Parent())) {
+        mPhase = Phase::AtCheckmarkKid;
+        return checkmarkContent;
+      }
+      [[fallthrough]];
+    case Phase::AtCheckmarkKid:
       if (Element* beforeContent = nsLayoutUtils::GetBeforePseudo(Parent())) {
         mPhase = Phase::AtBeforeKid;
         return beforeContent;
@@ -262,6 +281,12 @@ nsIContent* AllChildrenIterator::GetNextChild() {
       }
       [[fallthrough]];
     case Phase::AtAfterKid:
+      if (Element* pickerIcon = nsLayoutUtils::GetPickerIconPseudo(Parent())) {
+        mPhase = Phase::AtPickerIconKid;
+        return pickerIcon;
+      }
+      [[fallthrough]];
+    case Phase::AtPickerIconKid:
     case Phase::AtEnd:
       break;
   }
@@ -273,6 +298,12 @@ nsIContent* AllChildrenIterator::GetNextChild() {
 nsIContent* AllChildrenIterator::GetPreviousChild() {
   switch (mPhase) {
     case Phase::AtEnd:
+      if (Element* pickerIcon = nsLayoutUtils::GetPickerIconPseudo(Parent())) {
+        mPhase = Phase::AtPickerIconKid;
+        return pickerIcon;
+      }
+      [[fallthrough]];
+    case Phase::AtPickerIconKid:
       if (Element* afterContent = nsLayoutUtils::GetAfterPseudo(Parent())) {
         mPhase = Phase::AtAfterKid;
         return afterContent;
@@ -305,6 +336,13 @@ nsIContent* AllChildrenIterator::GetPreviousChild() {
       }
       [[fallthrough]];
     case Phase::AtBeforeKid:
+      if (Element* checkmarkContent =
+              nsLayoutUtils::GetCheckmarkPseudo(Parent())) {
+        mPhase = Phase::AtCheckmarkKid;
+        return checkmarkContent;
+      }
+      [[fallthrough]];
+    case Phase::AtCheckmarkKid:
       if (Element* markerContent = nsLayoutUtils::GetMarkerPseudo(Parent())) {
         mPhase = Phase::AtMarkerKid;
         return markerContent;

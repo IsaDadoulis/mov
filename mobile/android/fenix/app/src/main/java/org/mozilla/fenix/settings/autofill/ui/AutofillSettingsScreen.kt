@@ -18,21 +18,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
-import mozilla.components.compose.base.annotation.FlexibleWindowLightDarkPreview
+import mozilla.components.compose.base.annotation.FlexibleWindowPreview
 import mozilla.components.compose.base.button.IconButton
 import mozilla.components.concept.storage.Address
 import mozilla.components.concept.storage.CreditCard
-import mozilla.components.lib.state.ext.observeAsState
 import mozilla.components.service.fxa.manager.FxaAccountManager
 import org.mozilla.fenix.R
 import org.mozilla.fenix.compose.list.IconListItem
@@ -44,7 +42,8 @@ import org.mozilla.fenix.debugsettings.addresses.FakeCreditCardsAddressesStorage
 import org.mozilla.fenix.debugsettings.addresses.FakeCreditCardsAddressesStorage.Companion.toCreditCard
 import org.mozilla.fenix.debugsettings.addresses.generateFakeAddressForLangTag
 import org.mozilla.fenix.theme.FirefoxTheme
-import org.mozilla.fenix.theme.Theme
+import org.mozilla.fenix.theme.ThemedValue
+import org.mozilla.fenix.theme.ThemedValueProvider
 import mozilla.components.ui.icons.R as iconsR
 
 @Composable
@@ -137,7 +136,7 @@ private fun AutofillSettingsAddressSection(
     store: AutofillSettingsStore,
     isAddressSyncEnabled: Boolean,
 ) {
-    val state by store.observeAsState(store.state) { it }
+    val state by store.stateFlow.collectAsState()
 
     SettingsSectionHeader(
         text = stringResource(id = R.string.preferences_addresses),
@@ -150,6 +149,7 @@ private fun AutofillSettingsAddressSection(
         label = stringResource(id = R.string.preferences_addresses_save_and_autofill_addresses_2),
         checked = state.saveFillAddresses,
         description = stringResource(id = R.string.preferences_addresses_save_and_autofill_addresses_summary_2),
+        maxDescriptionLines = Int.MAX_VALUE,
         showSwitchAfter = true,
         onClick = { store.dispatch(ChangeAddressSaveFillPreference(!state.saveFillAddresses)) },
     )
@@ -191,7 +191,7 @@ private fun AutofillSettingsAddressSection(
 
 @Composable
 private fun AutofillSettingsCreditCardSection(store: AutofillSettingsStore) {
-    val state by store.observeAsState(store.state) { it }
+    val state by store.stateFlow.collectAsState()
 
     SettingsSectionHeader(
         text = stringResource(id = R.string.preferences_credit_cards_2),
@@ -207,6 +207,7 @@ private fun AutofillSettingsCreditCardSection(store: AutofillSettingsStore) {
             id = R.string.preferences_credit_cards_save_and_autofill_cards_summary_2,
             stringResource(id = R.string.app_name),
         ),
+        maxDescriptionLines = Int.MAX_VALUE,
         showSwitchAfter = true,
     ) {
         store.dispatch(ChangeCardSaveFillPreference(!state.saveFillCards))
@@ -252,59 +253,38 @@ private data class AutofillSettingsScreenPreviewState(
     val accountAuthState: AccountAuthState = AccountAuthState.LoggedOut,
 )
 
-private class AutofillSettingsScreenPreviewProvider : PreviewParameterProvider<AutofillSettingsScreenPreviewState> {
-    override val values = sequenceOf(
-        AutofillSettingsScreenPreviewState(),
-        AutofillSettingsScreenPreviewState(
-            addresses = listOf(
-                "en-CA".generateFakeAddressForLangTag().toAddress(),
+private class AutofillSettingsScreenPreviewProvider :
+    ThemedValueProvider<AutofillSettingsScreenPreviewState>(
+        sequenceOf(
+            AutofillSettingsScreenPreviewState(),
+            AutofillSettingsScreenPreviewState(
+                addresses = listOf(
+                    "en-CA".generateFakeAddressForLangTag().toAddress(),
+                ),
+                creditCards = listOf(generateCreditCard().toCreditCard()),
             ),
-            creditCards = listOf(generateCreditCard().toCreditCard()),
-        ),
-        AutofillSettingsScreenPreviewState(
-            accountAuthState = AccountAuthState.Authenticated,
+            AutofillSettingsScreenPreviewState(
+                accountAuthState = AccountAuthState.Authenticated,
+            ),
         ),
     )
-}
 
 @Composable
-@FlexibleWindowLightDarkPreview
+@FlexibleWindowPreview
 private fun AutofillSettingsScreenPreview(
-    @PreviewParameter(AutofillSettingsScreenPreviewProvider::class) param: AutofillSettingsScreenPreviewState,
+    @PreviewParameter(AutofillSettingsScreenPreviewProvider::class)
+    state: ThemedValue<AutofillSettingsScreenPreviewState>,
 ) {
     val store = { _: NavHostController ->
         AutofillSettingsStore(
             initialState = AutofillSettingsState.default.copy(
-                addresses = param.addresses,
-                creditCards = param.creditCards,
-                accountAuthState = param.accountAuthState,
+                addresses = state.value.addresses,
+                creditCards = state.value.creditCards,
+                accountAuthState = state.value.accountAuthState,
             ),
         )
     }
-    FirefoxTheme {
-        AutofillSettingsScreen(
-            buildStore = store,
-            accountManager = null,
-            isAddressSyncEnabled = true,
-        )
-    }
-}
-
-@Composable
-@Preview
-private fun AutofillSettingsScreenPrivatePreview(
-    @PreviewParameter(AutofillSettingsScreenPreviewProvider::class) param: AutofillSettingsScreenPreviewState,
-) {
-    val store = { _: NavHostController ->
-        AutofillSettingsStore(
-            initialState = AutofillSettingsState.default.copy(
-                addresses = param.addresses,
-                creditCards = param.creditCards,
-                accountAuthState = param.accountAuthState,
-            ),
-        )
-    }
-    FirefoxTheme(theme = Theme.Private) {
+    FirefoxTheme(state.theme) {
         AutofillSettingsScreen(
             buildStore = store,
             accountManager = null,

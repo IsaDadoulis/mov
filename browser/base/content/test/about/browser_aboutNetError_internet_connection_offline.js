@@ -6,6 +6,7 @@
 async function checkErrorForInvalidUriLoad(l10nId) {
   let browser;
   let pageLoaded;
+  await setSecurityCertErrorsFeltPrivacyToFalse();
   await BrowserTestUtils.openNewForegroundTab(
     gBrowser,
     () => {
@@ -62,7 +63,7 @@ async function checkErrorForInvalidUriLoad_feltPrivacyToTrue(l10nId) {
     );
 
     Assert.strictEqual(
-      netErrorCard.netErrorTitleText.dataset.l10nId,
+      netErrorCard.errorTitle.dataset.l10nId,
       expectedl10nId,
       "Correct error page title is set"
     );
@@ -79,9 +80,7 @@ registerCleanupFunction(function () {
 add_task(async function test_offline_mode() {
   Services.io.offline = true;
   await checkErrorForInvalidUriLoad("netOffline-title");
-  await checkErrorForInvalidUriLoad_feltPrivacyToTrue(
-    "fp-neterror-offline-body-title"
-  );
+  await checkErrorForInvalidUriLoad_feltPrivacyToTrue("netOffline-title");
 });
 
 add_task(async function test_internet_connection_offline() {

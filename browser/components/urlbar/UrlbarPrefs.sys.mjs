@@ -10,11 +10,13 @@
 
 import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
+import { TelemetryReportingPolicy } from "resource://gre/modules/TelemetryReportingPolicy.sys.mjs";
+
 const lazy = XPCOMUtils.declareLazy({
-  NimbusFeatures: "resource://nimbus/ExperimentAPI.sys.mjs",
-  UrlbarUtils: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
   CustomizableUI:
     "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
+  NimbusFeatures: "resource://nimbus/ExperimentAPI.sys.mjs",
+  UrlbarUtils: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
 });
 
 const PREF_URLBAR_BRANCH = "browser.urlbar.";
@@ -40,6 +42,10 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // Feature gate pref for addon suggestions in the urlbar.
   ["addons.featureGate", false],
 
+  // The minimum prefix length of an addons keyword the user must type to
+  // trigger the suggestion.
+  ["addons.minKeywordLength", 0],
+
   // The number of times the user has clicked the "Show less frequently" command
   // for addon suggestions.
   ["addons.showLessFrequentlyCount", 0],
@@ -47,18 +53,37 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // Feature gate pref for AMP suggestions in the urlbar.
   ["amp.featureGate", false],
 
+  // The minimum prefix length of an AMP keyword the user must type to trigger
+  // the suggestion.
+  ["amp.minKeywordLength", 0],
+
+  // The number of times the user has clicked the "Show less frequently" command
+  // for AMP suggestions.
+  ["amp.showLessFrequentlyCount", 0],
+
   // "Autofill" is the name of the feature that automatically completes domains
   // and URLs that the user has visited as the user is typing them in the urlbar
   // textbox.  If false, autofill will be disabled.
   ["autoFill", true],
 
-  // Whether enabling adaptive history autofill. This pref is a fallback for the
-  // Nimbus variable `autoFillAdaptiveHistoryEnabled`.
+  // Whether enabling adaptive history autofill. The Nimbus variable
+  // `autoFillAdaptiveHistoryEnabled` writes to this pref via `setPref`.
   ["autoFill.adaptiveHistory.enabled", false],
 
+  // Duration in ms to block after backspace penalty. Default: 2 days.
+  ["autoFill.backspaceBlockDurationMs", 172800000],
+
+  // How many times the user must consecutively backspace away an autofill
+  // suggestion before we penalize and temporarily suppress it from autofilling.
+  // The result may still appear as a regular history result.
+  ["autoFill.backspaceThreshold", 3],
+
+  // Duration in ms to block an origin/URL after dismiss. Default: 7 days.
+  ["autoFill.dismissalBlockDurationMs", 604800000],
+
   // Minimum char length of the user's search string to enable adaptive history
-  // autofill. This pref is a fallback for the Nimbus variable
-  // `autoFillAdaptiveHistoryMinCharsThreshold`.
+  // autofill. The Nimbus variable `autoFillAdaptiveHistoryMinCharsThreshold`
+  // writes to this pref via `setPref`.
   ["autoFill.adaptiveHistory.minCharsThreshold", 0],
 
   // Threshold for use count of input history that we handle as adaptive history
@@ -67,11 +92,6 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // 30 days since user input it as the default.
   ["autoFill.adaptiveHistory.useCountThreshold", [0.47, "float"]],
 
-  // Affects the frecency threshold of the autofill algorithm.  The threshold is
-  // the mean of all origin frecencies plus one standard deviation multiplied by
-  // this value.  See UrlbarProviderPlaces.
-  ["autoFill.stddevMultiplier", [0.0, "float"]],
-
   // Feature gate pref for clipboard suggestions in the urlbar.
   ["clipboard.featureGate", false],
 
@@ -79,6 +99,9 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // This feature gate exists just as an emergency rollback in case of
   // unexpected issues in Release. We normally want this behavior.
   ["closeOtherPanelsOnOpen", true],
+
+  // Feature gate pref for context menu on the urlbar.
+  ["contextMenu.featureGate", false],
 
   // Whether to show a link for using the search functionality provided by the
   // active view if the the view utilizes OpenSearch.
@@ -161,6 +184,12 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // future.
   ["groupLabels.enabled", true],
 
+  // Whether semantic history results are placed in their own result group that
+  // fills only the space left after the other (non-semantic) result groups, so
+  // semantic results never evict them. When false, semantic results share the
+  // general group with plain history results.
+  ["suggest.semanticHistory.separateGroup", false],
+
   // Feature gate pref for important-dates suggestions in the urlbar.
   ["importantDates.featureGate", false],
 
@@ -201,11 +230,25 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // Feature gate pref for mdn suggestions in the urlbar.
   ["mdn.featureGate", true],
 
+  // The minimum prefix length of a mdn keyword the user must type to trigger
+  // the suggestion.
+  ["mdn.minKeywordLength", 0],
+
+  // If defined and non-zero, this is the maximum number of times the user
+  // will be able to click the "Show less frequently" command for mdn
+  // suggestions. If undefined or zero, the user will be able to click the
+  // command without any limit.
+  ["mdn.showLessFrequentlyCap", 0],
+
+  // The number of times the user has clicked the "Show less frequently" command
+  // for mdn suggestions.
+  ["mdn.showLessFrequentlyCount", 0],
+
   // Comma-separated list of client variants to send to Merino
   ["merino.clientVariants", ""],
 
   // The Merino endpoint URL, not including parameters.
-  ["merino.endpointURL", "https://merino.services.mozilla.com/api/v1/suggest"],
+  ["merino.endpointURL", ""],
 
   // OHTTP config URL for Merino requests.
   ["merino.ohttpConfigURL", ""],
@@ -217,7 +260,11 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   ["merino.providers", ""],
 
   // Timeout for Merino fetches (ms).
-  ["merino.timeoutMs", 200],
+  ["merino.timeoutMs", 500],
+
+  // Merino endpoint prefs to be used for weather widgets
+  ["merino.weather.reportEndpointURL", ""],
+  ["merino.weather.hourlyEndpointURL", ""],
 
   // Set default NER threshold value of 0.5
   ["nerThreshold", [0.5, "float"]],
@@ -225,11 +272,6 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // Whether addresses and search results typed into the address bar
   // should be opened in new tabs by default.
   ["openintab", false],
-
-  // Once Perplexity has entered search mode at least once,
-  // we no longer show the Perplexity onboarding callout.
-  // This pref will be set to true when perplexity search mode is detected.
-  ["perplexity.hasBeenInSearchMode", false],
 
   // If disabled, QuickActions will not be included in either the default search
   // mode or the QuickActions search mode.
@@ -257,6 +299,10 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // a keyword at least this many characters long, it will be shown as a top
   // pick.
   ["quicksuggest.ampTopPickCharThreshold", 5],
+
+  // Whether or not use the Nova icon size for AMP suggestion.
+  // Otherwise, use standard rich-suggestion size.
+  ["quicksuggest.ampTopPickUseNovaIconSize", false],
 
   // Whether the Firefox Suggest data collection opt-in result is enabled.
   ["quicksuggest.contextualOptIn", false],
@@ -382,6 +428,9 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
 
   // Allow the result menu button to be reached with the Tab key.
   ["resultMenu.keyboardAccessible", true],
+
+  // Timeout in milliseconds before stale rows are removed from the view.
+  ["removeStaleRowsTimeout", 400],
 
   // Feature gate pref for rich suggestions being shown in the urlbar.
   ["richSuggestions.featureGate", true],
@@ -564,10 +613,6 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // active window.
   ["switchTabs.adoptIntoActiveWindow", false],
 
-  // Controls whether searching for open tabs returns tabs from any container
-  // or only from the current container.
-  ["switchTabs.searchAllContainers", true],
-
   // The minimum number of characters needed to match a tab group name.
   ["tabGroups.minSearchLength", 1],
 
@@ -604,6 +649,12 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // Enable the updated design combining the privacy and shield icon
   // and panels in the Urlbar.
   ["trustPanel.featureGate", false],
+
+  // Enable the banner warning the user of breached websites in the trust panel:
+  ["trustPanel.breachAlerts", false],
+
+  // Feature gate to show/hide the breach alerts setting in Preferences:
+  ["trustPanel.breachAlerts.featureGate", false],
 
   // Whether unit conversion is enabled.
   ["unitConversion.enabled", false],
@@ -674,16 +725,20 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
 // the array so that we can preserve blame.
 const PREF_URLBAR_DEFAULTS_MAP = new Map(PREF_URLBAR_DEFAULTS);
 
-const PREF_OTHER_DEFAULTS = new Map([
+const PREF_OTHER_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   ["browser.fixup.dns_first_for_single_words", false],
   ["browser.ml.enable", false],
+  ["browser.search.openintab", false],
   ["browser.search.suggest.enabled", true],
   ["browser.search.suggest.enabled.private", false],
-  ["browser.search.widget.new", false],
+  ["browser.search.widget.new", true],
   ["keyword.enabled", true],
   ["security.insecure_connection_text.enabled", true],
+  [TelemetryReportingPolicy.TOU_ACCEPTED_DATE_PREF, 0],
   ["ui.popup.disable_autohide", false],
 ]);
+
+const PREF_OTHER_DEFAULTS_MAP = new Map(PREF_OTHER_DEFAULTS);
 
 // Default values for Nimbus urlbar variables that do not have fallback prefs.
 // Variables with fallback prefs do not need to be defined here because their
@@ -716,7 +771,7 @@ const PREF_TYPES = new Map([
 ]);
 
 /**
- * Builds the standard result groups and returns the root group.  Result
+ * Builds the default result groups and returns the root group.  Result
  * groups determine the composition of results in the muxer, i.e., how they're
  * grouped and sorted.  Each group is an object that looks like this:
  *
@@ -752,8 +807,14 @@ const PREF_TYPES = new Map([
  * @param {object} options
  * @param {boolean} options.showSearchSuggestionsFirst
  *   If true, the suggestions group will come before the general group.
+ * @param {boolean} [options.separateSemanticGroup]
+ *   If true, semantic history results get their own group that fills only the
+ *   space left after the other general groups.
  */
-function makeResultGroups({ showSearchSuggestionsFirst }) {
+function makeDefaultResultGroups({
+  showSearchSuggestionsFirst,
+  separateSemanticGroup = false,
+}) {
   /**
    * @type {ResultGroup}
    */
@@ -785,6 +846,34 @@ function makeResultGroups({ showSearchSuggestionsFirst }) {
       },
     ],
   };
+
+  // When semantic history has its own group, split the general slot so that
+  // semantic history takes roughly 1 of every 10 of these results (9:1) and
+  // otherwise yields to general results, while filling the space when there
+  // are no general results. Nesting keeps the general group's weight relative
+  // to its siblings (remote tabs, about pages) unchanged.
+  let generalChild = separateSemanticGroup
+    ? {
+        flex: 2,
+        flexChildren: true,
+        children: [
+          {
+            flex: 9,
+            group: lazy.UrlbarUtils.RESULT_GROUP.GENERAL,
+            orderBy: "frecency",
+          },
+          {
+            flex: 1,
+            group: lazy.UrlbarUtils.RESULT_GROUP.SEMANTIC_HISTORY,
+            orderBy: "frecency",
+          },
+        ],
+      }
+    : {
+        flex: 2,
+        group: lazy.UrlbarUtils.RESULT_GROUP.GENERAL,
+        orderBy: "frecency",
+      };
 
   // Prepare the parent group for suggestions and general.
   let mainGroup = {
@@ -832,11 +921,7 @@ function makeResultGroups({ showSearchSuggestionsFirst }) {
                 flex: 1,
                 group: lazy.UrlbarUtils.RESULT_GROUP.REMOTE_TAB,
               },
-              {
-                flex: 2,
-                group: lazy.UrlbarUtils.RESULT_GROUP.GENERAL,
-                orderBy: "frecency",
-              },
+              generalChild,
               {
                 // We show relatively many about-page results because they're
                 // only added for queries starting with "about:".
@@ -867,6 +952,130 @@ function makeResultGroups({ showSearchSuggestionsFirst }) {
 }
 
 /**
+ * @param {object} options
+ * @param {boolean} options.showSearchSuggestionsFirst
+ *   If true, the suggestions group will come before the general group.
+ * @param {boolean} [options.separateSemanticGroup]
+ *   If true, semantic history results get their own group that fills only the
+ *   space left after the other general groups.
+ */
+function makeSmartBarGroups({
+  showSearchSuggestionsFirst,
+  separateSemanticGroup = false,
+}) {
+  // See makeDefaultResultGroups for the rationale of this 9:1 split.
+  let generalChild = separateSemanticGroup
+    ? {
+        flex: 2,
+        flexChildren: true,
+        children: [
+          {
+            flex: 9,
+            group: lazy.UrlbarUtils.RESULT_GROUP.GENERAL,
+            orderBy: "frecency",
+          },
+          {
+            flex: 1,
+            group: lazy.UrlbarUtils.RESULT_GROUP.SEMANTIC_HISTORY,
+            orderBy: "frecency",
+          },
+        ],
+      }
+    : {
+        flex: 2,
+        group: lazy.UrlbarUtils.RESULT_GROUP.GENERAL,
+        orderBy: "frecency",
+      };
+
+  let mainGroup = {
+    flexChildren: true,
+    children: [
+      // search suggestions
+      {
+        children: [
+          {
+            availableSpan: 2,
+            group: lazy.UrlbarUtils.RESULT_GROUP.AI,
+          },
+          {
+            flexChildren: true,
+            children: [
+              {
+                // If `maxHistoricalSearchSuggestions` == 0, the muxer forces
+                // `maxResultCount` to be zero and flex is ignored, per query.
+                flex: 2,
+                group: lazy.UrlbarUtils.RESULT_GROUP.FORM_HISTORY,
+              },
+              {
+                flex: 99,
+                group: lazy.UrlbarUtils.RESULT_GROUP.RECENT_SEARCH,
+              },
+              {
+                flex: 4,
+                group: lazy.UrlbarUtils.RESULT_GROUP.REMOTE_SUGGESTION,
+              },
+            ],
+          },
+          {
+            group: lazy.UrlbarUtils.RESULT_GROUP.TAIL_SUGGESTION,
+          },
+        ],
+      },
+      // general
+      {
+        group: lazy.UrlbarUtils.RESULT_GROUP.GENERAL_PARENT,
+        children: [
+          {
+            availableSpan: 3,
+            group: lazy.UrlbarUtils.RESULT_GROUP.INPUT_HISTORY,
+          },
+          {
+            flexChildren: true,
+            children: [
+              generalChild,
+              {
+                flex: 1,
+                group: lazy.UrlbarUtils.RESULT_GROUP.REMOTE_TAB,
+              },
+              {
+                // We show relatively many about-page results because they're
+                // only added for queries starting with "about:".
+                flex: 2,
+                group: lazy.UrlbarUtils.RESULT_GROUP.ABOUT_PAGES,
+              },
+            ],
+          },
+          {
+            group: lazy.UrlbarUtils.RESULT_GROUP.INPUT_HISTORY,
+          },
+        ],
+      },
+    ],
+  };
+  if (!showSearchSuggestionsFirst) {
+    mainGroup.children.reverse();
+  }
+  mainGroup.children[0].flex = 2;
+  mainGroup.children[1].flex = 1;
+  return {
+    children: [
+      // heuristic
+      {
+        maxResultCount: 1,
+        children: [
+          { group: lazy.UrlbarUtils.RESULT_GROUP.HEURISTIC_TEST },
+          { group: lazy.UrlbarUtils.RESULT_GROUP.HEURISTIC_AUTOFILL },
+          { group: lazy.UrlbarUtils.RESULT_GROUP.HEURISTIC_HISTORY_URL },
+          { group: lazy.UrlbarUtils.RESULT_GROUP.HEURISTIC_AI_CHAT },
+          { group: lazy.UrlbarUtils.RESULT_GROUP.HEURISTIC_FALLBACK },
+        ],
+      },
+      mainGroup,
+    ],
+  };
+}
+
+/**
  * Preferences class.  The exported object is a singleton instance.
  */
 class Preferences {
@@ -881,7 +1090,7 @@ class Preferences {
     ]);
 
     Services.prefs.addObserver(PREF_URLBAR_BRANCH, this, true);
-    for (let pref of PREF_OTHER_DEFAULTS.keys()) {
+    for (let pref of PREF_OTHER_DEFAULTS_MAP.keys()) {
       Services.prefs.addObserver(pref, this, true);
     }
     this._observerWeakRefs = [];
@@ -902,7 +1111,7 @@ class Preferences {
    * Returns the value for the preference with the given name.
    * For preferences in the "browser.urlbar."" branch, the passed-in name
    * should be relative to the branch. It's also possible to get prefs from the
-   * PREF_OTHER_DEFAULTS Map, specifying their full name.
+   * PREF_OTHER_DEFAULTS_MAP Map, specifying their full name.
    *
    * @param {string} pref
    *        The name of the preference to get.
@@ -921,7 +1130,7 @@ class Preferences {
    * Sets the value for the preference with the given name.
    * For preferences in the "browser.urlbar."" branch, the passed-in name
    * should be relative to the branch. It's also possible to set prefs from the
-   * PREF_OTHER_DEFAULTS Map, specifying their full name.
+   * PREF_OTHER_DEFAULTS_MAP Map, specifying their full name.
    *
    * @param {string} pref
    *        The name of the preference to set.
@@ -982,16 +1191,6 @@ class Preferences {
   }
 
   /**
-   * Builds the standard result groups.  See makeResultGroups.
-   *
-   * @param {object} options
-   *   See makeResultGroups.
-   */
-  makeResultGroups(options) {
-    return makeResultGroups(options);
-  }
-
-  /**
    * Gets a pref but allows the `scotchBonnet.enableOverride` pref to
    * short circuit them so one pref can be used to enable multiple
    * features.
@@ -1004,13 +1203,67 @@ class Preferences {
     return this.get("scotchBonnet.enableOverride") || this.get(pref);
   }
 
-  get resultGroups() {
-    if (!this.#resultGroups) {
-      this.#resultGroups = makeResultGroups({
-        showSearchSuggestionsFirst: this.get("showSearchSuggestionsFirst"),
-      });
+  #getShowSearchSuggestionsFirst(context) {
+    let showSearchSuggestionsFirst =
+      context.searchString ||
+      (!this.get("suggest.trending") && !this.get("suggest.recentsearches"));
+
+    let inSearchEngineMode = !!context.searchMode?.engineName;
+
+    // If we're in a case were search suggestions would be shown first, but not
+    // in search engine mode, then just use the user preference.
+    if (!inSearchEngineMode && showSearchSuggestionsFirst) {
+      showSearchSuggestionsFirst = this.get("showSearchSuggestionsFirst");
     }
-    return this.#resultGroups;
+    return showSearchSuggestionsFirst;
+  }
+
+  getResultGroups({ context }) {
+    // We try to cache result groups so we don't have to rebuild them each time.
+    // This key may be modified per each SAP, and will track the cached groups,
+    // any additionally used condition must be added to the key.
+    let key = context.sapName;
+    let separateSemanticGroup = this.get(
+      "suggest.semanticHistory.separateGroup"
+    );
+    key += separateSemanticGroup;
+    switch (context.sapName) {
+      case "urlbar": {
+        let showSearchSuggestionsFirst =
+          this.#getShowSearchSuggestionsFirst(context);
+        key += showSearchSuggestionsFirst;
+        return this.#getOrCacheResultGroups(key, () =>
+          makeDefaultResultGroups({
+            showSearchSuggestionsFirst,
+            separateSemanticGroup,
+          })
+        );
+      }
+      case "searchbar": {
+        // This is a temporary placeholder until searchbar gets its own config.
+        return this.#getOrCacheResultGroups(key, () =>
+          makeDefaultResultGroups({
+            showSearchSuggestionsFirst: true,
+            separateSemanticGroup,
+          })
+        );
+      }
+      case "smartbar": {
+        // This is a temporary placeholder until smartbar gets its own config.
+        let showSearchSuggestionsFirst =
+          this.#getShowSearchSuggestionsFirst(context);
+        key += showSearchSuggestionsFirst;
+        return this.#getOrCacheResultGroups(key, () =>
+          makeSmartBarGroups({
+            showSearchSuggestionsFirst,
+            separateSemanticGroup,
+          })
+        );
+      }
+      default: {
+        throw new Error(`Unknown SAP name: ${context.sapName}`);
+      }
+    }
   }
 
   /**
@@ -1057,7 +1310,10 @@ class Preferences {
    */
   observe(subject, topic, data) {
     let pref = data.replace(PREF_URLBAR_BRANCH, "");
-    if (!PREF_URLBAR_DEFAULTS_MAP.has(pref) && !PREF_OTHER_DEFAULTS.has(pref)) {
+    if (
+      !PREF_URLBAR_DEFAULTS_MAP.has(pref) &&
+      !PREF_OTHER_DEFAULTS_MAP.has(pref)
+    ) {
       return;
     }
     this.#notifyObservers("onPrefChanged", pref);
@@ -1079,7 +1335,8 @@ class Preferences {
         this._map.delete("autoFillAdaptiveHistoryUseCountThreshold");
         return;
       case "showSearchSuggestionsFirst":
-        this.#resultGroups = null;
+      case "suggest.semanticHistory.separateGroup":
+        this.#cachedResultGroups.clear();
         return;
     }
 
@@ -1221,7 +1478,7 @@ class Preferences {
     let defaultValue = PREF_URLBAR_DEFAULTS_MAP.get(pref);
     if (defaultValue === undefined) {
       branch = Services.prefs;
-      defaultValue = PREF_OTHER_DEFAULTS.get(pref);
+      defaultValue = PREF_OTHER_DEFAULTS_MAP.get(pref);
       if (defaultValue === undefined) {
         let nimbus = this._getNimbusDescriptor(pref);
         if (nimbus) {
@@ -1288,44 +1545,6 @@ class Preferences {
   }
 
   /**
-   * Initializes the showSearchSuggestionsFirst pref based on the matchGroups
-   * pref.  This function can be removed when the corresponding UI migration in
-   * BrowserGlue.sys.mjs is no longer needed.
-   */
-  initializeShowSearchSuggestionsFirstPref() {
-    let matchGroups = [];
-    let pref = Services.prefs.getCharPref("browser.urlbar.matchGroups", "");
-    try {
-      matchGroups = pref.split(",").map(v => {
-        let group = v.split(":");
-        return [group[0].trim().toLowerCase(), Number(group[1])];
-      });
-    } catch (ex) {}
-    let groupNames = matchGroups.map(group => group[0]);
-    let suggestionIndex = groupNames.indexOf("suggestion");
-    let generalIndex = groupNames.indexOf("general");
-    let showSearchSuggestionsFirst =
-      generalIndex < 0 ||
-      (suggestionIndex >= 0 && suggestionIndex < generalIndex);
-    let oldValue = Services.prefs.getBoolPref(
-      "browser.urlbar.showSearchSuggestionsFirst"
-    );
-    Services.prefs.setBoolPref(
-      "browser.urlbar.showSearchSuggestionsFirst",
-      showSearchSuggestionsFirst
-    );
-
-    // Pref observers aren't called when a pref is set to its current value, but
-    // we always want to set matchGroups to the appropriate default value via
-    // onPrefChanged, so call it now if necessary.  This is really only
-    // necessary for tests since the only time this function is called outside
-    // of tests is by a UI migration in BrowserGlue.
-    if (oldValue == showSearchSuggestionsFirst) {
-      this.onPrefChanged("showSearchSuggestionsFirst");
-    }
-  }
-
-  /**
    * Return whether or not persisted search terms is enabled.
    *
    * @returns {boolean} true: if enabled.
@@ -1336,6 +1555,20 @@ class Preferences {
       this.get("showSearchTerms.enabled") &&
       !lazy.CustomizableUI.getPlacementOfWidget("search-container")
     );
+  }
+
+  /**
+   * @type {Map<string, ResultGroup>}
+   * Result groups cached by search access point and params used to build them.
+   */
+  #cachedResultGroups = new Map();
+  #getOrCacheResultGroups(key, builder) {
+    let groups = this.#cachedResultGroups.get(key);
+    if (!groups) {
+      groups = builder();
+      this.#cachedResultGroups.set(key, groups);
+    }
+    return groups;
   }
 
   #notifyObservers(method, changed, ...rest) {
@@ -1356,8 +1589,6 @@ class Preferences {
       ++i;
     }
   }
-
-  #resultGroups = null;
 }
 
 export var UrlbarPrefs = new Preferences();

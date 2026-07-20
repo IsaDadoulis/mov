@@ -3,6 +3,7 @@ export const description = `Validation tests for uniformity analysis`;
 import { makeTestGroup } from '../../../../common/framework/test_group.js';
 import { keysOf } from '../../../../common/util/data_tables.js';
 import { unreachable } from '../../../../common/util/util.js';
+import { WGSLLanguageFeature } from '../../../capability_info.js';
 import { ShaderValidationTest } from '../shader_validation_test.js';
 
 import { Snippet, LoopCase, compileShouldSucceed } from './snippet.js';
@@ -110,6 +111,44 @@ function generateCondition(condition: string): string {
     }
     case 'storage_texture_rw': {
       return `textureLoad(rw_storage_texture, vec2()).x == 0`;
+    }
+    case 'control_case': {
+      return 'true';
+    }
+    case 'subgroupAdd':
+    case 'subgroupInclusiveAdd':
+    case 'subgroupExclusiveAdd':
+    case 'subgroupMul':
+    case 'subgroupInclusiveMul':
+    case 'subgroupExclusiveMul':
+    case 'subgroupMax':
+    case 'subgroupMin':
+    case 'subgroupAnd':
+    case 'subgroupOr':
+    case 'subgroupXor':
+    case 'subgroupBroadcastFirst':
+    case 'quadSwapX':
+    case 'quadSwapY':
+    case 'quadSwapDiagonal': {
+      return `${condition}(0) == 0`;
+    }
+    case 'subgroupAll':
+    case 'subgroupAny': {
+      return `${condition}(false)`;
+    }
+    case 'subgroupBallot': {
+      return `${condition}(false).x == 0`;
+    }
+    case 'subgroupElect': {
+      return `${condition}()`;
+    }
+    case 'subgroupBroadcast':
+    case 'subgroupShuffle':
+    case 'subgroupShuffleUp':
+    case 'subgroupShuffleDown':
+    case 'subgroupShuffleXor':
+    case 'quadBroadcast': {
+      return `${condition}(0, 0) == 0`;
     }
     default: {
       unreachable(`Unhandled condition`);
@@ -483,14 +522,9 @@ g.test('basics')
     );
   });
 
-const kSubgroupOps = [
-  'control_case',
+const kUniformSubgroupOps: readonly string[] = [
   'subgroupAdd',
-  'subgroupInclusiveAdd',
-  'subgroupExclusiveAdd',
   'subgroupMul',
-  'subgroupInclusiveMul',
-  'subgroupExclusiveMul',
   'subgroupMax',
   'subgroupMin',
   'subgroupAll',
@@ -499,9 +533,17 @@ const kSubgroupOps = [
   'subgroupOr',
   'subgroupXor',
   'subgroupBallot',
-  'subgroupElect',
   'subgroupBroadcast',
   'subgroupBroadcastFirst',
+] as const;
+
+const kSubgroupOps: readonly string[] = [
+  'control_case',
+  'subgroupInclusiveAdd',
+  'subgroupExclusiveAdd',
+  'subgroupInclusiveMul',
+  'subgroupExclusiveMul',
+  'subgroupElect',
   'subgroupShuffle',
   'subgroupShuffleUp',
   'subgroupShuffleDown',
@@ -510,6 +552,7 @@ const kSubgroupOps = [
   'quadSwapX',
   'quadSwapY',
   'quadSwapDiagonal',
+  ...kUniformSubgroupOps,
 ] as const;
 
 g.test('basics,subgroups')
@@ -573,6 +616,34 @@ g.test('basics,subgroups')
         requires_uniformity: !t.params.op.startsWith('control_case'),
         condition_is_uniform: t.params.expectation,
         verdict: snippet.verdict,
+      }),
+      code
+    );
+  });
+
+g.test('uniform_subgroup_ops')
+  .desc(`Test subgroup operations that are uniform with subgroup uniformity.`)
+  .params(u => u.combine('op', kSubgroupOps).combine('scope', ['workgroup', 'subgroup'] as const))
+  .fn(t => {
+    const test_code =
+      t.params.scope === 'workgroup' ? 'workgroupBarrier();' : '_ = subgroupAny(true);';
+    const code = `
+enable subgroups;
+fn foo() {
+  if ${generateCondition(t.params.op)} {
+    ${test_code}
+  }
+}`;
+
+    const is_uniform =
+      kUniformSubgroupOps.includes(t.params.op) &&
+      t.hasLanguageFeature('subgroup_uniformity') &&
+      t.params.scope === 'subgroup';
+    t.expectCompileResult(
+      compileShouldSucceed({
+        requires_uniformity: !t.params.op.startsWith('control_case'),
+        condition_is_uniform: is_uniform,
+        verdict: 'sensitive',
       }),
       code
     );
@@ -715,10 +786,18 @@ const kComputeBuiltinValues = [
 
 g.test('compute_builtin_values')
   .desc(`Test uniformity of compute built-in values`)
-  .params(u => u.combineWithParams(kComputeBuiltinValues).beginSubcases())
+  .params(u =>
+    u
+      .combineWithParams(kComputeBuiltinValues)
+      .beginSubcases()
+      .combine('scope', ['workgroup', 'subgroup'] as const)
+  )
   .beforeAllSubcases(t => {
     if (t.params.builtin === `subgroup_id` || t.params.builtin === `num_subgroups`) {
       t.skipIfLanguageFeatureNotSupported('subgroup_id');
+    }
+    if (t.params.scope === 'subgroup') {
+      t.skipIfLanguageFeatureNotSupported('subgroup_uniformity');
     }
   })
   .fn(t => {
@@ -744,18 +823,24 @@ g.test('compute_builtin_values')
         unreachable(`Unhandled type`);
       }
     }
-    const enable = t.params.builtin.includes('subgroup') ? 'enable subgroups;' : '';
+    const enable =
+      t.params.builtin.includes('subgroup') || t.params.scope === 'subgroup'
+        ? 'enable subgroups;'
+        : '';
+    const op = t.params.scope === 'workgroup' ? 'workgroupBarrier()' : '_ = subgroupAny(true)';
     const code = `
 ${enable}
 @compute @workgroup_size(16,1,1)
 fn main(@builtin(${t.params.builtin}) p : ${t.params.type}) {
   if ${cond} {
-    workgroupBarrier();
+    ${op};
   }
 }
 `;
 
-    t.expectCompileResult(t.params.uniform, code);
+    const expect =
+      t.params.uniform || (t.params.builtin === 'subgroup_id' && t.params.scope === 'subgroup');
+    t.expectCompileResult(expect, code);
   });
 
 function generatePointerCheck(check: string): string {
@@ -1249,7 +1334,16 @@ function expectedUniformity(uniform: string, init: string): boolean {
   return false;
 }
 
-const kFuncVarCases = {
+interface FuncVarCase {
+  typename: string;
+  typedecl: string;
+  assignment: string;
+  cond: string;
+  uniform: string;
+  requires?: WGSLLanguageFeature;
+}
+
+const kFuncVarCases: Record<string, FuncVarCase> = {
   no_assign: {
     typename: `u32`,
     typedecl: ``,
@@ -2062,6 +2156,124 @@ const kFuncVarCases = {
     cond: `x.x > 0`,
     uniform: `never`,
   },
+  full_assignment_vec_uniform: {
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x = uniform_value[0];`,
+    cond: `x.x > 0`,
+    uniform: `always`,
+  },
+  full_assignment_vec_nonuniform: {
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x = nonuniform_value[0];`,
+    cond: `x.x > 0`,
+    uniform: `never`,
+  },
+  partial_assignment_vec_uniform: {
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.x = uniform_value[0].x;`,
+    cond: `x.x > 0`,
+    uniform: `init`,
+  },
+  partial_assignment_vec_nonuniform: {
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.x = nonuniform_value[0].x;`,
+    cond: `x.x > 0`,
+    uniform: `never`,
+  },
+  partial_assignment_vec_all_components_uniform: {
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.x = uniform_value[0].x;
+    x.y = uniform_value[0].y;
+    x.z = uniform_value[0].z;`,
+    cond: `x.x > 0`,
+    uniform: `init`,
+  },
+  partial_assignment_vec_all_components_nonuniform: {
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.x = nonuniform_value[0].x;
+    x.y = uniform_value[0].y;
+    x.z = uniform_value[0].z;`,
+    cond: `x.x > 0`,
+    uniform: `never`,
+  },
+  full_swizzle_assignment_uniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.xyz = uniform_value[0].xyz;`,
+    cond: `x.x > 0`,
+    uniform: `always`,
+  },
+  full_swizzle_assignment_nonuniform: {
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.xyz = nonuniform_value[0].xyz;`,
+    cond: `x.x > 0`,
+    uniform: `never`,
+    requires: 'swizzle_assignment',
+  },
+  full_swizzle_assignment_permutation_uniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.zyx = uniform_value[0].xyz;`,
+    cond: `x.x > 0`,
+    uniform: `always`,
+  },
+  full_swizzle_assignment_permutation_nonuniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.zyx = nonuniform_value[0].xyz;`,
+    cond: `x.x > 0`,
+    uniform: `never`,
+  },
+  partial_swizzle_assignment_uniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.xy = uniform_value[0].xy;`,
+    cond: `x.x > 0`,
+    uniform: `init`,
+  },
+  partial_swizzle_assignment_nonuniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.xy = nonuniform_value[0].xy;`,
+    cond: `x.x > 0`,
+    uniform: `never`,
+  },
+  chained_full_swizzle_assignment_uniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.xyz.zyx = uniform_value[0].xyz;`,
+    cond: `x.x > 0`,
+    uniform: `always`,
+  },
+  chained_partial_swizzle_assignment_uniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.xyz.xy = uniform_value[0].xy;`,
+    cond: `x.x > 0`,
+    uniform: `init`,
+  },
+  chained_full_swizzle_assignment_nonuniform: {
+    requires: 'swizzle_assignment',
+    typename: `vec3u`,
+    typedecl: ``,
+    assignment: `x.xyz.zyx = nonuniform_value[0].xyz;`,
+    cond: `x.x > 0`,
+    uniform: `never`,
+  },
 };
 
 const kVarInit = {
@@ -2075,6 +2287,9 @@ g.test('function_variables')
   .params(u => u.combine('case', keysOf(kFuncVarCases)).combine('init', keysOf(kVarInit)))
   .fn(t => {
     const func_case = kFuncVarCases[t.params.case];
+    if (func_case.requires) {
+      t.skipIfLanguageFeatureNotSupported(func_case.requires);
+    }
     const code = `
 ${func_case.typedecl}
 

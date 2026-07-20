@@ -4,7 +4,6 @@ import sys
 from collections import OrderedDict
 from urllib.parse import urlparse
 
-import mozinfo
 import mozlog
 
 here = os.path.abspath(os.path.dirname(__file__))
@@ -152,8 +151,7 @@ class ReftestArgumentsParser(argparse.ArgumentParser):
             dest="ignoreWindowSize",
             action="store_true",
             default=False,
-            help="ignore the window size, which may cause spurious "
-            "failures and passes",
+            help="ignore the window size, which may cause spurious failures and passes",
         )
 
         self.add_argument(
@@ -188,7 +186,7 @@ class ReftestArgumentsParser(argparse.ArgumentParser):
             default=[],
             dest="environment",
             metavar="NAME=VALUE",
-            help="sets the given variable in the application's " "environment",
+            help="sets the given variable in the application's environment",
         )
 
         self.add_argument(
@@ -368,13 +366,11 @@ class ReftestArgumentsParser(argparse.ArgumentParser):
         return moznetwork.get_ip()
 
     def set_default_suite(self, options):
-        manifests = OrderedDict(
-            [
-                ("reftest.list", "reftest"),
-                ("crashtests.list", "crashtest"),
-                ("jstests.list", "jstestbrowser"),
-            ]
-        )
+        manifests = OrderedDict([
+            ("reftest.list", "reftest"),
+            ("crashtests.list", "crashtest"),
+            ("jstests.list", "jstestbrowser"),
+        ])
 
         for test_path in options.tests:
             file_name = os.path.basename(test_path)
@@ -447,14 +443,6 @@ class ReftestArgumentsParser(argparse.ArgumentParser):
             "default": options.defaultLeakThreshold,
             "tab": options.defaultLeakThreshold,
         }
-
-        if mozinfo.isWin:
-            if mozinfo.info["bits"] == 32:
-                # See bug 1408554.
-                options.leakThresholds["tab"] = 3000
-            else:
-                # See bug 1404482.
-                options.leakThresholds["tab"] = 100
 
         if options.topsrcdir is None:
             if self.build_obj:

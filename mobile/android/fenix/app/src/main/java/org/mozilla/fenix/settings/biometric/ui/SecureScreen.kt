@@ -11,14 +11,14 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import mozilla.components.lib.state.ext.observeAsState
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.composableStore
-import org.mozilla.fenix.ext.settings
+import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.settings.biometric.ui.state.BiometricAuthenticationState
 import org.mozilla.fenix.settings.biometric.ui.state.SecureScreenAction
 import org.mozilla.fenix.settings.biometric.ui.state.SecureScreenAction.AuthenticationFlowAction
@@ -44,7 +44,7 @@ fun SecureScreen(
     onExit: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    val state by store.observeAsState(store.state) { it }
+    val state by store.stateFlow.collectAsState()
 
     LaunchedEffect(state.shouldExit) {
         if (state.shouldExit) {
@@ -155,7 +155,7 @@ private fun ObserveLifecycle(
 
             override fun onResume(owner: LifecycleOwner) {
                 super.onResume(owner)
-                if (activityContext.settings().allowScreenCaptureInSecureScreens) {
+                if (activityContext.components.settings.allowScreenCaptureInSecureScreens) {
                     activityContext.window?.unlock()
                 } else {
                     activityContext.window?.lock()

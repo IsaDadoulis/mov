@@ -1,6 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*-
- * vim: sw=2 ts=8 et :
- */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -11,12 +8,10 @@ include PlatformWidgetTypes;
 include PCompositorBridgeTypes;
 include protocol PAPZ;
 include protocol PAPZCTreeManager;
-include protocol PAPZInputBridge;
 include protocol PBrowser;
 include protocol PCompositorManager;
 include protocol PCompositorWidget;
 include protocol PTexture;
-include protocol PUiCompositorController;
 include protocol PWebRenderBridge;
 include "mozilla/GfxMessageUtils.h";
 include "mozilla/layers/LayersMessageUtils.h";
@@ -127,16 +122,8 @@ parent:
   async PCompositorWidget(CompositorWidgetInitData aInitData);
 
   // When out-of-process, this must be called to finish initialization.
-  async Initialize(LayersId rootLayerTreeId);
+  sync Initialize(LayersId rootLayerTreeId);
 
-  // Must be called after Initialize(), and only for top-level compositors and
-  // when using a GPU process.
-  async InitAPZInputBridge(Endpoint<PAPZInputBridgeParent> endpoint);
-
-  // Must be called after Initialize(), and only for top-level compositors.
-  async InitUiCompositorController(
-      Endpoint<PUiCompositorControllerParent> endpoint);
-      
   // Must be called after Initialize(), and only succeeds if AsyncPanZoomEnabled() is true.
   async PAPZ(LayersId layersId);
   async PAPZCTreeManager(LayersId layersId);
@@ -194,9 +181,13 @@ parent:
   sync StopFrameTimeRecording(uint32_t startIndex)
     returns (float[] intervals);
 
-  async PTexture(SurfaceDescriptor aSharedData, ReadLockDescriptor aReadLock, LayersBackend aBackend, TextureFlags aTextureFlags, LayersId id, uint64_t aSerial, MaybeExternalImageId aExternalImageId);
+  async PTexture(SurfaceDescriptor aSharedData, ReadLockDescriptor aReadLock, LayersBackend aBackend, TextureFlags aTextureFlags, uint64_t aSerial, MaybeExternalImageId aExternalImageId);
 
   sync SyncWithCompositor();
+
+  // Check if WebRender rasterized any tiles in the last frame, and clear the state.
+  // Used by reftest to verify no rasterization occurred.
+  sync CheckAndClearWRDidRasterize(LayersId id) returns (bool didRasterize);
 
   // The pipelineId is the same as the layersId
   async PWebRenderBridge(PipelineId pipelineId, LayoutDeviceIntSize aSize, WindowKind aKind);

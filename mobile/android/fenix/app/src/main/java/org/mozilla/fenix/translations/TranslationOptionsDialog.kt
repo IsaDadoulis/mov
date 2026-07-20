@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,15 +26,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
+import mozilla.components.compose.base.InfoCard
+import mozilla.components.compose.base.InfoType
+import mozilla.components.compose.base.button.IconButton
 import mozilla.components.concept.engine.translate.TranslationError
 import org.mozilla.fenix.R
-import org.mozilla.fenix.compose.InfoCard
-import org.mozilla.fenix.compose.InfoType
-import org.mozilla.fenix.compose.SwitchWithLabel
+import org.mozilla.fenix.compose.list.SwitchListItem
 import org.mozilla.fenix.compose.list.TextListItem
 import org.mozilla.fenix.theme.FirefoxTheme
+import org.mozilla.fenix.theme.PreviewThemeProvider
 import org.mozilla.fenix.theme.Theme
 import java.util.Locale
 import mozilla.components.ui.icons.R as iconsR
@@ -130,7 +131,7 @@ private fun TranslationPageSettingsErrorWarning() {
 private fun TranslationOptions(
     translationSwitchItem: TranslationSwitchItem,
 ) {
-    SwitchWithLabel(
+    SwitchListItem(
         label = translationSwitchItem.textLabel,
         checked = translationSwitchItem.isChecked,
         modifier = Modifier.padding(start = 72.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
@@ -143,7 +144,10 @@ private fun TranslationOptions(
         } else {
             null
         },
+        maxDescriptionLines = Int.MAX_VALUE,
+        maxLabelLines = Int.MAX_VALUE,
         enabled = translationSwitchItem.isEnabled,
+        showSwitchAfter = true,
     ) { checked ->
         translationSwitchItem.onStateChange.invoke(
             translationSwitchItem.type,
@@ -168,11 +172,12 @@ private fun TranslationOptionsDialogHeader(
     ) {
         IconButton(
             onClick = { onBackClicked() },
+            contentDescription = stringResource(R.string.etp_back_button_content_description),
             modifier = Modifier.size(24.dp),
         ) {
             Icon(
                 painter = painterResource(id = iconsR.drawable.mozac_ic_back_24),
-                contentDescription = stringResource(R.string.etp_back_button_content_description),
+                contentDescription = null,
             )
         }
 
@@ -239,28 +244,12 @@ fun getTranslationOptionsList(): List<TranslationSwitchItem> {
     }
 }
 
-@Composable
-@PreviewLightDark
-private fun TranslationSettingsPreview() {
-    FirefoxTheme {
-        Surface {
-            Column {
-                TranslationOptionsDialog(
-                    translationOptionsList = getTranslationOptionsList(),
-                    showGlobalSettings = true,
-                    onBackClicked = {},
-                    onTranslationSettingsClicked = {},
-                    aboutTranslationClicked = {},
-                )
-            }
-        }
-    }
-}
-
-@Composable
 @Preview
-private fun TranslationSettingsPrivatePreview() {
-    FirefoxTheme(theme = Theme.Private) {
+@Composable
+private fun TranslationSettingsPreview(
+    @PreviewParameter(PreviewThemeProvider::class) theme: Theme,
+) {
+    FirefoxTheme(theme) {
         Surface {
             Column {
                 TranslationOptionsDialog(

@@ -1,6 +1,4 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*-
- * vim: set ts=8 sts=2 et sw=2 tw=80:
- * This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -51,8 +49,10 @@ class SourceText;
 
 namespace js {
 
+class Compressor;
 class FrontendContext;
 class ScriptSource;
+class SourceLocationIterator;
 
 class VarScope;
 class LexicalScope;
@@ -77,7 +77,7 @@ class JitScript;
 
 class ModuleObject;
 class RegExpObject;
-class SourceCompressionTask;
+class SourceCompressionTaskEntry;
 class Shape;
 class SrcNote;
 class DebugScript;
@@ -147,18 +147,10 @@ class ScriptCounts {
   jit::IonScriptCounts* ionCounts_;
 };
 
-// The key of these side-table hash maps are intentionally not traced GC
-// references to JSScript. Instead, we use bare pointers and manually fix up
-// when objects could have moved (see Zone::fixupScriptMapsAfterMovingGC) and
-// remove when the realm is destroyed (see Zone::clearScriptCounts and
-// Zone::clearScriptNames). They essentially behave as weak references, except
-// that the references are not cleared early by the GC. They must be non-strong
-// references because the tables are kept at the Zone level and otherwise the
-// table keys would keep scripts alive, thus keeping Realms alive, beyond their
-// expected lifetimes. However, We do not use actual weak references (e.g. as
-// used by WeakMap tables provided in gc/WeakMap.h) because they would be
-// collected before the calls to the JSScript::finalize function which are used
-// to aggregate code coverage results on the realm.
+// These side-tables are held as WeakCaches so that dead entries are removed as
+// part of GC sweeping and entries are rekeyed automatically after a compacting
+// GC. Entries are not traced during marking, so scripts are not kept alive by
+// these tables alone. They are weak references and do not keep scripts alive.
 //
 // Note carefully, however, that there is an exceptional case for which we *do*
 // want the JSScripts to be strong references (and thus traced): when the
@@ -191,6 +183,12 @@ using ScriptFinalWarmUpCountMap =
     GCRekeyableHashMap<HeapPtr<BaseScript*>, ScriptFinalWarmUpCountEntry,
                        DefaultHasher<HeapPtr<BaseScript*>>, SystemAllocPolicy>;
 #endif
+
+// Map of strings used by the Gecko Profiler. See vm/GeckoProfiler.h for more
+// details.
+using ProfileStringMap =
+    GCRekeyableHashMap<HeapPtr<BaseScript*>, JS::UniqueChars,
+                       DefaultHasher<HeapPtr<BaseScript*>>, SystemAllocPolicy>;
 
 struct ScriptSourceChunk {
   ScriptSource* ss = nullptr;
@@ -392,7 +390,8 @@ class ScriptSource {
   // modified by the main thread, and all members are always safe to access
   // on the main thread.
 
-  friend class SourceCompressionTask;
+  friend class PendingSourceCompressionEntry;
+  friend class SourceCompressionTaskEntry;
   friend bool SynchronouslyCompressSource(JSContext* cx,
                                           JS::Handle<BaseScript*> script);
 
@@ -453,6 +452,13 @@ class ScriptSource {
     const typename SourceTypeTraits<Unit>::CharT* asChars() const {
       return SourceTypeTraits<Unit>::toString(get());
     }
+  };
+
+  class GenericReader : public PinnedUnitsBase {
+   public:
+    explicit GenericReader(ScriptSource* source);
+
+    ~GenericReader();
   };
 
  private:
@@ -1006,7 +1012,7 @@ class ScriptSource {
       size_t sourceLength);
 
  private:
-  void performTaskWork(SourceCompressionTask* task);
+  void performTaskWork(SourceCompressionTaskEntry* task, Compressor& comp);
 
   struct TriggerConvertToCompressedSourceFromTask {
     ScriptSource* const source_;
@@ -1126,6 +1132,8 @@ class ScriptSourceObject : public NativeObject {
 
   static ScriptSourceObject* create(JSContext* cx, ScriptSource* source);
 
+  static ScriptSourceObject* createForWasmModule(JSContext* cx);
+
   // Initialize those properties of this ScriptSourceObject whose values
   // are provided by |options|, re-wrapping as necessary.
   static bool initFromOptions(JSContext* cx,
@@ -1138,6 +1146,7 @@ class ScriptSourceObject : public NativeObject {
 
   bool hasSource() const { return !getReservedSlot(SOURCE_SLOT).isUndefined(); }
   ScriptSource* source() const {
+    MOZ_RELEASE_ASSERT(hasSource());
     return static_cast<ScriptSource*>(getReservedSlot(SOURCE_SLOT).toPrivate());
   }
 
@@ -1273,7 +1282,7 @@ class ScriptSourceObject : public NativeObject {
 //   Interpreter.
 //
 class ScriptWarmUpData {
-  uintptr_t data_ = ResetState();
+  GCData<uintptr_t> data_{ResetState()};
 
  private:
   static constexpr uintptr_t NumTagBits = 2;
@@ -1288,6 +1297,8 @@ class ScriptWarmUpData {
   static constexpr uintptr_t WarmUpCountTag = 3;
 
  private:
+  explicit ScriptWarmUpData(uintptr_t data) : data_(data) {}
+
   // A gc-safe value to clear to.
   constexpr uintptr_t ResetState() { return 0 | WarmUpCountTag; }
 
@@ -1313,6 +1324,8 @@ class ScriptWarmUpData {
   }
 
  public:
+  ScriptWarmUpData() = default;
+
   void trace(JSTracer* trc);
 
   bool isEnclosingScript() const {
@@ -1377,13 +1390,8 @@ static_assert(sizeof(ScriptWarmUpData) == sizeof(uintptr_t),
 //
 // Accessing this array just requires calling the appropriate public
 // Span-computing function.
-//
-// This class doesn't use the GC barrier wrapper classes. BaseScript::swapData
-// performs a manual pre-write barrier when detaching PrivateScriptData from a
-// script.
 class alignas(uintptr_t) PrivateScriptData final
     : public TrailingArray<PrivateScriptData> {
- private:
   uint32_t ngcthings = 0;
 
   // Note: This is only defined for scripts with an enclosing scope. This
@@ -1393,7 +1401,6 @@ class alignas(uintptr_t) PrivateScriptData final
 
   // End of fields.
 
- private:
   // Layout helpers
   Offset gcThingsOffset() { return offsetOfGCThings(); }
   Offset endOffset() const {
@@ -1401,10 +1408,10 @@ class alignas(uintptr_t) PrivateScriptData final
     return offsetOfGCThings() + size;
   }
 
+ public:
   // Initialize header and PackedSpans
   explicit PrivateScriptData(uint32_t ngcthings);
 
- public:
   static constexpr size_t offsetOfGCThings() {
     return sizeof(PrivateScriptData);
   }
@@ -1441,6 +1448,37 @@ class alignas(uintptr_t) PrivateScriptData final
   // PrivateScriptData has trailing data so isn't copyable or movable.
   PrivateScriptData(const PrivateScriptData&) = delete;
   PrivateScriptData& operator=(const PrivateScriptData&) = delete;
+};
+
+// An entry in the runtime's pendingCompressions_ list for a single
+// ScriptSource.
+//
+// It is not desirable to eagerly compress: if lazy functions that are tied to
+// the ScriptSource were to be executed relatively soon after parsing, they
+// would need to block on decompression, which hurts responsiveness.
+//
+// To this end, script sources are enqueued in a pending list by
+// ScriptSource::tryCompressOffThread. When a major GC occurs, we allocate and
+// submit SourceCompressionTasks for them. Currently, a script source is
+// considered ready 2 major GCs after being enqueued.
+class PendingSourceCompressionEntry {
+  // The major GC number of the runtime when the entry was enqueued.
+  uint64_t majorGCNumber_;
+
+  // The source to be compressed.
+  RefPtr<ScriptSource> source_;
+
+ public:
+  PendingSourceCompressionEntry(JSRuntime* rt, ScriptSource* source);
+
+  ScriptSource* source() const { return source_.get(); }
+  uint64_t majorGCNumber() const { return majorGCNumber_; }
+  bool shouldCancel() const {
+    // If the refcount is exactly 1, then nothing else is holding on to the
+    // ScriptSource, so no reason to compress it and we should cancel the
+    // compression.
+    return source_->refs == 1;
+  }
 };
 
 // [SMDOC] Script Representation (js::BaseScript)
@@ -1560,7 +1598,7 @@ class BaseScript : public gc::TenuredCellWithNonGCPointer<uint8_t> {
   //    - Inner-functions and bindings generated by syntax parse.
   //    - Nullptr, if no bytecode or inner functions.
   // This is updated as script is delazified and relazified.
-  GCStructPtr<PrivateScriptData*> data_;
+  GCBuffer<PrivateScriptData*> data_;
 
   // Shareable script data. This includes runtime-wide atom pointers, bytecode,
   // and various script note structures. If the script is currently lazy, this
@@ -1670,8 +1708,10 @@ class BaseScript : public gc::TenuredCellWithNonGCPointer<uint8_t> {
 
   bool hasPrivateScriptData() const { return data_ != nullptr; }
 
-  // Update data_ pointer while also informing GC MemoryUse tracking.
-  void swapData(UniquePtr<PrivateScriptData>& other);
+  // Update data_ pointer and trigger barriers.
+  void swapData(MutableHandleBuffer<PrivateScriptData> other);
+
+  void freeData();
 
   mozilla::Span<const JS::GCCellPtr> gcthings() const {
     return data_ ? data_->gcthings() : mozilla::Span<JS::GCCellPtr>();
@@ -1717,9 +1757,7 @@ class BaseScript : public gc::TenuredCellWithNonGCPointer<uint8_t> {
   void traceChildren(JSTracer* trc);
   void finalize(JS::GCContext* gcx);
 
-  size_t sizeOfExcludingThis(mozilla::MallocSizeOf mallocSizeOf) {
-    return mallocSizeOf(data_);
-  }
+  size_t sizeOfExcludingThis();
 
   inline JSScript* asJSScript();
 
@@ -2108,6 +2146,8 @@ class JSScript : public js::BaseScript {
     return immutableScriptData()->notes() + numNotes();
   }
 
+  js::SourceLocationIterator sourceLocationIter() const;
+
   JSString* getString(js::GCThingIndex index) const {
     return &gcthings()[index].as<JSString>();
   }
@@ -2236,35 +2276,25 @@ class JSScript : public js::BaseScript {
   // invariants of debuggee compartments, scripts, and frames.
   inline bool isDebuggee() const;
 
-  // A helper class to prevent relazification of the given function's script
-  // while it's holding on to it.  This class automatically roots the script.
-  class AutoDelazify;
-  friend class AutoDelazify;
+  // A helper class to prevent relazification of the given script while it's
+  // holding on to it.  This class automatically roots the script.
+  class AutoKeepDelazified;
+  friend class AutoKeepDelazified;
 
-  class AutoDelazify {
-    JS::RootedScript script_;
-    JSContext* cx_;
+  class MOZ_RAII AutoKeepDelazified {
+    JS::Rooted<JSScript*> script_;
     bool oldAllowRelazify_ = false;
 
    public:
-    explicit AutoDelazify(JSContext* cx, JS::HandleFunction fun = nullptr)
-        : script_(cx), cx_(cx) {
-      holdScript(fun);
+    AutoKeepDelazified(JSContext* cx, JSScript* script) : script_(cx, script) {
+      MOZ_ASSERT(script_->hasBytecode());
+      oldAllowRelazify_ = script_->allowRelazify();
+      script_->clearAllowRelazify();
     }
 
-    ~AutoDelazify() { dropScript(); }
+    ~AutoKeepDelazified() { script_->setAllowRelazify(oldAllowRelazify_); }
 
-    void operator=(JS::HandleFunction fun) {
-      dropScript();
-      holdScript(fun);
-    }
-
-    operator JS::HandleScript() const { return script_; }
-    explicit operator bool() const { return script_; }
-
-   private:
-    void holdScript(JS::HandleFunction fun);
-    void dropScript();
+    JSScript* script() const { return script_; }
   };
 
 #if defined(DEBUG) || defined(JS_JITSPEW)
@@ -2340,6 +2370,27 @@ extern unsigned PCToLineNumber(
     unsigned startLine, JS::LimitedColumnNumberOneOrigin startCol,
     SrcNote* notes, SrcNote* notesEnd, jsbytecode* code, jsbytecode* pc,
     JS::LimitedColumnNumberOneOrigin* columnp = nullptr);
+
+// Iterator over SrcNote array that tracks bytecode offset and line/column.
+class SourceLocationIterator {
+  SrcNoteIterator iter_;
+  ptrdiff_t offset_;
+  unsigned line_;
+  JS::LimitedColumnNumberOneOrigin column_;
+  unsigned startLine_;
+  jsbytecode* code_;
+
+ public:
+  SourceLocationIterator(unsigned startLine,
+                         JS::LimitedColumnNumberOneOrigin startCol,
+                         SrcNote* notes, SrcNote* notesEnd, jsbytecode* code);
+
+  // Advance the iterator to the given PC, updating line and column.
+  void advanceToPC(const jsbytecode* pc);
+
+  unsigned line() const { return line_; }
+  JS::LimitedColumnNumberOneOrigin column() const { return column_; }
+};
 
 /*
  * This function returns the file and line number of the script currently

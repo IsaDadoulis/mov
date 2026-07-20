@@ -1,5 +1,4 @@
-/* vim: se cin sw=2 ts=2 et filetype=javascript :
- * This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -236,12 +235,16 @@ export class TaskbarTabsRegistry {
    * created.
    * @param {object} aDetails.manifest - The Web app manifest that should be
    * associated with this Taskbar Tab.
-   * @returns {TaskbarTab} The matching or created Taskbar Tab.
+   * @returns {{taskbarTab:TaskbarTab, created:bool}}
+   *   The matching or created Taskbar Tab, along with whether it was created.
    */
   findOrCreateTaskbarTab(aUrl, aUserContextId, { manifest = {} } = {}) {
-    let taskbarTab = this.findTaskbarTab(aUrl, aUserContextId);
-    if (taskbarTab) {
-      return taskbarTab;
+    let existing = this.findTaskbarTab(aUrl, aUserContextId);
+    if (existing) {
+      return {
+        created: false,
+        taskbarTab: existing,
+      };
     }
 
     let scope = { hostname: aUrl.host };
@@ -258,7 +261,7 @@ export class TaskbarTabsRegistry {
     }
 
     let id = Services.uuid.generateUUID().toString().slice(1, -1);
-    taskbarTab = new TaskbarTab({
+    let taskbarTab = new TaskbarTab({
       id,
       scopes: [scope],
       userContextId: aUserContextId,
@@ -272,13 +275,18 @@ export class TaskbarTabsRegistry {
     Glean.webApp.install.record({});
     this.#emitter.emit(kTaskbarTabsRegistryEvents.created, taskbarTab);
 
-    return taskbarTab;
+    return {
+      created: true,
+      taskbarTab,
+    };
   }
 
   /**
    * Removes a Taskbar Tab.
    *
    * @param {string} aId - The ID of the TaskbarTab to remove.
+   * @returns {TaskbarTab?} The removed taskbar tab, or null if it wasn't
+   * found.
    */
   removeTaskbarTab(aId) {
     let tts = this.#taskbarTabs;
@@ -292,9 +300,11 @@ export class TaskbarTabsRegistry {
 
       Glean.webApp.uninstall.record({});
       this.#emitter.emit(kTaskbarTabsRegistryEvents.removed, removed[0]);
-    } else {
-      lazy.logConsole.error(`Taskbar Tab ID ${aId} not found.`);
+      return removed[0];
     }
+
+    lazy.logConsole.error(`Taskbar Tab ID ${aId} not found.`);
+    return null;
   }
 
   /**

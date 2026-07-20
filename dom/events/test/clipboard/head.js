@@ -1,5 +1,3 @@
-/* -*- Mode: JavaScript; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* Any copyright is dedicated to the Public Domain.
    http://creativecommons.org/publicdomain/zero/1.0/ */
 
@@ -180,8 +178,15 @@ async function promiseDismissPasteButton() {
 
 // @param aBrowser browser object of the content tab.
 // @param aContentElementId the ID of the element to be clicked.
-function promiseClickContentElement(aBrowser, aContentElementId) {
-  return SpecialPowers.spawn(
+async function promiseClickContentElement(aBrowser, aContentElementId) {
+  // We intentionally turn off this a11y check, because the following click
+  // is send on an arbitrary web content that is not expected to be tested
+  // by itself with the browser mochitests, therefore this rule check shall
+  // be ignored by a11y-checks suite.
+  AccessibilityUtils.setEnv({
+    mustHaveAccessibleRule: false,
+  });
+  let result = await SpecialPowers.spawn(
     aBrowser,
     [aContentElementId],
     async _contentElementId => {
@@ -201,6 +206,8 @@ function promiseClickContentElement(aBrowser, aContentElementId) {
       return promise;
     }
   );
+  AccessibilityUtils.resetEnv();
+  return result;
 }
 
 // @param aBrowser browser object of the content tab.

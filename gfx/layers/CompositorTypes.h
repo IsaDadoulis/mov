@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -98,9 +96,11 @@ enum class TextureFlags : uint32_t {
   SOFTWARE_DECODED_VIDEO = 1 << 23,
   // Whether the remote texture must wait for its owner to be created.
   WAIT_FOR_REMOTE_TEXTURE_OWNER = 1 << 24,
+  // Buffer is allocated by buffer provider like Canvas2D
+  ALLOC_BY_BUFFER_PROVIDER = 1 << 25,
 
   // OR union of all valid bits
-  ALL_BITS = (1 << 25) - 1,
+  ALL_BITS = (1 << 26) - 1,
   // the default flags
   DEFAULT = NO_FLAGS
 };

@@ -1,9 +1,5 @@
-commit 4869a68f71f9ea4c1b50ac7b1283e1fc81525581
-Author: Frank Yung-Fong Tang <ftang@chromium.org>
-Date:   Wed Dec 10 08:37:46 2025 -0800
+commit fc32f3e82cb9ec08885fdd306756b65116e8547a
+Author: Chengzhong Wu <cwu631@bloomberg.net>
+Date:   Mon Jun 8 10:18:03 2026 -0400
 
-    Add test for ECMA402 PR 1015 to verify  (new Intl.Segmenter()).segment("123")[Symbol.iterator].name (#4635)
-    
-    * Add test for ECMA402 PR 1015
-    
-    https://github.com/tc39/ecma402/pull/1015
+    NewExpression does not allow member access in ImportCall

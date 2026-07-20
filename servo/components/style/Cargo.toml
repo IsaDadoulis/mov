@@ -55,7 +55,7 @@ arrayvec = "0.7"
 atomic_refcell = "0.1"
 bitflags = "2"
 byteorder = "1.0"
-cssparser = "0.36"
+cssparser = "0.37"
 derive_more = { version = "2", features = ["add", "add_assign", "deref", "deref_mut", "from"] }
 dom = { path = "../../../dom/base/rust" }
 new_debug_unreachable = "1.0"
@@ -89,6 +89,8 @@ smallvec = "1.0"
 static_assertions = "1.1"
 static_prefs = { path = "../../../modules/libpref/init/static_prefs" }
 string_cache = { version = "0.8", optional = true }
+strum = "0.27"
+strum_macros = "0.27"
 style_derive = {path = "../style_derive"}
 style_traits = {path = "../style_traits"}
 to_shmem = {path = "../to_shmem"}

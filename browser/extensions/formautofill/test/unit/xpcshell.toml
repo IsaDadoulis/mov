@@ -62,8 +62,6 @@ skip-if = [
 
 ["test_getAdaptedProfiles_locales.js"]
 
-["test_getCategoriesFromFieldNames.js"]
-
 ["test_getCreditCardLogo.js"]
 
 ["test_getInfo.js"]
@@ -92,6 +90,8 @@ skip-if = [
 ["test_parseAddressFormat.js"]
 
 ["test_parseStreetAddress.js"]
+
+["test_paymentsListItems.js"]
 
 ["test_phoneNumber.js"]
 

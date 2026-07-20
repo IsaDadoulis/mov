@@ -22,6 +22,7 @@ VALID_KEYS = {
     "include",
     "rust",
     "set_spidermonkey_pref",
+    "fuzzing_safe",
 }
 
 # Each key is a C++ type; its value is the equivalent non-atomic C++ type.
@@ -34,23 +35,21 @@ VALID_BOOL_TYPES = {
 }
 
 VALID_TYPES = VALID_BOOL_TYPES.copy()
-VALID_TYPES.update(
-    {
-        "int32_t": "int32_t",
-        "uint32_t": "uint32_t",
-        "float": "float",
-        # These ones are defined in StaticPrefsBase.h.
-        "RelaxedAtomicInt32": "int32_t",
-        "RelaxedAtomicUint32": "uint32_t",
-        "ReleaseAcquireAtomicInt32": "int32_t",
-        "ReleaseAcquireAtomicUint32": "uint32_t",
-        "SequentiallyConsistentAtomicInt32": "int32_t",
-        "SequentiallyConsistentAtomicUint32": "uint32_t",
-        "AtomicFloat": "float",
-        "String": None,
-        "DataMutexString": "nsACString",
-    }
-)
+VALID_TYPES.update({
+    "int32_t": "int32_t",
+    "uint32_t": "uint32_t",
+    "float": "float",
+    # These ones are defined in StaticPrefsBase.h.
+    "RelaxedAtomicInt32": "int32_t",
+    "RelaxedAtomicUint32": "uint32_t",
+    "ReleaseAcquireAtomicInt32": "int32_t",
+    "ReleaseAcquireAtomicUint32": "uint32_t",
+    "SequentiallyConsistentAtomicInt32": "int32_t",
+    "SequentiallyConsistentAtomicUint32": "uint32_t",
+    "AtomicFloat": "float",
+    "String": None,
+    "DataMutexString": "nsACString",
+})
 
 # Map non-atomic C++ types to equivalent Rust types.
 RUST_TYPES = {
@@ -237,6 +236,20 @@ def check_pref_list(pref_list):
                 error(
                     "`rust` uselessly set with `mirror` value `never` for "
                     "pref `{}`".format(pref["name"])
+                )
+
+        # Check 'fuzzing_safe' if present.
+        if "fuzzing_safe" in pref:
+            fuzzing_safe = pref["fuzzing_safe"]
+            if type(fuzzing_safe) is not bool:
+                error(
+                    f"non-boolean `fuzzing_safe` value `{fuzzing_safe}` for pref "
+                    f"`{name}`"
+                )
+            if not pref.get("set_spidermonkey_pref"):
+                error(
+                    "`fuzzing_safe` is only valid for prefs with "
+                    f"`set_spidermonkey_pref` for pref `{name}`"
                 )
 
         prev_pref = pref

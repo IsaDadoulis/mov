@@ -1,10 +1,9 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#ifndef _NS_DEVICECONTEXT_H_
-#define _NS_DEVICECONTEXT_H_
+#ifndef NS_DEVICECONTEXT_H_
+#define NS_DEVICECONTEXT_H_
 
 #include <stdint.h>                    // for uint32_t
 #include "gfxTypes.h"                  // for gfxFloat
@@ -200,7 +199,8 @@ class nsDeviceContext final {
    * @return error status
    */
   nsresult BeginDocument(const nsAString& aTitle,
-                         const nsAString& aPrintToFileName, int32_t aStartPage,
+                         const nsAString& aPrintToFileName,
+                         uint64_t aBrowsingContextId, int32_t aStartPage,
                          int32_t aEndPage);
 
   /**
@@ -304,6 +304,7 @@ class nsDeviceContext final {
   RefPtr<PrintTarget> mPrintTarget;
   bool mIsCurrentlyPrintingDoc;
   bool mIsInitialized = false;
+  uint64_t mBrowsingContextId = 0;
 };
 
-#endif /* _NS_DEVICECONTEXT_H_ */
+#endif /* NS_DEVICECONTEXT_H_ */

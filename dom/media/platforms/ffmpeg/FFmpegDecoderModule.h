@@ -1,11 +1,9 @@
-/* -*- Mode: C++; tab-width: 2; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim:set ts=2 sw=2 sts=2 et cindent: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#ifndef __FFmpegDecoderModule_h__
-#define __FFmpegDecoderModule_h__
+#ifndef FFmpegDecoderModule_h_
+#define FFmpegDecoderModule_h_
 
 #include "FFmpegAudioDecoder.h"
 #include "FFmpegLibWrapper.h"
@@ -36,7 +34,7 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
     return "FFmpeg(OS library)";
 #endif
   }
-  static void Init(FFmpegLibWrapper* aLib) {
+  static void Init(const FFmpegLibWrapper* aLib) {
 #if (defined(XP_WIN) || defined(MOZ_WIDGET_GTK) || \
      defined(MOZ_WIDGET_ANDROID)) &&               \
     defined(MOZ_USE_HWDECODE) && !defined(MOZ_FFVPX_AUDIOONLY)
@@ -61,6 +59,9 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
         AV_HWDEVICE_TYPE_D3D11VA,
 #  endif
 #  ifdef MOZ_WIDGET_GTK
+#    if LIBAVCODEC_VERSION_MAJOR >= 60
+        AV_HWDEVICE_TYPE_VULKAN,
+#    endif
         AV_HWDEVICE_TYPE_VAAPI,
         AV_HWDEVICE_TYPE_NONE,  // Placeholder for V4L2.
 #  endif
@@ -89,16 +90,19 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
         {AV_CODEC_ID_VP8, gfx::gfxVars::UseVP8HwDecode()},
 #  endif
 
+#  if defined(MOZ_WIDGET_GTK) && !defined(FFVPX_VERSION)
     // These proprietary video codecs can only be decoded via hardware by using
     // the system ffmpeg, not supported by ffvpx.
-#  if (defined(MOZ_WIDGET_GTK) && !defined(FFVPX_VERSION)) || \
-      defined(MOZ_WIDGET_ANDROID)
 #    if LIBAVCODEC_VERSION_MAJOR >= 55
         {AV_CODEC_ID_HEVC, gfx::gfxVars::UseHEVCHwDecode()},
 #    endif
         {AV_CODEC_ID_H264, gfx::gfxVars::UseH264HwDecode()},
 #  endif
 #  ifdef MOZ_WIDGET_ANDROID
+        // These proprietary codecs can only be decoded via MediaCodec decoders,
+        // but the underlying implementation may be software or hardware.
+        {AV_CODEC_ID_HEVC, true},
+        {AV_CODEC_ID_H264, true},
         {AV_CODEC_ID_AAC, true},
 #  endif
     };
@@ -109,9 +113,9 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
       hwCodecs->Clear();
       for (const auto& entry : kCodecIDs) {
         if (!entry.mHwAllowed) {
-          MOZ_LOG(sPDMLog, LogLevel::Debug,
-                  ("Hw codec disabled by gfxVars for %s",
-                   AVCodecToString(entry.mId)));
+          MOZ_LOG_FMT(sPDMLog, LogLevel::Debug,
+                      "Hw codec disabled by gfxVars for {}",
+                      AVCodecToString(entry.mId));
           continue;
         }
 
@@ -125,15 +129,14 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
         }
 
         if (!codec) {
-          MOZ_LOG(
-              sPDMLog, LogLevel::Debug,
-              ("No hw codec or decoder for %s", AVCodecToString(entry.mId)));
+          MOZ_LOG_FMT(sPDMLog, LogLevel::Debug, "No hw codec or decoder for {}",
+                      AVCodecToString(entry.mId));
           continue;
         }
 
         hwCodecs->AppendElement(entry.mId);
-        MOZ_LOG(sPDMLog, LogLevel::Debug,
-                ("Support %s for hw decoding", AVCodecToString(entry.mId)));
+        MOZ_LOG_FMT(sPDMLog, LogLevel::Debug, "Support {} for hw decoding",
+                    AVCodecToString(entry.mId));
       }
     }
 #endif  // (XP_WIN || MOZ_WIDGET_GTK || MOZ_WIDGET_ANDROID) && MOZ_USE_HWDECODE
@@ -141,13 +144,13 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
   }
 
   static already_AddRefed<PlatformDecoderModule> Create(
-      FFmpegLibWrapper* aLib) {
+      const FFmpegLibWrapper* aLib) {
     RefPtr<PlatformDecoderModule> pdm = new FFmpegDecoderModule(aLib);
 
     return pdm.forget();
   }
 
-  explicit FFmpegDecoderModule(FFmpegLibWrapper* aLib) : mLib(aLib) {}
+  explicit FFmpegDecoderModule(const FFmpegLibWrapper* aLib) : mLib(aLib) {}
   virtual ~FFmpegDecoderModule() = default;
 
   already_AddRefed<MediaDataDecoder> CreateVideoDecoder(
@@ -175,8 +178,8 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
           FFmpegVideoDecoder<V>::GetCodecId(aParams.mConfig.mMimeType);
       if (IsHWDecodingSupported(videoCodec) &&
           !decoder->IsHardwareAccelerated()) {
-        MOZ_LOG(sPDMLog, LogLevel::Debug,
-                ("FFmpeg video decoder can't perform hw decoding, abort!"));
+        MOZ_LOG_FMT(sPDMLog, LogLevel::Debug,
+                    "FFmpeg video decoder can't perform hw decoding, abort!");
         (void)decoder->Shutdown();
         decoder = nullptr;
       }
@@ -218,9 +221,9 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
     const auto& trackInfo = aParams.mConfig;
     const nsACString& mimeType = trackInfo.mMimeType;
     if (VPXDecoder::IsVPX(mimeType) && trackInfo.GetAsVideoInfo()->HasAlpha()) {
-      MOZ_LOG(sPDMLog, LogLevel::Debug,
-              ("FFmpeg decoder rejects requested type '%s'",
-               mimeType.BeginReading()));
+      MOZ_LOG_FMT(sPDMLog, LogLevel::Debug,
+                  "FFmpeg decoder rejects requested type '{}'",
+                  PromiseFlatCString(mimeType).get());
       return media::DecodeSupportSet{};
     }
 
@@ -228,18 +231,19 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
         aParams.mOptions.contains(CreateDecoderParams::Option::LowLatency)) {
       // SVC layers are unsupported, and may be used in low latency use cases
       // (WebRTC).
-      MOZ_LOG(sPDMLog, LogLevel::Debug,
-              ("FFmpeg decoder rejects requested type '%s' due to low latency",
-               mimeType.BeginReading()));
+      MOZ_LOG_FMT(
+          sPDMLog, LogLevel::Debug,
+          "FFmpeg decoder rejects requested type '{}' due to low latency",
+          PromiseFlatCString(mimeType).get());
       return media::DecodeSupportSet{};
     }
 
     if (MP4Decoder::IsHEVC(mimeType) && !StaticPrefs::media_hevc_enabled()) {
-      MOZ_LOG(
+      MOZ_LOG_FMT(
           sPDMLog, LogLevel::Debug,
-          ("FFmpeg decoder rejects requested type '%s' due to being disabled "
-           "by the pref",
-           mimeType.BeginReading()));
+          "FFmpeg decoder rejects requested type '{}' due to being disabled "
+          "by the pref",
+          PromiseFlatCString(mimeType).get());
       return media::DecodeSupportSet{};
     }
 
@@ -248,9 +252,9 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
         mimeType,
         trackInfo.GetAsAudioInfo() ? *trackInfo.GetAsAudioInfo() : AudioInfo());
     if (audioCodec == AV_CODEC_ID_NONE && videoCodec == AV_CODEC_ID_NONE) {
-      MOZ_LOG(sPDMLog, LogLevel::Debug,
-              ("FFmpeg decoder rejects requested type '%s'",
-               mimeType.BeginReading()));
+      MOZ_LOG_FMT(sPDMLog, LogLevel::Debug,
+                  "FFmpeg decoder rejects requested type '{}'",
+                  PromiseFlatCString(mimeType).get());
       return media::DecodeSupportSet{};
     }
     AVCodecID codecId =
@@ -261,7 +265,28 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
       supports += media::DecodeSupport::SoftwareDecode;
     }
     if (IsHWDecodingSupported(codecId)) {
+#ifdef MOZ_WIDGET_ANDROID
+      // Because we don't provide software implementations of H264 or HEVC on
+      // Android, we must use the platform software decoders even if true
+      // hardware decoding support is missing.
+      switch (codecId) {
+        case AV_CODEC_ID_H264:
+          supports += gfx::gfxVars::UseH264HwDecode()
+                          ? media::DecodeSupport::HardwareDecode
+                          : media::DecodeSupport::SoftwareDecode;
+          break;
+        case AV_CODEC_ID_HEVC:
+          supports += gfx::gfxVars::UseHEVCHwDecode()
+                          ? media::DecodeSupport::HardwareDecode
+                          : media::DecodeSupport::SoftwareDecode;
+          break;
+        default:
+          supports += media::DecodeSupport::HardwareDecode;
+          break;
+      }
+#else
       supports += media::DecodeSupport::HardwareDecode;
+#endif
     }
 
 #ifdef XP_WIN
@@ -270,10 +295,10 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
                   !supports.contains(media::DecodeSupport::SoftwareDecode));
 #endif
 
-    MOZ_LOG(
-        sPDMLog, LogLevel::Debug,
-        ("FFmpeg decoder %s requested type '%s'",
-         supports.isEmpty() ? "rejects" : "supports", mimeType.BeginReading()));
+    MOZ_LOG_FMT(sPDMLog, LogLevel::Debug,
+                "FFmpeg decoder {} requested type '{}'",
+                supports.isEmpty() ? "rejects" : "supports",
+                PromiseFlatCString(mimeType).get());
     return supports;
   }
 
@@ -310,11 +335,11 @@ class FFmpegDecoderModule : public PlatformDecoderModule {
   }
 
  private:
-  FFmpegLibWrapper* mLib;
-  MOZ_RUNINIT static inline StaticDataMutex<nsTArray<AVCodecID>>
+  const FFmpegLibWrapper* mLib;
+  constinit static inline StaticDataMutex<nsTArray<AVCodecID>>
       sSupportedHWCodecs{"sSupportedHWCodecs"};
 };
 
 }  // namespace mozilla
 
-#endif  // __FFmpegDecoderModule_h__
+#endif  // FFmpegDecoderModule_h_

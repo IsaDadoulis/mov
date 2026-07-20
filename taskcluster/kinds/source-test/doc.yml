@@ -15,7 +15,6 @@ generate:
         symbol: doc(generate)
         kind: test
         tier: 1
-    run-on-repo-type: [hg]
     run-on-projects: ['trunk']
     worker-type: b-linux-medium
     worker:
@@ -52,7 +51,7 @@ generate:
             ./mach doc --outdir docs-out --no-open --no-serve --archive --dump-trees=/builds/worker/artifacts/trees.json
         sparse-profile: sphinx-docs
     optimization:
-        skip-unless-schedules: [docs]
+        docs: null
     fetches:
         toolchain:
             - linux64-node
@@ -109,7 +108,7 @@ upload:
     scopes:
         - secrets:get:project/releng/gecko/build/level-{level}/gecko-docs-upload
     optimization:
-        skip-unless-schedules: [docs]
+        docs: null
     fetches:
         toolchain:
             - linux64-node

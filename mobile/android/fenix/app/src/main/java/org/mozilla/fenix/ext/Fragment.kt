@@ -6,6 +6,7 @@ package org.mozilla.fenix.ext
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Resources
 import android.view.Menu
 import android.view.MenuInflater
@@ -36,7 +37,9 @@ import org.mozilla.fenix.components.toolbar.ToolbarContainerView
 import org.mozilla.fenix.components.toolbar.ToolbarPosition
 import org.mozilla.fenix.navigation.DefaultNavControllerProvider
 import org.mozilla.fenix.navigation.NavControllerProvider
+import org.mozilla.fenix.theme.ThemeManager
 import org.mozilla.fenix.utils.isLargeScreenSize
+import com.google.android.material.R as materialR
 import mozilla.components.ui.icons.R as iconsR
 
 /**
@@ -86,14 +89,16 @@ fun Fragment.showToolbar(title: String) {
  * Throws if the fragment is not attached to an [AppCompatActivity].
  *
  * @param title The title of the toolbar.
+ * @param contentDescription The content description of the icon button for accessibility.
  * @param iconResId The resource ID of the icon to be displayed.
  * @param onClick The click event for the icon button.
  */
 fun Fragment.showToolbarWithIconButton(
-        title: String,
-        iconResId: Int,
-        onClick: () -> Unit,
- ) {
+    title: String,
+    contentDescription: String,
+    iconResId: Int,
+    onClick: () -> Unit,
+) {
     val activity = requireActivity() as AppCompatActivity
     activity.title = title
     activity.setNavigationIcon(iconsR.drawable.mozac_ic_back_24)
@@ -106,6 +111,9 @@ fun Fragment.showToolbarWithIconButton(
 
             val item = menu.add(Menu.NONE, Menu.NONE, Menu.NONE, "")
             item.setIcon(iconResId)
+            val colorResId = ThemeManager.resolveAttribute(materialR.attr.colorOnSurface, activity)
+            item.iconTintList = ColorStateList.valueOf(activity.getColor(colorResId))
+            item.contentDescription = contentDescription
             item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             item.setOnMenuItemClickListener {
                 onClick()
@@ -190,7 +198,7 @@ fun Fragment.breadcrumb(
  * When user preference allowScreenCaptureInSecureScreens is true, this function is a no-op
  */
 fun Fragment.secure() {
-    if (context?.settings()?.allowScreenCaptureInSecureScreens != true) {
+    if (!requireComponents.settings.allowScreenCaptureInSecureScreens) {
         this.activity?.window?.addFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
         )
@@ -282,7 +290,7 @@ fun Fragment.getBottomToolbarHeight(includeNavBarIfEnabled: Boolean = true): Int
     val navBarHeight =
         if (includeNavBarIfEnabled && isNavBarEnabled) {
         pixelSizeFor(
-            if (settings.shouldUseComposableToolbar && isToolbarAtBottom) {
+            if (isToolbarAtBottom) {
                 R.dimen.browser_navbar_height_small
             } else {
                 R.dimen.browser_navbar_height
@@ -350,6 +358,15 @@ fun Fragment.updateMicrosurveyPromptForConfigurationChange(
  * @param resId Resource ID of the dimension.
  * @return The pixel size corresponding to the given dimension resource.
  */
+@Suppress("Resources.GetDimensionPixelSizeInsteadOfPixelSizeFor")
 fun Fragment.pixelSizeFor(
     @DimenRes resId: Int,
 ) = resources.getDimensionPixelSize(resId)
+
+/**
+ * Opens a [url] in a new tab and navigates to the browser fragment.
+ */
+fun Fragment.openInNewTab(url: String) {
+    requireComponents.useCases.tabsUseCases.addTab(url)
+    findNavController().navigate(R.id.browserFragment)
+}

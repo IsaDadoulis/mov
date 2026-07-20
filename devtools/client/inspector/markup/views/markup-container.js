@@ -480,7 +480,7 @@ class MarkupContainer {
 
   _onKeyDown(event) {
     const { target, keyCode, shiftKey } = event;
-    const isInput = this.markup._isInputOrTextarea(target);
+    const isInput = this.markup.isInputOrTextareaOrInCodeMirrorEditor(target);
 
     // Ignore all keystrokes that originated in editors except for when 'Tab' is
     // pressed.
@@ -536,7 +536,7 @@ class MarkupContainer {
     const isMetaClick = isLeftClick && (metaKey || ctrlKey);
 
     // The "show more nodes" button already has its onclick, so early return.
-    if (target.nodeName === "button") {
+    if (target.nodeName.toLowerCase() === "button") {
       return;
     }
 
@@ -587,7 +587,7 @@ class MarkupContainer {
 
   _onClick(event) {
     const { target } = event;
-    if (target.nodeName !== "button") {
+    if (target.nodeName.toLowerCase() !== "button") {
       return;
     }
 

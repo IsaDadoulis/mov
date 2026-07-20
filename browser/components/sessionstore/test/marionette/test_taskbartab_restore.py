@@ -24,15 +24,13 @@ class TestManualRestoreWithTaskbarTabs(SessionStoreTestCase):
             include_private=False,
             restore_on_demand=False,
             taskbartabs_enable=True,
-            test_windows=set(
-                [
-                    # Window 1
-                    (
-                        inline("lorem ipsom"),
-                        inline("dolor"),
-                    ),
-                ]
-            ),
+            test_windows=set([
+                # Window 1
+                (
+                    inline("lorem ipsom"),
+                    inline("dolor"),
+                ),
+            ]),
         )
 
     """
@@ -77,13 +75,15 @@ class TestManualRestoreWithTaskbarTabs(SessionStoreTestCase):
         # meaning the window we opened should have
         # two tabs again.
         Wait(self.marionette).until(
-            lambda mn: mn.execute_script(
-                """
+            lambda mn: (
+                mn.execute_script(
+                    """
                 let newWindow = BrowserWindowTracker.getTopWindow({ allowTaskbarTabs: false });
                 return newWindow.gBrowser.tabs.length;
                 """
+                )
+                == 2
             )
-            == 2
         )
 
 
@@ -94,15 +94,13 @@ class TestAutoRestoreWithTaskbarTabs(SessionStoreTestCase):
             include_private=False,
             restore_on_demand=False,
             taskbartabs_enable=True,
-            test_windows=set(
-                [
-                    # Window 1
-                    (
-                        inline("lorem ipsom"),
-                        inline("dolor"),
-                    ),
-                ]
-            ),
+            test_windows=set([
+                # Window 1
+                (
+                    inline("lorem ipsom"),
+                    inline("dolor"),
+                ),
+            ]),
         )
 
     """
@@ -122,11 +120,13 @@ class TestAutoRestoreWithTaskbarTabs(SessionStoreTestCase):
         # meaning the window we opened should have
         # the original two tabs plus the home page tab.
         Wait(self.marionette).until(
-            lambda mn: mn.execute_script(
-                """
+            lambda mn: (
+                mn.execute_script(
+                    """
                 let newWindow = BrowserWindowTracker.getTopWindow({ allowTaskbarTabs: false });
                 return newWindow.gBrowser.tabs.length;
                 """
+                )
+                == 3
             )
-            == 3
         )

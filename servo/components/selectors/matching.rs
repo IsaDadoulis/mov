@@ -84,6 +84,10 @@ bitflags! {
         const RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING =
             Self::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING.bits() |
             Self::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR.bits();
+
+        /// A child of this element may be using sibling-index() or sibling-count(),
+        /// and must be recascaded if other children are added or removed.
+        const MAY_HAVE_TREE_COUNTING_FUNCTION = 1 << 11;
     }
 }
 
@@ -103,7 +107,8 @@ impl ElementSelectorFlags {
             | ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS
             | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH
             | ElementSelectorFlags::HAS_SLOW_SELECTOR_NTH_OF
-            | ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR)
+            | ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR
+            | ElementSelectorFlags::MAY_HAVE_TREE_COUNTING_FUNCTION)
     }
 }
 
@@ -1302,18 +1307,18 @@ where
             None => element.is_root(),
         },
         Component::Scope | Component::ImplicitScope => {
-            if let Some(may_return_unknown) = context.shared.matching_for_invalidation_comparison()
-            {
+            let matching_for_invalidation = context.shared.matching_for_invalidation_comparison();
+            if context.shared.matching_for_revalidation() || matching_for_invalidation.is_some() {
+                let may_return_unknown = matching_for_invalidation.unwrap_or(false);
                 return if may_return_unknown {
                     KleeneValue::Unknown
                 } else {
                     KleeneValue::from(!context.shared.in_negation())
                 };
-            } else {
-                match context.shared.scope_element {
-                    Some(ref scope_element) => element.opaque() == *scope_element,
-                    None => element.is_root(),
-                }
+            }
+            match context.shared.scope_element {
+                Some(ref scope_element) => element.opaque() == *scope_element,
+                None => element.is_root(),
             }
         },
         Component::Nth(ref nth_data) => {

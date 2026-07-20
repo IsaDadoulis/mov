@@ -13,7 +13,14 @@ support-files = [
 
 ["browser_document_command_paste_contextmenu.js"]
 skip-if = [
+  "os == 'win' && os_version == '11.26200' && asan", # Bug 2019745
   "headless", # bug 1989339
+]
+
+["browser_document_command_paste_contextmenu_event_loop.js"]
+skip-if = [
+  "os == 'win' && os_version == '11.26200' && asan", # Bug 2019745
+  "os == 'linux' && debug && artifact", # bug 1945658
 ]
 
 ["browser_document_command_paste_contextmenu_ext.js"]
@@ -36,6 +43,9 @@ support-files = [
   "file_toplevel.html",
   "file_iframe.html",
 ]
+skip-if = [
+  "headless", # bug 1989339
+]
 
 ["browser_navigator_clipboard_contextmenu_suppression.js"]
 support-files = [
@@ -44,7 +54,6 @@ support-files = [
 ]
 skip-if = [
   "headless", # bug 1989339
-  "a11y_checks", # bug 2001749
 ]
 
 ["browser_navigator_clipboard_contextmenu_suppression_ext.js"]
@@ -69,7 +78,6 @@ skip-if = [
 support-files = ["simple_page_ext.html"]
 skip-if = [
   "headless", # bug 1989339
-  "a11y_checks", # bug 2001749
 ]
 
 ["browser_navigator_clipboard_readText_multiple.js"]
@@ -85,7 +93,6 @@ skip-if = [
 support-files = ["simple_page_ext.html"]
 skip-if = [
   "headless", # bug 1989339
-  "a11y_checks", # bug 2001749
 ]
 
 ["browser_navigator_clipboard_touch.js"]

@@ -37,6 +37,8 @@ moz-box-toggle-action =
   .aria-label = Toggle I'm a box item
 moz-box-more-action =
   .title = More options, I'm a box item
+moz-box-select-action =
+  .aria-label = Choose an action for I'm a box item
 moz-box-item-reorderable-1 =
   .label = I'm box item number 1
 moz-box-item-reorderable-2 =
@@ -55,15 +57,18 @@ moz-box-button-footer =
   },
 };
 
-function basicTemplate({ type, hasHeader, hasFooter, wrapped }) {
-  return html`<moz-box-group type=${ifDefined(type)}>
+function basicTemplate({ type, hasHeader, hasFooter, hasStatic }) {
+  return html`<moz-box-group
+      type=${ifDefined(type)}
+      @reorder=${handleReorderEvent}
+    >
       ${hasHeader
         ? html`<moz-box-item
             slot="header"
             data-l10n-id="moz-box-item-header"
           ></moz-box-item>`
         : ""}
-      ${getInnerElements(type, wrapped)}
+      ${getInnerElements(type, hasStatic)}
       ${hasFooter
         ? html`<moz-box-button
             slot="footer"
@@ -78,35 +83,65 @@ function basicTemplate({ type, hasHeader, hasFooter, wrapped }) {
       : ""}`;
 }
 
-function getInnerElements(type) {
+function getInnerElements(type, hasStatic) {
   if (type == GROUP_TYPES.reorderable) {
-    return reorderableElements();
+    return reorderableElements(hasStatic);
   }
 
   return basicElements();
 }
 
-function reorderableElements() {
-  return Array.from({ length: 5 }).map((_, i) => {
-    return html`<moz-box-item
-      data-l10n-id=${`moz-box-item-reorderable-${i + 1}`}
-    >
-      <moz-button
-        iconsrc="chrome://global/skin/icons/edit-outline.svg"
-        data-l10n-id="moz-box-edit-action"
-        slot="actions-start"
-      ></moz-button>
-      <moz-toggle
-        slot="actions"
-        pressed
-        data-l10n-id="moz-box-toggle-action"
-      ></moz-toggle>
-    </moz-box-item>`;
-  });
+function selectAction() {
+  return html`<moz-select slot="actions" data-l10n-id="moz-box-select-action">
+    <moz-option
+      value="1"
+      label="Option one"
+      iconsrc="chrome://global/skin/icons/info.svg"
+    ></moz-option>
+    <moz-option
+      value="2"
+      label="Option two"
+      iconsrc="chrome://global/skin/icons/warning.svg"
+    ></moz-option>
+    <moz-option
+      value="3"
+      label="Option three"
+      iconsrc="chrome://global/skin/icons/settings.svg"
+    ></moz-option>
+  </moz-select>`;
+}
+
+function reorderableElements(hasStatic) {
+  const createItems = (length, slot, startIndex = 0) =>
+    Array.from({ length }).map(
+      (_, i) =>
+        html`<moz-box-item
+          data-l10n-id=${`moz-box-item-reorderable-${startIndex + i + 1}`}
+          slot=${ifDefined(slot)}
+        >
+          <moz-button
+            iconsrc="chrome://global/skin/icons/edit-outline.svg"
+            data-l10n-id="moz-box-edit-action"
+            slot="actions-start"
+          ></moz-button>
+          ${selectAction()}
+          <moz-toggle
+            slot="actions"
+            pressed
+            data-l10n-id="moz-box-toggle-action"
+          ></moz-toggle>
+        </moz-box-item>`
+    );
+
+  if (hasStatic) {
+    return html`${createItems(3)}${createItems(2, "static", 3)}`;
+  }
+  return html`${createItems(5)}`;
 }
 
 function basicElements() {
   return html`<moz-box-item data-l10n-id="moz-box-item">
+      ${selectAction()}
       <moz-button
         iconsrc="chrome://global/skin/icons/edit-outline.svg"
         data-l10n-id="moz-box-edit-action"
@@ -167,6 +202,31 @@ const appendItem = event => {
   group.prepend(boxItem);
 };
 
+/**
+ * Handles the reorder event from moz-box-group. Since we're not using
+ * Lit for updates in this case, we need to manually reorder the elements.
+ *
+ * @param {CustomEvent} event - The reorder event.
+ * @param {object} event.detail - Detail object containing reorder information.
+ * @param {Element} event.detail.draggedElement - The element being reordered.
+ * @param {Element} event.detail.targetElement - The target element to reorder relative to.
+ * @param {number} event.detail.position - Position relative to target (-1 for before, 0 for after).
+ */
+const handleReorderEvent = event => {
+  let group = event.target.getRootNode().querySelector("moz-box-group");
+  let { draggedElement, targetElement, position } = event.detail;
+  let moveBefore = position === -1;
+
+  if (moveBefore) {
+    group.insertBefore(draggedElement, targetElement);
+  } else {
+    group.insertBefore(draggedElement, targetElement.nextElementSibling);
+  }
+
+  draggedElement.focus();
+  group.updateItems();
+};
+
 // Example with all child elements wrapped in setting-control/setting-group,
 // which is the most common use case in Firefox preferences.
 function wrappedTemplate({ type, hasHeader, hasFooter }) {
@@ -190,7 +250,7 @@ const getConfig = ({ type, hasHeader, hasFooter }) => ({
             id: "header",
             control: "moz-box-item",
             l10nId: "moz-box-item-header",
-            controlAttrs: { slot: "header " },
+            slot: "header",
           },
         ]
       : []),
@@ -275,7 +335,7 @@ const getConfig = ({ type, hasHeader, hasFooter }) => ({
             id: "footer",
             control: "moz-box-button",
             l10nId: "moz-box-button-footer",
-            controlAttrs: { slot: "footer " },
+            slot: "footer",
           },
         ]
       : []),
@@ -304,7 +364,7 @@ function getSetting() {
   };
 }
 
-const Template = ({ type, hasHeader, hasFooter, scrollable, wrapped }) => html`
+const standardTemplateHtml = ({ scrollable }) => html`
   <style>
     moz-box-group {
       --box-group-max-height: ${scrollable ? "250px" : "unset"};
@@ -314,9 +374,31 @@ const Template = ({ type, hasHeader, hasFooter, scrollable, wrapped }) => html`
       margin-top: var(--space-medium);
     }
   </style>
+`;
+
+const Template = ({
+  type,
+  hasHeader,
+  hasFooter,
+  scrollable,
+  wrapped,
+  hasStatic,
+}) => html`
+  ${standardTemplateHtml({ scrollable })}
   ${wrapped
     ? wrappedTemplate({ type, hasHeader, hasFooter })
-    : basicTemplate({ type, hasHeader, hasFooter, wrapped })}
+    : basicTemplate({ type, hasHeader, hasFooter, hasStatic })}
+`;
+
+const ReorderableTemplate = ({
+  type,
+  hasHeader,
+  hasFooter,
+  scrollable,
+  hasStatic,
+}) => html`
+  ${standardTemplateHtml({ scrollable })}
+  ${basicTemplate({ type, hasHeader, hasFooter, hasStatic })}
 `;
 
 export const Default = Template.bind({});
@@ -326,6 +408,7 @@ Default.args = {
   hasFooter: false,
   scrollable: false,
   wrapped: false,
+  hasStatic: false,
 };
 
 export const List = Template.bind({});
@@ -334,10 +417,18 @@ List.args = {
   type: "list",
 };
 
-export const Reorderable = Template.bind({});
+export const Reorderable = ReorderableTemplate.bind({});
 Reorderable.args = {
-  ...Default.args,
   type: "reorderable",
+  hasHeader: false,
+  hasFooter: false,
+  scrollable: false,
+};
+
+export const ReorderableWithStatic = ReorderableTemplate.bind({});
+ReorderableWithStatic.args = {
+  ...Reorderable.args,
+  hasStatic: true,
 };
 
 export const ListWithHeaderAndFooter = Template.bind({});

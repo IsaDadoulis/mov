@@ -52,18 +52,22 @@ add_setup(async function () {
     name: "firefox",
   });
 
+  // Force settings redesign to false, so that `hideOneOffButton` will correctly
+  // work for the time being.
+  Services.prefs.setBoolPref("browser.settings-redesign.enabled", false);
+
   // Tell the search service we are running in the US.  This also has the
   // desired side-effect of preventing our geoip lookup.
   Services.prefs.setCharPref("browser.search.region", "US");
 
   SearchTestUtils.setRemoteSettingsConfig(SEARCH_CONFIG);
-  await Services.search.init();
+  await SearchService.init();
 
   await UrlbarSearchUtils.init();
 });
 
 add_task(async function search_engine_match() {
-  let engine = await Services.search.getDefault();
+  let engine = await SearchService.getDefault();
   Assert.equal(engine.name, "Default Engine", "Default engine is correct.");
   let domain = engine.searchUrlDomain;
   let token = domain.substr(0, 1);
@@ -81,11 +85,11 @@ add_task(async function no_match() {
 });
 
 add_task(async function hide_search_engine_nomatch() {
-  let engine = await Services.search.getDefault();
+  let engine = await SearchService.getDefault();
   let domain = engine.searchUrlDomain;
   let token = domain.substr(0, 1);
   let promiseTopic = promiseSearchTopic("engine-changed");
-  await Promise.all([Services.search.removeEngine(engine), promiseTopic]);
+  await Promise.all([SearchService.removeEngine(engine), promiseTopic]);
   Assert.ok(engine.hidden);
   let matchedEngines = await UrlbarSearchUtils.enginesForDomainPrefix(token);
   Assert.ok(
@@ -99,14 +103,11 @@ add_task(async function hide_search_engine_nomatch() {
     await UrlbarSearchUtils.enginesForDomainPrefix(token)
   )[0];
   Assert.ok(matchedEngine2);
-  await Services.search.setDefault(
-    engine,
-    Ci.nsISearchService.CHANGE_REASON_UNKNOWN
-  );
+  await SearchService.setDefault(engine, SearchService.CHANGE_REASON.UNKNOWN);
 });
 
 add_task(async function onlyEnabled_option_nomatch() {
-  let defaultEngine = await Services.search.getDefault();
+  let defaultEngine = await SearchService.getDefault();
   let domain = defaultEngine.searchUrlDomain;
   let token = domain.substr(0, 1);
   defaultEngine.hideOneOffButton = true;
@@ -233,7 +234,7 @@ add_task(async function test_app_provided_aliased_search_engine_match() {
   Assert.ok(engine);
   Assert.equal(engine.name, "Aliased Engine");
   let promiseTopic = promiseSearchTopic("engine-changed");
-  await Promise.all([Services.search.removeEngine(engine), promiseTopic]);
+  await Promise.all([SearchService.removeEngine(engine), promiseTopic]);
   let matchedEngine = await UrlbarSearchUtils.engineForAlias("@aliased");
   Assert.ok(!matchedEngine);
   engine.hidden = false;
@@ -282,7 +283,7 @@ add_task(async function test_get_root_domain_from_engine() {
     },
     { skipUnload: true }
   );
-  let engine = Services.search.getEngineByName("TestEngine2");
+  let engine = SearchService.getEngineByName("TestEngine2");
   Assert.equal(UrlbarSearchUtils.getRootDomainFromEngine(engine), "example");
   await extension.unload();
 
@@ -293,7 +294,7 @@ add_task(async function test_get_root_domain_from_engine() {
     },
     { skipUnload: true }
   );
-  engine = Services.search.getEngineByName("TestEngine");
+  engine = SearchService.getEngineByName("TestEngine");
   Assert.equal(UrlbarSearchUtils.getRootDomainFromEngine(engine), "example");
   await extension.unload();
 
@@ -307,7 +308,7 @@ add_task(async function test_get_root_domain_from_engine() {
     },
     { skipUnload: true }
   );
-  engine = Services.search.getEngineByName("TestMalformed");
+  engine = SearchService.getEngineByName("TestMalformed");
   Assert.equal(UrlbarSearchUtils.getRootDomainFromEngine(engine), "mochi");
   await extension.unload();
 
@@ -320,7 +321,7 @@ add_task(async function test_get_root_domain_from_engine() {
     },
     { skipUnload: true }
   );
-  engine = Services.search.getEngineByName("TestMalformed");
+  engine = SearchService.getEngineByName("TestMalformed");
   Assert.equal(
     UrlbarSearchUtils.getRootDomainFromEngine(engine),
     "subdomain.foobar"

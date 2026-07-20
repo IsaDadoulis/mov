@@ -1,5 +1,3 @@
-# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
-# vim: set filetype=python:
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
@@ -447,7 +445,7 @@ class Version:
         for component in arg:
             if not isinstance(component, int) or component < 0 or component > 0xFFFF:
                 raise ValueError(
-                    "Each version component must be a 16-bit " "unsigned integer"
+                    "Each version component must be a 16-bit unsigned integer"
                 )
 
     def build_long(self, args):
@@ -699,12 +697,10 @@ class LspBlocklistEntry(DllBlocklistEntry):
         # We dump the entire contents of Guids on the first call, and then
         # clear it. Remaining invocations of this method are no-ops.
         if LspBlocklistEntry.Guids:
-            result = ",\n".join(
-                [
-                    self.as_c_struct(guid, names)
-                    for guid, names in LspBlocklistEntry.Guids.items()
-                ]
-            )
+            result = ",\n".join([
+                self.as_c_struct(guid, names)
+                for guid, names in LspBlocklistEntry.Guids.items()
+            ])
             print(result, file=output)
             LspBlocklistEntry.Guids.clear()
 

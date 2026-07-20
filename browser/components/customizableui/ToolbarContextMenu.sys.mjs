@@ -44,7 +44,7 @@ export var ToolbarContextMenu = {
    *   The toolbar-context-menu element for a window.
    */
   updateDownloadsAutoHide(popup) {
-    let { document, DownloadsButton } = popup.ownerGlobal;
+    let { document, DownloadsButton } = popup.documentGlobal;
     let checkbox = document.getElementById(
       "toolbar-context-autohide-downloads-button"
     );
@@ -54,11 +54,10 @@ export var ToolbarContextMenu = {
         popup.triggerNode.id
       );
     checkbox.hidden = !isDownloads;
-    if (DownloadsButton.autoHideDownloadsButton) {
-      checkbox.setAttribute("checked", "true");
-    } else {
-      checkbox.removeAttribute("checked");
-    }
+    checkbox.toggleAttribute(
+      "checked",
+      DownloadsButton.autoHideDownloadsButton
+    );
   },
 
   /**
@@ -70,7 +69,7 @@ export var ToolbarContextMenu = {
    * @param {CommandEvent} event
    */
   onDownloadsAutoHideChange(event) {
-    let autoHide = event.target.getAttribute("checked") == "true";
+    let autoHide = event.target.hasAttribute("checked");
     Services.prefs.setBoolPref("browser.download.autohideButton", autoHide);
   },
 
@@ -86,7 +85,7 @@ export var ToolbarContextMenu = {
    *   The toolbar-context-menu element for a window.
    */
   updateDownloadsAlwaysOpenPanel(popup) {
-    let { document } = popup.ownerGlobal;
+    let { document } = popup.documentGlobal;
     let separator = document.getElementById(
       "toolbarDownloadsAnchorMenuSeparator"
     );
@@ -99,9 +98,7 @@ export var ToolbarContextMenu = {
         popup.triggerNode.id
       );
     separator.hidden = checkbox.hidden = !isDownloads;
-    lazy.gAlwaysOpenPanel
-      ? checkbox.setAttribute("checked", "true")
-      : checkbox.removeAttribute("checked");
+    checkbox.toggleAttribute("checked", lazy.gAlwaysOpenPanel);
   },
 
   /**
@@ -113,7 +110,7 @@ export var ToolbarContextMenu = {
    * @param {CommandEvent} event
    */
   onDownloadsAlwaysOpenPanelChange(event) {
-    let alwaysOpen = event.target.getAttribute("checked") == "true";
+    let alwaysOpen = event.target.hasAttribute("checked");
     Services.prefs.setBoolPref("browser.download.alwaysOpenPanel", alwaysOpen);
   },
 
@@ -132,7 +129,7 @@ export var ToolbarContextMenu = {
   // eslint-disable-next-line complexity
   onViewToolbarsPopupShowing(aEvent, aInsertPoint) {
     var popup = aEvent.target;
-    let window = popup.ownerGlobal;
+    let window = popup.documentGlobal;
     let {
       document,
       BookmarkingUI,
@@ -216,7 +213,7 @@ export var ToolbarContextMenu = {
             toolbar.getAttribute("type") == "menubar"
               ? "autohide"
               : "collapsed";
-          menuItem.setAttribute(
+          menuItem.toggleAttribute(
             "checked",
             !toolbar.hasAttribute(hidingAttribute)
           );
@@ -345,7 +342,7 @@ export var ToolbarContextMenu = {
       let closedCount = lazy.SessionStore.getLastClosedTabCount(window);
       document
         .getElementById("History:UndoCloseTab")
-        .setAttribute("disabled", closedCount == 0);
+        .toggleAttribute("disabled", closedCount == 0);
       document.l10n.setArgs(
         document.getElementById("toolbar-context-undoCloseTab"),
         { tabCount: closedCount }
@@ -355,21 +352,14 @@ export var ToolbarContextMenu = {
 
     let movable =
       toolbarItem?.id && lazy.CustomizableUI.isWidgetRemovable(toolbarItem);
-    if (movable) {
-      if (lazy.CustomizableUI.isSpecialWidget(toolbarItem.id)) {
-        moveToPanel.setAttribute("disabled", true);
-      } else {
-        moveToPanel.removeAttribute("disabled");
-      }
-      if (shouldHideCustomizationItems) {
-        removeFromToolbar.setAttribute("disabled", true);
-      } else {
-        removeFromToolbar.removeAttribute("disabled");
-      }
-    } else {
-      removeFromToolbar.setAttribute("disabled", true);
-      moveToPanel.setAttribute("disabled", true);
-    }
+    moveToPanel.toggleAttribute(
+      "disabled",
+      !movable || lazy.CustomizableUI.isSpecialWidget(toolbarItem.id)
+    );
+    removeFromToolbar.toggleAttribute(
+      "disabled",
+      !movable || shouldHideCustomizationItems
+    );
   },
 
   /**
@@ -385,7 +375,7 @@ export var ToolbarContextMenu = {
   _getUnwrappedTriggerNode(popup) {
     // Toolbar buttons are wrapped in customize mode. Unwrap if necessary.
     let { triggerNode } = popup;
-    let { gCustomizeMode } = popup.ownerGlobal;
+    let { gCustomizeMode } = popup.documentGlobal;
     if (triggerNode && gCustomizeMode.isWrappedToolbarItem(triggerNode)) {
       return triggerNode.firstElementChild;
     }
@@ -434,18 +424,17 @@ export var ToolbarContextMenu = {
     const isExtsButton = popup.triggerNode?.id === "unified-extensions-button";
     const isCustomizingExtsButton =
       popup.triggerNode?.id === "wrapper-unified-extensions-button";
-    const { gUnifiedExtensions } = popup.ownerGlobal;
+    const { gUnifiedExtensions } = popup.documentGlobal;
 
     const checkbox = popup.querySelector(
       "#toolbar-context-always-show-extensions-button"
     );
     if (isCustomizingExtsButton) {
       checkbox.hidden = false;
-      if (gUnifiedExtensions.buttonAlwaysVisible) {
-        checkbox.setAttribute("checked", "true");
-      } else {
-        checkbox.removeAttribute("checked");
-      }
+      checkbox.toggleAttribute(
+        "checked",
+        gUnifiedExtensions.buttonAlwaysVisible
+      );
     } else if (isExtsButton && !gUnifiedExtensions.buttonAlwaysVisible) {
       // The button may be visible despite the user's preference, which could
       // remind the user of the button's existence. Offer an option to unhide
@@ -516,7 +505,7 @@ export var ToolbarContextMenu = {
         if (widgetId) {
           let area = lazy.CustomizableUI.getPlacementOfWidget(widgetId).area;
           let inToolbar = area != lazy.CustomizableUI.AREA_ADDONS;
-          pinToToolbar.setAttribute("checked", inToolbar);
+          pinToToolbar.toggleAttribute("checked", inToolbar);
         }
       }
 
@@ -539,7 +528,7 @@ export var ToolbarContextMenu = {
    *   Resolves when the extension has been removed.
    */
   async removeExtensionForContextAction(popup) {
-    let { BrowserAddonUI } = popup.ownerGlobal;
+    let { BrowserAddonUI } = popup.documentGlobal;
 
     let id = this._getExtensionId(popup);
     await BrowserAddonUI.removeAddon(id, "browserAction");
@@ -556,7 +545,7 @@ export var ToolbarContextMenu = {
    *   Resolves when the extension has been removed.
    */
   async reportExtensionForContextAction(popup, reportEntryPoint) {
-    let { BrowserAddonUI } = popup.ownerGlobal;
+    let { BrowserAddonUI } = popup.documentGlobal;
     let id = this._getExtensionId(popup);
     await BrowserAddonUI.reportAddon(id, reportEntryPoint);
   },
@@ -571,7 +560,7 @@ export var ToolbarContextMenu = {
    *   opened.
    */
   async openAboutAddonsForContextAction(popup) {
-    let { BrowserAddonUI } = popup.ownerGlobal;
+    let { BrowserAddonUI } = popup.documentGlobal;
     let id = this._getExtensionId(popup);
     await BrowserAddonUI.manageAddon(id, "browserAction");
   },
@@ -620,8 +609,8 @@ export var ToolbarContextMenu = {
     );
 
     if (
-      removeFromToolbar?.getAttribute("disabled") &&
-      moveToPanel.getAttribute("disabled")
+      removeFromToolbar?.hasAttribute("disabled") &&
+      moveToPanel.hasAttribute("disabled")
     ) {
       removeFromToolbar.hidden = true;
       moveToPanel.hidden = true;

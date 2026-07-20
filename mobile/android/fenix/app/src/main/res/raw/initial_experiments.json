@@ -2,28 +2,694 @@
   "data": [
     {
       "schemaVersion": "1.12.0",
-      "slug": "android-first-run-onboarding",
-      "id": "android-first-run-onboarding",
-      "arguments": {},
-      "application": "org.mozilla.firefox",
+      "slug": "android-marketing-card-removal-eu-removal-release",
+      "id": "android-marketing-card-removal-eu-removal-release",
       "appName": "fenix",
       "appId": "org.mozilla.firefox",
       "channel": "release",
-      "userFacingName": "Android - First Run Onboarding",
-      "userFacingDescription": "On Boarding",
+      "userFacingName": "Android - Marketing Card Removal EU Removal Release",
+      "userFacingDescription": "Marketing Card EU",
       "isEnrollmentPaused": false,
-      "isRollout": false,
+      "isRollout": true,
       "bucketConfig": {
         "randomizationUnit": "nimbus_id",
-        "namespace": "fenix-juno-onboarding-release-15",
+        "namespace": "fenix-marketing-onboarding-card-release-mobile_first_run-rollout-1",
         "start": 0,
         "count": 10000,
         "total": 10000
       },
       "featureIds": [
-        "juno-onboarding"
+        "marketing-onboarding-card"
       ],
-      "probeSets": [],
+      "outcomes": [
+        {
+          "slug": "onboarding",
+          "priority": "primary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "marketing-onboarding-card",
+              "value": {
+                "enabled": false
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "((is_already_enrolled) || ((isFirstRun == 'true') && (app_version|versionCompare('151.0.1') >= 0) && (region in ['AT', 'BE', 'DE', 'ES', 'FR', 'IE', 'NL'])))",
+      "startDate": "2026-05-22",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 15,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-05-22T11:26:14.120723Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "android-microsurvey",
+      "id": "android-microsurvey",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Android Microsurvey - First Day Users",
+      "userFacingDescription": "Survey for feedback on early experience with Firefox",
+      "isEnrollmentPaused": false,
+      "isRollout": true,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-messaging-microsurveys-release-mobile_first_run-rollout-1",
+        "start": 1900,
+        "count": 300,
+        "total": 10000
+      },
+      "featureIds": [
+        "messaging",
+        "microsurveys"
+      ],
+      "outcomes": [
+        {
+          "slug": "awesomebar",
+          "priority": "primary"
+        },
+        {
+          "slug": "default-browser",
+          "priority": "primary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "messaging",
+              "value": {
+                "messages": {
+                  "android-day0-experience-microsurvey-en-us": {
+                    "experiment": "{experiment}",
+                    "trigger-if-all": [
+                      "USER_RECENTLY_INSTALLED_1",
+                      "USER_ESTABLISHED_INSTALL_2",
+                      "SECOND_HOMEPAGE_VIEW",
+                      "I_AM_NOT_DEFAULT_BROWSER",
+                      "FXA_NOT_SIGNED_IN"
+                    ],
+                    "style": "MICROSURVEY",
+                    "surface": "microsurvey",
+                    "title": "micro_survey_prompt_title",
+                    "text": "How satisfied are you with Firefox?",
+                    "microsurvey-config": {
+                      "utm-content": "day0-experience",
+                      "answers": [
+                        {
+                          "text": "It's slow or buggy",
+                          "ordering": 0
+                        },
+                        {
+                          "text": "It's missing some features",
+                          "ordering": 1
+                        },
+                        {
+                          "text": "It's confusing or hard to use",
+                          "ordering": 2
+                        },
+                        {
+                          "text": "I don't see a reason to switch",
+                          "ordering": 3
+                        },
+                        {
+                          "text": "No issues so far",
+                          "ordering": 4
+                        }
+                      ]
+                    }
+                  }
+                },
+                "on-control": "show-next-message",
+                "triggers": {
+                  "USER_EN-US_SPEAKER": "locale == en-US",
+                  "USER_RECENTLY_INSTALLED_1": "days_since_install < 1",
+                  "USER_ESTABLISHED_INSTALL_2": "number_of_app_launches >= 2"
+                }
+              }
+            },
+            {
+              "featureId": "microsurveys",
+              "value": {
+                "enabled": true
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "(('android-microsurvey' in active_experiments) || ((isFirstRun == 'true') && (app_version|versionCompare('150.!') >= 0) && (language in ['en']) && (region in ['US'])))",
+      "startDate": "2026-07-02",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 14,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-07-02T13:41:31.747992Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "android-microsurvey-first-day-users2",
+      "id": "android-microsurvey-first-day-users2",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Android Microsurvey - First Day Users2",
+      "userFacingDescription": "Survey for feedback on early experience with Firefox",
+      "isEnrollmentPaused": false,
+      "isRollout": true,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-messaging-microsurveys-release-mobile_first_run-rollout-1",
+        "start": 2200,
+        "count": 300,
+        "total": 10000
+      },
+      "featureIds": [
+        "messaging",
+        "microsurveys"
+      ],
+      "outcomes": [
+        {
+          "slug": "awesomebar",
+          "priority": "primary"
+        },
+        {
+          "slug": "default-browser",
+          "priority": "primary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "messaging",
+              "value": {
+                "messages": {
+                  "android-day0-experience-microsurvey-en-us": {
+                    "experiment": "{experiment}",
+                    "trigger-if-all": [
+                      "USER_RECENTLY_INSTALLED_1",
+                      "USER_ESTABLISHED_INSTALL_2",
+                      "SECOND_HOMEPAGE_VIEW",
+                      "I_AM_NOT_DEFAULT_BROWSER",
+                      "FXA_NOT_SIGNED_IN"
+                    ],
+                    "style": "MICROSURVEY",
+                    "surface": "microsurvey",
+                    "title": "micro_survey_prompt_title",
+                    "text": "How satisfied are you with Firefox?",
+                    "microsurvey-config": {
+                      "utm-content": "day0-experience",
+                      "answers": [
+                        {
+                          "text": "It's slow or buggy",
+                          "ordering": 4
+                        },
+                        {
+                          "text": "It's missing some features",
+                          "ordering": 0
+                        },
+                        {
+                          "text": "It's confusing or hard to use",
+                          "ordering": 1
+                        },
+                        {
+                          "text": "I don't see a reason to switch",
+                          "ordering": 2
+                        },
+                        {
+                          "text": "No issues so far",
+                          "ordering": 3
+                        }
+                      ]
+                    }
+                  }
+                },
+                "on-control": "show-next-message",
+                "triggers": {
+                  "USER_EN-US_SPEAKER": "locale == en-US",
+                  "USER_RECENTLY_INSTALLED_1": "days_since_install < 1",
+                  "USER_ESTABLISHED_INSTALL_2": "number_of_app_launches >= 2"
+                }
+              }
+            },
+            {
+              "featureId": "microsurveys",
+              "value": {
+                "enabled": true
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "(('android-microsurvey-first-day-users2' in active_experiments) || ((isFirstRun == 'true') && (app_version|versionCompare('150.!') >= 0) && (language in ['en']) && (region in ['US']) && (('android-microsurvey' in enrollments) == false)))",
+      "startDate": "2026-07-02",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 14,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-07-02T13:41:55.728946Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "android-microsurvey-first-day-users3",
+      "id": "android-microsurvey-first-day-users3",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Android Microsurvey - First Day Users3",
+      "userFacingDescription": "Survey for feedback on early experience with Firefox",
+      "isEnrollmentPaused": false,
+      "isRollout": true,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-messaging-microsurveys-release-mobile_first_run-rollout-1",
+        "start": 2800,
+        "count": 300,
+        "total": 10000
+      },
+      "featureIds": [
+        "messaging",
+        "microsurveys"
+      ],
+      "outcomes": [
+        {
+          "slug": "awesomebar",
+          "priority": "primary"
+        },
+        {
+          "slug": "default-browser",
+          "priority": "primary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "messaging",
+              "value": {
+                "messages": {
+                  "android-day0-experience-microsurvey-en-us": {
+                    "experiment": "{experiment}",
+                    "trigger-if-all": [
+                      "USER_RECENTLY_INSTALLED_1",
+                      "USER_ESTABLISHED_INSTALL_2",
+                      "SECOND_HOMEPAGE_VIEW",
+                      "I_AM_NOT_DEFAULT_BROWSER",
+                      "FXA_NOT_SIGNED_IN"
+                    ],
+                    "style": "MICROSURVEY",
+                    "surface": "microsurvey",
+                    "title": "micro_survey_prompt_title",
+                    "text": "How satisfied are you with Firefox?",
+                    "microsurvey-config": {
+                      "utm-content": "day0-experience",
+                      "answers": [
+                        {
+                          "text": "It's slow or buggy",
+                          "ordering": 3
+                        },
+                        {
+                          "text": "It's missing some features",
+                          "ordering": 4
+                        },
+                        {
+                          "text": "It's confusing or hard to use",
+                          "ordering": 0
+                        },
+                        {
+                          "text": "I don't see a reason to switch",
+                          "ordering": 1
+                        },
+                        {
+                          "text": "No issues so far",
+                          "ordering": 2
+                        }
+                      ]
+                    }
+                  }
+                },
+                "on-control": "show-next-message",
+                "triggers": {
+                  "USER_EN-US_SPEAKER": "locale == en-US",
+                  "USER_RECENTLY_INSTALLED_1": "days_since_install < 1",
+                  "USER_ESTABLISHED_INSTALL_2": "number_of_app_launches >= 2"
+                }
+              }
+            },
+            {
+              "featureId": "microsurveys",
+              "value": {
+                "enabled": true
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "(('android-microsurvey-first-day-users3' in active_experiments) || ((isFirstRun == 'true') && (app_version|versionCompare('150.!') >= 0) && (language in ['en']) && (region in ['US']) && (('android-microsurvey' in enrollments) == false) && (('android-microsurvey-first-day-users2' in enrollments) == false)))",
+      "startDate": "2026-07-02",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 14,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-07-02T20:17:56.934400Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "android-microsurvey-first-day-users4",
+      "id": "android-microsurvey-first-day-users4",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Android Microsurvey - First Day Users4",
+      "userFacingDescription": "Survey for feedback on early experience with Firefox",
+      "isEnrollmentPaused": false,
+      "isRollout": true,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-messaging-microsurveys-release-mobile_first_run-rollout-1",
+        "start": 3400,
+        "count": 300,
+        "total": 10000
+      },
+      "featureIds": [
+        "messaging",
+        "microsurveys"
+      ],
+      "outcomes": [
+        {
+          "slug": "awesomebar",
+          "priority": "primary"
+        },
+        {
+          "slug": "default-browser",
+          "priority": "primary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "messaging",
+              "value": {
+                "messages": {
+                  "android-day0-experience-microsurvey-en-us": {
+                    "experiment": "{experiment}",
+                    "trigger-if-all": [
+                      "USER_RECENTLY_INSTALLED_1",
+                      "USER_ESTABLISHED_INSTALL_2",
+                      "SECOND_HOMEPAGE_VIEW",
+                      "I_AM_NOT_DEFAULT_BROWSER",
+                      "FXA_NOT_SIGNED_IN"
+                    ],
+                    "style": "MICROSURVEY",
+                    "surface": "microsurvey",
+                    "title": "micro_survey_prompt_title",
+                    "text": "How satisfied are you with Firefox?",
+                    "microsurvey-config": {
+                      "utm-content": "day0-experience",
+                      "answers": [
+                        {
+                          "text": "It's slow or buggy",
+                          "ordering": 2
+                        },
+                        {
+                          "text": "It's missing some features",
+                          "ordering": 3
+                        },
+                        {
+                          "text": "It's confusing or hard to use",
+                          "ordering": 4
+                        },
+                        {
+                          "text": "I don't see a reason to switch",
+                          "ordering": 0
+                        },
+                        {
+                          "text": "No issues so far",
+                          "ordering": 1
+                        }
+                      ]
+                    }
+                  }
+                },
+                "on-control": "show-next-message",
+                "triggers": {
+                  "USER_EN-US_SPEAKER": "locale == en-US",
+                  "USER_RECENTLY_INSTALLED_1": "days_since_install < 1",
+                  "USER_ESTABLISHED_INSTALL_2": "number_of_app_launches >= 2"
+                }
+              }
+            },
+            {
+              "featureId": "microsurveys",
+              "value": {
+                "enabled": true
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "(('android-microsurvey-first-day-users4' in active_experiments) || ((isFirstRun == 'true') && (app_version|versionCompare('150.!') >= 0) && (language in ['en']) && (region in ['US']) && (('android-microsurvey' in enrollments) == false) && (('android-microsurvey-first-day-users2' in enrollments) == false) && (('android-microsurvey-first-day-users3' in enrollments) == false)))",
+      "startDate": "2026-07-02",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 14,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-07-02T20:18:54.165725Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "android-microsurvey-first-day-users5",
+      "id": "android-microsurvey-first-day-users5",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Android Microsurvey - First Day Users5",
+      "userFacingDescription": "Survey for feedback on early experience with Firefox",
+      "isEnrollmentPaused": false,
+      "isRollout": true,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-messaging-microsurveys-release-mobile_first_run-rollout-1",
+        "start": 3100,
+        "count": 300,
+        "total": 10000
+      },
+      "featureIds": [
+        "messaging",
+        "microsurveys"
+      ],
+      "outcomes": [
+        {
+          "slug": "awesomebar",
+          "priority": "primary"
+        },
+        {
+          "slug": "default-browser",
+          "priority": "primary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "messaging",
+              "value": {
+                "messages": {
+                  "android-day0-experience-microsurvey-en-us": {
+                    "experiment": "{experiment}",
+                    "trigger-if-all": [
+                      "USER_RECENTLY_INSTALLED_1",
+                      "USER_ESTABLISHED_INSTALL_2",
+                      "SECOND_HOMEPAGE_VIEW",
+                      "I_AM_NOT_DEFAULT_BROWSER",
+                      "FXA_NOT_SIGNED_IN"
+                    ],
+                    "style": "MICROSURVEY",
+                    "surface": "microsurvey",
+                    "title": "micro_survey_prompt_title",
+                    "text": "How satisfied are you with Firefox?",
+                    "microsurvey-config": {
+                      "utm-content": "day0-experience",
+                      "answers": [
+                        {
+                          "text": "It's slow or buggy",
+                          "ordering": 1
+                        },
+                        {
+                          "text": "It's missing some features",
+                          "ordering": 2
+                        },
+                        {
+                          "text": "It's confusing or hard to use",
+                          "ordering": 3
+                        },
+                        {
+                          "text": "I don't see a reason to switch",
+                          "ordering": 4
+                        },
+                        {
+                          "text": "No issues so far",
+                          "ordering": 0
+                        }
+                      ]
+                    }
+                  }
+                },
+                "on-control": "show-next-message",
+                "triggers": {
+                  "USER_EN-US_SPEAKER": "locale == en-US",
+                  "USER_RECENTLY_INSTALLED_1": "days_since_install < 1",
+                  "USER_ESTABLISHED_INSTALL_2": "number_of_app_launches >= 2"
+                }
+              }
+            },
+            {
+              "featureId": "microsurveys",
+              "value": {
+                "enabled": true
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "(('android-microsurvey-first-day-users5' in active_experiments) || ((isFirstRun == 'true') && (app_version|versionCompare('150.!') >= 0) && (language in ['en']) && (region in ['US']) && (('android-microsurvey' in enrollments) == false) && (('android-microsurvey-first-day-users2' in enrollments) == false) && (('android-microsurvey-first-day-users3' in enrollments) == false) && (('android-microsurvey-first-day-users4' in enrollments) == false)))",
+      "startDate": "2026-07-02",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 14,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-07-02T20:18:38.469167Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "android-worldcup-feature",
+      "id": "android-worldcup-feature",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Android - Worldcup Feature",
+      "userFacingDescription": "Android - Worldcup Feature",
+      "isEnrollmentPaused": false,
+      "isRollout": false,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-homepage-sports-widget-release-1",
+        "start": 0,
+        "count": 10000,
+        "total": 10000
+      },
+      "featureIds": [
+        "homepage-sports-widget"
+      ],
       "outcomes": [],
       "branches": [
         {
@@ -36,15 +702,98 @@
           },
           "features": [
             {
-              "featureId": "juno-onboarding",
-              "enabled": true,
+              "featureId": "homepage-sports-widget",
               "value": {
-                "use-onboarding-redesign": false,
-                "cards": {
-                  "theme-selection": {
-                    "enabled": false
-                  }
-                }
+                "enabled": false
+              }
+            }
+          ]
+        },
+        {
+          "slug": "treatment-a",
+          "ratio": 19,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "homepage-sports-widget",
+              "value": {
+                "enabled": true
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "((is_already_enrolled) || ((app_version|versionCompare('151.!') >= 0)))",
+      "startDate": "2026-05-08",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 28,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-05-08T16:31:39.743600Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "casual-game-release",
+      "id": "casual-game-release",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Casual Game RELEASE",
+      "userFacingDescription": "Casual game for early user journey engagement and fun",
+      "isEnrollmentPaused": false,
+      "isRollout": false,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-longfox-release-1",
+        "start": 0,
+        "count": 10000,
+        "total": 10000
+      },
+      "featureIds": [
+        "longfox"
+      ],
+      "outcomes": [
+        {
+          "slug": "awesomebar",
+          "priority": "primary"
+        },
+        {
+          "slug": "sponsored_tiles",
+          "priority": "secondary"
+        },
+        {
+          "slug": "pocket",
+          "priority": "secondary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "longfox",
+              "value": {
+                "enabled": false
               }
             }
           ]
@@ -59,84 +808,16 @@
           },
           "features": [
             {
-              "featureId": "juno-onboarding",
-              "enabled": true,
+              "featureId": "longfox",
               "value": {
-                "use-onboarding-redesign": true,
-                "cards": {
-                  "terms-of-service": {
-                    "title": "onboarding_redesign_tou_title",
-                    "primary-button-label": "onboarding_redesign_tou_agree_and_continue_button_label",
-                    "extra-data": {
-                      "term-of-service-data": {
-                        "subheader-one-text": "onboarding_redesign_tou_subheader_one",
-                        "subheader-two-text": "onboarding_redesign_tou_subheader_two",
-                        "subheader-three-text": "onboarding_redesign_tou_subheader_three",
-                        "line-one-text": "onboarding_redesign_tou_body_one",
-                        "line-one-link-text": "onboarding_redesign_tou_body_one_link_text",
-                        "line-two-text": "onboarding_redesign_tou_body_two",
-                        "line-two-link-text": "onboarding_redesign_tou_body_two_link_text",
-                        "line-three-text": "onboarding_redesign_tou_body_three",
-                        "line-three-link-text": "onboarding_redesign_tou_body_three_link_text"
-                      }
-                    }
-                  },
-                  "default-browser": {
-                    "title": "onboarding_redesign_set_default_browser_title",
-                    "body": "onboarding_redesign_set_default_browser_body",
-                    "primary-button-label": "juno_onboarding_default_browser_positive_button",
-                    "secondary-button-label": "juno_onboarding_default_browser_negative_button"
-                  },
-                  "sync-sign-in": {
-                    "title": "onboarding_redesign_sync_title",
-                    "body": "onboarding_redesign_sync_body",
-                    "primary-button-label": "onboarding_redesign_sync_positive_button",
-                    "secondary-button-label": "onboarding_redesign_sync_negative_button"
-                  },
-                  "toolbar-placement": {
-                    "title": "onboarding_redesign_customize_toolbar_title",
-                    "body": "onboarding_customize_toolbar_description",
-                    "image-res": "ic_onboarding_customize_toolbar",
-                    "primary-button-label": "onboarding_redesign_continue_button",
-                    "extra-data": {
-                      "customization-toolbar-data": [
-                        {
-                          "toolbar-type": "toolbar-top",
-                          "label": "onboarding_customize_toolbar_top_option",
-                          "image-res": "ic_onboarding_top_toolbar"
-                        },
-                        {
-                          "toolbar-type": "toolbar-bottom",
-                          "label": "onboarding_customize_toolbar_bottom_option",
-                          "image-res": "ic_onboarding_bottom_toolbar"
-                        }
-                      ]
-                    }
-                  },
-                  "marketing": {
-                    "title": "onboarding_marketing_redesign_title",
-                    "body": "onboarding_marketing_body",
-                    "image-res": "ic_onboarding_marketing_redesign",
-                    "primary-button-label": "onboarding_marketing_redesign_positive_button",
-                    "extra-data": {
-                      "marketing-data": {
-                        "body-line-one-text": "onboarding_marketing_redesign_learn_more",
-                        "body-line-one-link-text": "onboarding_marketing_redesign_learn_more",
-                        "body-line-two-text": "onboarding_marketing_redesign_opt_out_checkbox"
-                      }
-                    }
-                  },
-                  "theme-selection": {
-                    "enabled": false
-                  }
-                }
+                "enabled": true
               }
             }
           ]
         }
       ],
-      "targeting": "(app_version|versionCompare('146.0.1') >= 0)",
-      "startDate": "2025-12-10",
+      "targeting": "(('casual-game-release' in active_experiments) || ((days_since_install < 7) && (app_version|versionCompare('153.!') >= 0)))",
+      "startDate": "2026-07-06",
       "enrollmentEndDate": null,
       "endDate": null,
       "proposedDuration": 28,
@@ -145,256 +826,7 @@
       "featureValidationOptOut": false,
       "localizations": null,
       "locales": null,
-      "publishedDate": "2025-12-10T19:36:16.354540Z",
-      "isFirefoxLabsOptIn": false,
-      "firefoxLabsTitle": "",
-      "firefoxLabsDescription": "",
-      "firefoxLabsDescriptionLinks": null,
-      "firefoxLabsGroup": "",
-      "requiresRestart": false
-    },
-    {
-      "schemaVersion": "1.12.0",
-      "slug": "android-tou-any-users",
-      "id": "android-tou-any-users",
-      "arguments": {},
-      "application": "org.mozilla.firefox",
-      "appName": "fenix",
-      "appId": "org.mozilla.firefox",
-      "channel": "release",
-      "userFacingName": "Android ToU any users",
-      "userFacingDescription": "Test Nimbus advanced targeting for Android users who have already accepted the ToU.",
-      "isEnrollmentPaused": true,
-      "isRollout": false,
-      "bucketConfig": {
-        "randomizationUnit": "nimbus_id",
-        "namespace": "fenix-terms-of-use-prompt-release-1",
-        "start": 4000,
-        "count": 100,
-        "total": 10000
-      },
-      "featureIds": [
-        "terms-of-use-prompt"
-      ],
-      "probeSets": [],
-      "outcomes": [],
-      "branches": [
-        {
-          "slug": "control",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "terms-of-use-prompt",
-              "enabled": true,
-              "value": {
-                "enabled": false,
-                "max-display-count": 0
-              }
-            }
-          ]
-        },
-        {
-          "slug": "treatment-a",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "terms-of-use-prompt",
-              "enabled": true,
-              "value": {
-                "enabled": true,
-                "max-display-count": 2
-              }
-            }
-          ]
-        }
-      ],
-      "targeting": "((is_already_enrolled) || ((user_accepted_tou == false) && (app_version|versionCompare('144.0.1') >= 0) && (('android-tou-no-sponsored-content-opt-outs' in enrollments) == false)))",
-      "startDate": "2025-10-17",
-      "enrollmentEndDate": "2025-10-28",
-      "endDate": null,
-      "proposedDuration": 28,
-      "proposedEnrollment": 14,
-      "referenceBranch": "control",
-      "featureValidationOptOut": false,
-      "localizations": null,
-      "locales": null,
-      "publishedDate": "2025-10-17T22:35:39.913230Z",
-      "isFirefoxLabsOptIn": false,
-      "firefoxLabsTitle": "",
-      "firefoxLabsDescription": "",
-      "firefoxLabsDescriptionLinks": null,
-      "firefoxLabsGroup": "",
-      "requiresRestart": false
-    },
-    {
-      "schemaVersion": "1.12.0",
-      "slug": "android-tou-no-sponsored-content-opt-outs",
-      "id": "android-tou-no-sponsored-content-opt-outs",
-      "arguments": {},
-      "application": "org.mozilla.firefox",
-      "appName": "fenix",
-      "appId": "org.mozilla.firefox",
-      "channel": "release",
-      "userFacingName": "Android ToU no sponsored content opt outs",
-      "userFacingDescription": "Test Nimbus advanced targeting for Android users who have already accepted the ToU.",
-      "isEnrollmentPaused": true,
-      "isRollout": false,
-      "bucketConfig": {
-        "randomizationUnit": "nimbus_id",
-        "namespace": "fenix-terms-of-use-prompt-release-1",
-        "start": 5500,
-        "count": 250,
-        "total": 10000
-      },
-      "featureIds": [
-        "terms-of-use-prompt"
-      ],
-      "probeSets": [],
-      "outcomes": [],
-      "branches": [
-        {
-          "slug": "control",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "terms-of-use-prompt",
-              "enabled": true,
-              "value": {
-                "enabled": false,
-                "max-display-count": 0
-              }
-            }
-          ]
-        },
-        {
-          "slug": "treatment-a",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "terms-of-use-prompt",
-              "enabled": true,
-              "value": {
-                "enabled": true,
-                "max-display-count": 5
-              }
-            }
-          ]
-        }
-      ],
-      "targeting": "((is_already_enrolled) || ((user_accepted_tou == false && no_shortcuts_or_stories_opt_outs == true && days_since_install >= 28) && (app_version|versionCompare('144.!') >= 0) && (language in ['en']) && (region in ['CA', 'US']) && (('android-tou-any-users' in enrollments) == false)))",
-      "startDate": "2025-11-06",
-      "enrollmentEndDate": "2025-11-10",
-      "endDate": null,
-      "proposedDuration": 28,
-      "proposedEnrollment": 7,
-      "referenceBranch": "control",
-      "featureValidationOptOut": false,
-      "localizations": null,
-      "locales": null,
-      "publishedDate": "2025-11-06T23:14:16.712029Z",
-      "isFirefoxLabsOptIn": false,
-      "firefoxLabsTitle": "",
-      "firefoxLabsDescription": "",
-      "firefoxLabsDescriptionLinks": null,
-      "firefoxLabsGroup": "",
-      "requiresRestart": false
-    },
-    {
-      "schemaVersion": "1.12.0",
-      "slug": "android-tou-scrim",
-      "id": "android-tou-scrim",
-      "arguments": {},
-      "application": "org.mozilla.firefox",
-      "appName": "fenix",
-      "appId": "org.mozilla.firefox",
-      "channel": "release",
-      "userFacingName": "Android ToU scrim",
-      "userFacingDescription": "Test Nimbus advanced targeting for Android users who have already accepted the ToU.",
-      "isEnrollmentPaused": true,
-      "isRollout": false,
-      "bucketConfig": {
-        "randomizationUnit": "nimbus_id",
-        "namespace": "fenix-terms-of-use-prompt-release-1",
-        "start": 6000,
-        "count": 25,
-        "total": 10000
-      },
-      "featureIds": [
-        "terms-of-use-prompt"
-      ],
-      "probeSets": [],
-      "outcomes": [],
-      "branches": [
-        {
-          "slug": "control",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "terms-of-use-prompt",
-              "enabled": true,
-              "value": {
-                "enabled": false,
-                "max-display-count": 0
-              }
-            }
-          ]
-        },
-        {
-          "slug": "treatment-a",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "terms-of-use-prompt",
-              "enabled": true,
-              "value": {
-                "enabled": true,
-                "max-display-count": 2
-              }
-            }
-          ]
-        }
-      ],
-      "targeting": "((is_already_enrolled) || ((user_accepted_tou == false) && (app_version|versionCompare('145.0.2') >= 0) && (('android-tou-any-users' in enrollments) == false) && (('android-tou-no-sponsored-content-opt-outs' in enrollments) == false)))",
-      "startDate": "2025-11-25",
-      "enrollmentEndDate": "2025-12-02",
-      "endDate": null,
-      "proposedDuration": 28,
-      "proposedEnrollment": 7,
-      "referenceBranch": "control",
-      "featureValidationOptOut": false,
-      "localizations": null,
-      "locales": null,
-      "publishedDate": "2025-11-25T21:48:38.671619Z",
+      "publishedDate": "2026-07-06T20:33:15.625250Z",
       "isFirefoxLabsOptIn": false,
       "firefoxLabsTitle": "",
       "firefoxLabsDescription": "",
@@ -406,8 +838,6 @@
       "schemaVersion": "1.12.0",
       "slug": "long-term-holdback-2025-h1-growth-android",
       "id": "long-term-holdback-2025-h1-growth-android",
-      "arguments": {},
-      "application": "org.mozilla.firefox",
       "appName": "fenix",
       "appId": "org.mozilla.firefox",
       "channel": "release",
@@ -425,7 +855,6 @@
       "featureIds": [
         "no-feature-fenix"
       ],
-      "probeSets": [],
       "outcomes": [],
       "branches": [
         {
@@ -439,7 +868,6 @@
           "features": [
             {
               "featureId": "no-feature-fenix",
-              "enabled": true,
               "value": {}
             }
           ]
@@ -455,7 +883,6 @@
           "features": [
             {
               "featureId": "no-feature-fenix",
-              "enabled": true,
               "value": {}
             }
           ]
@@ -481,147 +908,34 @@
     },
     {
       "schemaVersion": "1.12.0",
-      "slug": "setup-checklist-all-users",
-      "id": "setup-checklist-all-users",
-      "arguments": {},
-      "application": "org.mozilla.firefox_beta",
-      "appName": "fenix",
-      "appId": "org.mozilla.firefox_beta",
-      "channel": "beta",
-      "userFacingName": "Setup checklist (all users)",
-      "userFacingDescription": "Android Setup Checklist",
-      "isEnrollmentPaused": true,
-      "isRollout": false,
-      "bucketConfig": {
-        "randomizationUnit": "nimbus_id",
-        "namespace": "fenix-setup-checklist-beta-1",
-        "start": 5000,
-        "count": 5000,
-        "total": 10000
-      },
-      "featureIds": [
-        "setup-checklist"
-      ],
-      "probeSets": [],
-      "outcomes": [
-        {
-          "slug": "onboarding",
-          "priority": "primary"
-        }
-      ],
-      "branches": [
-        {
-          "slug": "control",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "setup-checklist",
-              "enabled": true,
-              "value": {
-                "enabled": false,
-                "setup-checklist-type": "collection-1"
-              }
-            }
-          ]
-        },
-        {
-          "slug": "treatment-a",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "setup-checklist",
-              "enabled": true,
-              "value": {
-                "enabled": true,
-                "setup-checklist-type": "collection-1"
-              }
-            }
-          ]
-        },
-        {
-          "slug": "treatment-b",
-          "ratio": 1,
-          "feature": {
-            "featureId": "this-is-included-for-mobile-pre-96-support",
-            "enabled": false,
-            "value": {}
-          },
-          "features": [
-            {
-              "featureId": "setup-checklist",
-              "enabled": true,
-              "value": {
-                "enabled": true,
-                "setup-checklist-type": "collection-2"
-              }
-            }
-          ]
-        }
-      ],
-      "targeting": "((android_sdk_version|versionCompare('26') >= 0)) && (app_version|versionCompare('139.!') >= 0)",
-      "startDate": "2025-07-24",
-      "enrollmentEndDate": "2025-08-18",
-      "endDate": null,
-      "proposedDuration": 28,
-      "proposedEnrollment": 7,
-      "referenceBranch": "control",
-      "featureValidationOptOut": false,
-      "localizations": null,
-      "locales": null,
-      "publishedDate": "2025-07-24T14:49:39.587775Z",
-      "isFirefoxLabsOptIn": false,
-      "firefoxLabsTitle": null,
-      "firefoxLabsDescription": null,
-      "firefoxLabsDescriptionLinks": null,
-      "firefoxLabsGroup": null,
-      "requiresRestart": false
-    },
-    {
-      "schemaVersion": "1.12.0",
-      "slug": "simplify-homescreen-new-users-14501",
-      "id": "simplify-homescreen-new-users-14501",
-      "arguments": {},
-      "application": "org.mozilla.firefox",
+      "slug": "tab-groups-android-experiment-new-users",
+      "id": "tab-groups-android-experiment-new-users",
       "appName": "fenix",
       "appId": "org.mozilla.firefox",
       "channel": "release",
-      "userFacingName": "Simplify Homescreen New-users 145.0.1",
-      "userFacingDescription": "Simplify Homescreen",
-      "isEnrollmentPaused": true,
+      "userFacingName": "Tab Groups - Android - Experiment (new users)",
+      "userFacingDescription": "Tab Groups for Android",
+      "isEnrollmentPaused": false,
       "isRollout": false,
       "bucketConfig": {
         "randomizationUnit": "nimbus_id",
-        "namespace": "fenix-homescreen-release-9",
+        "namespace": "fenix-tab-groups-tab-groups-drag-and-drop-release-2",
         "start": 0,
         "count": 10000,
         "total": 10000
       },
       "featureIds": [
-        "homescreen"
+        "tab-groups",
+        "tab-groups-drag-and-drop"
       ],
-      "probeSets": [],
       "outcomes": [
         {
           "slug": "awesomebar",
           "priority": "primary"
         },
         {
-          "slug": "pocket",
-          "priority": "secondary"
-        },
-        {
-          "slug": "sponsored_tiles",
-          "priority": "secondary"
+          "slug": "default-browser",
+          "priority": "primary"
         }
       ],
       "branches": [
@@ -635,20 +949,15 @@
           },
           "features": [
             {
-              "featureId": "homescreen",
-              "enabled": true,
+              "featureId": "tab-groups",
               "value": {
-                "sections-enabled": {
-                  "top-sites": true,
-                  "header": true,
-                  "jump-back-in": true,
-                  "bookmarks": true,
-                  "recent-explorations": true,
-                  "pocket": true,
-                  "synced-tabs": true,
-                  "pocket-sponsored-stories": true,
-                  "collections": true
-                }
+                "enabled": false
+              }
+            },
+            {
+              "featureId": "tab-groups-drag-and-drop",
+              "value": {
+                "enabled": false
               }
             }
           ]
@@ -663,28 +972,23 @@
           },
           "features": [
             {
-              "featureId": "homescreen",
-              "enabled": true,
+              "featureId": "tab-groups",
               "value": {
-                "sections-enabled": {
-                  "top-sites": true,
-                  "header": false,
-                  "jump-back-in": false,
-                  "bookmarks": false,
-                  "recent-explorations": false,
-                  "pocket": true,
-                  "synced-tabs": false,
-                  "pocket-sponsored-stories": true,
-                  "collections": false
-                }
+                "enabled": true
+              }
+            },
+            {
+              "featureId": "tab-groups-drag-and-drop",
+              "value": {
+                "enabled": true
               }
             }
           ]
         }
       ],
-      "targeting": "((is_already_enrolled) || ((days_since_install < 7) && (app_version|versionCompare('145.0.1') >= 0)))",
-      "startDate": "2025-11-07",
-      "enrollmentEndDate": "2025-11-26",
+      "targeting": "((is_already_enrolled) || ((isFirstRun == 'true') && (app_version|versionCompare('152.!') >= 0)))",
+      "startDate": "2026-05-20",
+      "enrollmentEndDate": null,
       "endDate": null,
       "proposedDuration": 28,
       "proposedEnrollment": 14,
@@ -692,7 +996,82 @@
       "featureValidationOptOut": false,
       "localizations": null,
       "locales": null,
-      "publishedDate": "2025-11-07T16:46:50.477740Z",
+      "publishedDate": "2026-05-20T14:51:32.328638Z",
+      "isFirefoxLabsOptIn": false,
+      "firefoxLabsTitle": "",
+      "firefoxLabsDescription": "",
+      "firefoxLabsDescriptionLinks": null,
+      "firefoxLabsGroup": "",
+      "requiresRestart": false
+    },
+    {
+      "schemaVersion": "1.12.0",
+      "slug": "tab-groups-android-rollout",
+      "id": "tab-groups-android-rollout",
+      "appName": "fenix",
+      "appId": "org.mozilla.firefox",
+      "channel": "release",
+      "userFacingName": "Tab Groups - Android - Rollout",
+      "userFacingDescription": "Tab Groups for Android",
+      "isEnrollmentPaused": false,
+      "isRollout": true,
+      "bucketConfig": {
+        "randomizationUnit": "nimbus_id",
+        "namespace": "fenix-tab-groups-tab-groups-drag-and-drop-release-no_targeting-rollout-1",
+        "start": 0,
+        "count": 2500,
+        "total": 10000
+      },
+      "featureIds": [
+        "tab-groups",
+        "tab-groups-drag-and-drop"
+      ],
+      "outcomes": [
+        {
+          "slug": "awesomebar",
+          "priority": "primary"
+        },
+        {
+          "slug": "default-browser",
+          "priority": "primary"
+        }
+      ],
+      "branches": [
+        {
+          "slug": "control",
+          "ratio": 1,
+          "feature": {
+            "featureId": "this-is-included-for-mobile-pre-96-support",
+            "enabled": false,
+            "value": {}
+          },
+          "features": [
+            {
+              "featureId": "tab-groups",
+              "value": {
+                "enabled": true
+              }
+            },
+            {
+              "featureId": "tab-groups-drag-and-drop",
+              "value": {
+                "enabled": true
+              }
+            }
+          ]
+        }
+      ],
+      "targeting": "((is_already_enrolled) || ((app_version|versionCompare('152.!') >= 0)))",
+      "startDate": "2026-05-20",
+      "enrollmentEndDate": null,
+      "endDate": null,
+      "proposedDuration": 28,
+      "proposedEnrollment": 14,
+      "referenceBranch": "control",
+      "featureValidationOptOut": false,
+      "localizations": null,
+      "locales": null,
+      "publishedDate": "2026-05-20T14:52:34.758303Z",
       "isFirefoxLabsOptIn": false,
       "firefoxLabsTitle": "",
       "firefoxLabsDescription": "",

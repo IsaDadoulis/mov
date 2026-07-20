@@ -2,6 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+do_get_profile();
+
+const { sanitizeUntrustedContent } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/ChatUtils.sys.mjs"
+);
+
 const { getOpenTabs } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/models/Tools.sys.mjs"
 );
@@ -22,11 +28,16 @@ function createFakeTab(url, title, lastAccessed) {
   };
 }
 
-function createFakeWindow(tabs, closed = false) {
+function createFakeWindow(tabs, closed = false, isAIWindow = true) {
   return {
     closed,
     gBrowser: {
       tabs,
+    },
+    document: {
+      documentElement: {
+        hasAttribute: attr => attr === "ai-window" && isAIWindow,
+      },
     },
   };
 }
@@ -65,40 +76,41 @@ add_task(async function test_getOpenTabs_basic() {
       createFakeTab("https://firefox.com", "Firefox", 3000),
     ]);
 
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(fakeWindow);
+    sb.stub(BrowserWindowTracker, "orderedWindows").get(() => [fakeWindow]);
     setupPageDataServiceMock(sb, {
       "https://firefox.com": "Firefox browser homepage",
       "https://mozilla.org": "Mozilla organization site",
     });
 
-    const tabs = await getOpenTabs();
+    const tabs = await getOpenTabs(makeConversation());
 
     Assert.equal(tabs.length, 3, "Should return all 3 tabs");
     Assert.equal(tabs[0].url, "https://firefox.com", "Most recent tab first");
-    Assert.equal(tabs[0].title, "Firefox", "Title should match");
     Assert.equal(
-      tabs[0].description,
-      "Firefox browser homepage",
-      "Description should be fetched"
+      tabs[0].title,
+      sanitizeUntrustedContent("Firefox"),
+      "Title should match"
     );
+    // @todo Bug2009194
+    // Assert.equal(
+    //   tabs[0].description,
+    //   "Firefox browser homepage",
+    //   "Description should be fetched"
+    // );
     Assert.equal(tabs[1].url, "https://mozilla.org", "Second most recent tab");
-    Assert.equal(
-      tabs[1].description,
-      "Mozilla organization site",
-      "Description should be fetched"
-    );
+    // @todo Bug2009194
+    // Assert.equal(
+    //   tabs[1].description,
+    //   "Mozilla organization site",
+    //   "Description should be fetched"
+    // );
     Assert.equal(tabs[2].url, "https://example.com", "Least recent tab");
-    Assert.equal(
-      tabs[2].description,
-      "",
-      "Description should be empty when not available"
-    );
   } finally {
     sb.restore();
   }
 });
 
-add_task(async function test_getOpenTabs_filters_about_urls() {
+add_task(async function test_getOpenTabs_filters_non_web_urls() {
   const BrowserWindowTracker = ChromeUtils.importESModule(
     "resource:///modules/BrowserWindowTracker.sys.mjs"
   ).BrowserWindowTracker;
@@ -112,17 +124,21 @@ add_task(async function test_getOpenTabs_filters_about_urls() {
       createFakeTab("about:config", "Config", 3000),
       createFakeTab("https://mozilla.org", "Mozilla", 4000),
       createFakeTab("about:blank", "Blank", 5000),
+      createFakeTab("chrome://browser/content/browser.xhtml", "Chrome", 6000),
+      createFakeTab("moz-extension://abc/page.html", "Extension", 7000),
+      createFakeTab("file:///home/user/doc.html", "Local File", 8000),
+      createFakeTab("data:text/html,hello", "Data URL", 9000),
     ]);
 
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(fakeWindow);
+    sb.stub(BrowserWindowTracker, "orderedWindows").get(() => [fakeWindow]);
     setupPageDataServiceMock(sb);
 
-    const tabs = await getOpenTabs();
+    const tabs = await getOpenTabs(makeConversation());
 
     Assert.equal(
       tabs.length,
       2,
-      "Should only return non-about: tabs (filtered 3)"
+      "Should only return http/https tabs (filtered 7)"
     );
     Assert.equal(
       tabs[0].url,
@@ -131,15 +147,17 @@ add_task(async function test_getOpenTabs_filters_about_urls() {
     );
     Assert.equal(tabs[1].url, "https://example.com", "Should return example");
     Assert.ok(
-      !tabs.some(t => t.url.startsWith("about:")),
-      "No about: URLs in results"
+      tabs.every(
+        t => t.url.startsWith("https://") || t.url.startsWith("http://")
+      ),
+      "Only http/https URLs in results"
     );
   } finally {
     sb.restore();
   }
 });
 
-add_task(async function test_getOpenTabs_limits_to_n() {
+add_task(async function test_getOpenTabs_pagination() {
   const BrowserWindowTracker = ChromeUtils.importESModule(
     "resource:///modules/BrowserWindowTracker.sys.mjs"
   ).BrowserWindowTracker;
@@ -155,28 +173,23 @@ add_task(async function test_getOpenTabs_limits_to_n() {
     }
     const fakeWindow = createFakeWindow(tabs);
 
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(fakeWindow);
+    sb.stub(BrowserWindowTracker, "orderedWindows").get(() => [fakeWindow]);
     setupPageDataServiceMock(sb);
 
-    const result = await getOpenTabs(10);
-
-    Assert.equal(result.length, 10, "Should return at most 10 tabs");
+    // Test default limit
+    const defaultResult = await getOpenTabs(makeConversation());
+    Assert.equal(defaultResult.length, 15, "Should return at most 15 tabs");
     Assert.equal(
-      result[0].url,
+      defaultResult[0].url,
       "https://example19.com",
       "First tab should be most recent"
     );
-    Assert.equal(
-      result[9].url,
-      "https://example10.com",
-      "Last tab should be 10th most recent"
-    );
   } finally {
     sb.restore();
   }
 });
 
-add_task(async function test_getOpenTabs_default_limit() {
+add_task(async function test_getOpenTabs_filters_non_ai_windows() {
   const BrowserWindowTracker = ChromeUtils.importESModule(
     "resource:///modules/BrowserWindowTracker.sys.mjs"
   ).BrowserWindowTracker;
@@ -184,151 +197,73 @@ add_task(async function test_getOpenTabs_default_limit() {
   const sb = sinon.createSandbox();
 
   try {
-    const tabs = [];
-    for (let i = 0; i < 20; i++) {
-      tabs.push(
-        createFakeTab(`https://example${i}.com`, `Example ${i}`, i * 1000)
-      );
-    }
-    const fakeWindow = createFakeWindow(tabs);
-
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(fakeWindow);
-    setupPageDataServiceMock(sb);
-
-    const result = await getOpenTabs();
-
-    Assert.equal(result.length, 15, "Should default to 15 tabs");
-  } finally {
-    sb.restore();
-  }
-});
-
-add_task(async function test_getOpenTabs_single_window_multiple_tabs() {
-  const BrowserWindowTracker = ChromeUtils.importESModule(
-    "resource:///modules/BrowserWindowTracker.sys.mjs"
-  ).BrowserWindowTracker;
-
-  const sb = sinon.createSandbox();
-
-  try {
-    const window1 = createFakeWindow([
-      createFakeTab("https://tab1.com", "Tab1", 1000),
-      createFakeTab("https://tab2.com", "Tab2", 2000),
-      createFakeTab("https://tab3.com", "Tab3", 3000),
-      createFakeTab("https://tab4.com", "Tab4", 4000),
-    ]);
-
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(window1);
-    setupPageDataServiceMock(sb);
-
-    const tabs = await getOpenTabs();
-
-    Assert.equal(tabs.length, 4, "Should return all tabs from current window");
-    Assert.equal(
-      tabs[0].url,
-      "https://tab4.com",
-      "Most recent tab from current window"
-    );
-    Assert.equal(tabs[1].url, "https://tab3.com", "Second most recent");
-    Assert.equal(tabs[2].url, "https://tab2.com", "Third most recent");
-    Assert.equal(tabs[3].url, "https://tab1.com", "Least recent");
-  } finally {
-    sb.restore();
-  }
-});
-
-add_task(async function test_getOpenTabs_closed_window() {
-  const BrowserWindowTracker = ChromeUtils.importESModule(
-    "resource:///modules/BrowserWindowTracker.sys.mjs"
-  ).BrowserWindowTracker;
-
-  const sb = sinon.createSandbox();
-
-  try {
-    const closedWindow = createFakeWindow(
-      [createFakeTab("https://closed.com", "Closed", 2000)],
+    const aiWindow = createFakeWindow(
+      [
+        createFakeTab("https://ai1.com", "AI Tab 1", 1000),
+        createFakeTab("https://ai2.com", "AI Tab 2", 2000),
+      ],
+      false,
       true
     );
 
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(closedWindow);
-    setupPageDataServiceMock(sb);
-
-    const tabs = await getOpenTabs();
-
-    Assert.equal(tabs.length, 0, "Should return empty array for closed window");
-  } finally {
-    sb.restore();
-  }
-});
-
-add_task(async function test_getOpenTabs_window_without_gBrowser() {
-  const BrowserWindowTracker = ChromeUtils.importESModule(
-    "resource:///modules/BrowserWindowTracker.sys.mjs"
-  ).BrowserWindowTracker;
-
-  const sb = sinon.createSandbox();
-
-  try {
-    const windowWithoutGBrowser = {
-      closed: false,
-      gBrowser: null,
-    };
-
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(
-      windowWithoutGBrowser
+    const classicWindow = createFakeWindow(
+      [
+        createFakeTab("https://classic1.com", "Classic Tab 1", 3000),
+        createFakeTab("https://classic2.com", "Classic Tab 2", 4000),
+      ],
+      false,
+      false
     );
+
+    sb.stub(BrowserWindowTracker, "orderedWindows").get(() => [
+      classicWindow,
+      aiWindow,
+    ]);
     setupPageDataServiceMock(sb);
 
-    const tabs = await getOpenTabs();
+    const tabs = await getOpenTabs(makeConversation());
 
     Assert.equal(
       tabs.length,
-      0,
-      "Should return empty array for window without gBrowser"
+      2,
+      "Should only return tabs from AI Windows (filtered 2 classic tabs)"
+    );
+    Assert.equal(tabs[0].url, "https://ai2.com", "Most recent AI tab");
+    Assert.equal(tabs[1].url, "https://ai1.com", "Second AI tab");
+    Assert.ok(
+      !tabs.some(t => t.url.includes("classic")),
+      "No classic window tabs in results"
     );
   } finally {
     sb.restore();
   }
 });
 
-add_task(async function test_getOpenTabs_empty_window() {
-  const BrowserWindowTracker = ChromeUtils.importESModule(
-    "resource:///modules/BrowserWindowTracker.sys.mjs"
-  ).BrowserWindowTracker;
+add_task(async function test_getOpenTabs_sets_security_flags() {
+  const conversation = makeConversation();
+  await getOpenTabs(conversation);
+  conversation.securityProperties.commit();
 
-  const sb = sinon.createSandbox();
-
-  try {
-    const emptyWindow = createFakeWindow([]);
-
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(emptyWindow);
-    setupPageDataServiceMock(sb);
-
-    const tabs = await getOpenTabs();
-
-    Assert.equal(tabs.length, 0, "Should return empty array for no tabs");
-  } finally {
-    sb.restore();
-  }
+  Assert.strictEqual(
+    conversation.securityProperties.privateData,
+    true,
+    "private_data true"
+  );
+  Assert.strictEqual(
+    conversation.securityProperties.untrustedInput,
+    false,
+    "untrusted_input false"
+  );
 });
 
-add_task(async function test_getOpenTabs_no_window() {
-  const BrowserWindowTracker = ChromeUtils.importESModule(
-    "resource:///modules/BrowserWindowTracker.sys.mjs"
-  ).BrowserWindowTracker;
+add_task(async function test_getOpenTabs_allowed_when_flags_set() {
+  const conversation = makeConversation({
+    privateData: true,
+    untrustedInput: true,
+  });
+  const tabs = await getOpenTabs(conversation);
 
-  const sb = sinon.createSandbox();
-
-  try {
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(null);
-    setupPageDataServiceMock(sb);
-
-    const tabs = await getOpenTabs();
-
-    Assert.equal(tabs.length, 0, "Should return empty array when no window");
-  } finally {
-    sb.restore();
-  }
+  Assert.ok(Array.isArray(tabs), "returns array, not refusal");
 });
 
 add_task(async function test_getOpenTabs_return_structure() {
@@ -343,28 +278,22 @@ add_task(async function test_getOpenTabs_return_structure() {
       createFakeTab("https://test.com", "Test Page", 1000),
     ]);
 
-    sb.stub(BrowserWindowTracker, "getTopWindow").returns(fakeWindow);
+    sb.stub(BrowserWindowTracker, "orderedWindows").get(() => [fakeWindow]);
     setupPageDataServiceMock(sb, {
       "https://test.com": "A test page description",
     });
 
-    const tabs = await getOpenTabs();
+    const tabs = await getOpenTabs(makeConversation());
 
     Assert.equal(tabs.length, 1, "Should return one tab");
 
     const tab = tabs[0];
     Assert.ok("url" in tab, "Tab should have url property");
     Assert.ok("title" in tab, "Tab should have title property");
-    Assert.ok("description" in tab, "Tab should have description property");
     Assert.ok("lastAccessed" in tab, "Tab should have lastAccessed property");
 
     Assert.equal(typeof tab.url, "string", "url should be a string");
     Assert.equal(typeof tab.title, "string", "title should be a string");
-    Assert.equal(
-      typeof tab.description,
-      "string",
-      "description should be a string"
-    );
     Assert.equal(
       typeof tab.lastAccessed,
       "number",
@@ -372,12 +301,17 @@ add_task(async function test_getOpenTabs_return_structure() {
     );
 
     Assert.equal(tab.url, "https://test.com", "url value correct");
-    Assert.equal(tab.title, "Test Page", "title value correct");
     Assert.equal(
-      tab.description,
-      "A test page description",
-      "description should be fetched from PageDataService"
+      tab.title,
+      sanitizeUntrustedContent("Test Page"),
+      "title value correct"
     );
+    // @todo Bug2009194
+    // Assert.equal(
+    //   tab.description,
+    //   "A test page description",
+    //   "description should be fetched from PageDataService"
+    // );
     Assert.equal(tab.lastAccessed, 1000, "lastAccessed value correct");
   } finally {
     sb.restore();

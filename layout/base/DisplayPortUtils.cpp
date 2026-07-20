@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -36,6 +34,7 @@ using gfx::IntSize;
 
 using layers::FrameMetrics;
 using layers::ScrollableLayerGuid;
+using NonZeroScrollRangeOnly = ScrollContainerFrame::NonZeroScrollRangeOnly;
 
 typedef ScrollableLayerGuid::ViewID ViewID;
 
@@ -824,7 +823,7 @@ bool DisplayPortUtils::MaybeCreateDisplayPort(
   // will get a displayport.
   MOZ_ASSERT(nsLayoutUtils::AsyncPanZoomEnabled(aScrollContainerFrame));
   if (!aBuilder->HaveScrollableDisplayPort() &&
-      aScrollContainerFrame->WantAsyncScroll()) {
+      aScrollContainerFrame->WantAsyncScroll(NonZeroScrollRangeOnly::Yes)) {
     bool haveDisplayPort = HasNonMinimalNonZeroDisplayPort(content);
     // If we don't already have a displayport, calculate and set one.
     if (!haveDisplayPort) {
@@ -838,6 +837,7 @@ bool DisplayPortUtils::MaybeCreateDisplayPort(
           ("Setting DP on first-encountered scrollId=%" PRIu64 "\n", viewId));
 
       CalculateAndSetDisplayPortMargins(aScrollContainerFrame, aRepaintMode);
+      SetZeroMarginDisplayPortOnAsyncScrollableAncestors(aScrollContainerFrame);
 #ifdef DEBUG
       haveDisplayPort = HasNonMinimalDisplayPort(content);
       MOZ_ASSERT(haveDisplayPort,
@@ -1394,28 +1394,29 @@ bool DisplayPortUtils::ShouldAsyncScrollWithAnchor(
   MOZ_ASSERT(!aAxes.isEmpty());
 
   // ShouldAsyncScrollWithAnchorNotCached can call recursively and modify
-  // AsyncScrollsWithAnchorHashmap, so we use this to only do one hashtable
-  // lookup and only call ShouldAsyncScrollWithAnchorNotCached if not already
-  // present in the hashtable.
-  bool wasPresent = true;
-  auto& entry = aBuilder->AsyncScrollsWithAnchorHashmap().LookupOrInsertWith(
-      aFrame, [&]() {
-        wasPresent = false;
-        return true;
-      });
-  if (!wasPresent) {
-    bool reportToDoc = false;
-    entry = ShouldAsyncScrollWithAnchorNotCached(aFrame, aAnchor, aBuilder,
-                                                 aAxes, &reportToDoc);
-    if (!entry && reportToDoc) {
-      auto* pc = aFrame->PresContext();
-      pc->Document()->ReportHasScrollLinkedEffect(
-          pc->RefreshDriver()->MostRecentRefresh(),
-          dom::Document::ReportToConsole::No);
-    }
+  // AsyncScrollsWithAnchorHashmap, so we have to be careful to not hold an
+  // entry in the hashtable during a call to
+  // ShouldAsyncScrollWithAnchorNotCached. Unfortunately this means that we have
+  // to do two hashtable lookups if the frame is not present in the hashtable.
+  if (auto entry = aBuilder->AsyncScrollsWithAnchorHashmap().Lookup(aFrame)) {
+    return *entry;
+  }
+  bool reportToDoc = false;
+  bool shouldAsyncScrollWithAnchor = ShouldAsyncScrollWithAnchorNotCached(
+      aFrame, aAnchor, aBuilder, aAxes, &reportToDoc);
+  {
+    bool& entry =
+        aBuilder->AsyncScrollsWithAnchorHashmap().LookupOrInsert(aFrame);
+    entry = shouldAsyncScrollWithAnchor;
+  }
+  if (reportToDoc) {
+    auto* pc = aFrame->PresContext();
+    pc->Document()->ReportHasScrollLinkedEffect(
+        pc->RefreshDriver()->MostRecentRefresh(),
+        dom::Document::ReportToConsole::No);
   }
 
-  return entry;
+  return shouldAsyncScrollWithAnchor;
 }
 
 }  // namespace mozilla

@@ -9,8 +9,7 @@ Blame
 .. image:: img/blame.png
     :class: border
     :alt: The blame popup
-    :width: 683px
-
+    :width: 688px
 
 .. _searchfox-blame-strip:
 
@@ -26,6 +25,9 @@ annotated diff
 
 full diff
   Open the full diff view on the repository, e.g. on `hg.mozilla.org`.
+
+Phabricator Revision
+  Open the Phabricator revision for the commit.
 
 Show latest version without this line
   Open the revision-specific URL of the last revision before the given commit.

@@ -14,7 +14,7 @@ const MAX_DATA_URL_LENGTH = 40;
  * - why their expectations may not have been fulfilled
  * - how browsers process CSS
  *
- * @constructor
+ * @class
  */
 
 loader.lazyRequireGetter(
@@ -71,6 +71,7 @@ exports.STATUS = {
  * Mapping of CSS at-Rule className to CSSRule type name.
  */
 exports.CSSAtRuleClassNameType = {
+  CSSAppearanceBaseRule: "appearance-base",
   CSSContainerRule: "container",
   CSSCounterStyleRule: "counter-style",
   CSSDocumentRule: "document",
@@ -571,7 +572,8 @@ function getBindingElementAndPseudo(node) {
     if (
       implementedPseudoElement === "::marker" ||
       implementedPseudoElement === "::before" ||
-      implementedPseudoElement === "::after"
+      implementedPseudoElement === "::after" ||
+      implementedPseudoElement === "::backdrop"
     ) {
       pseudo = getNodeDisplayName(node);
       bindingElement = node.parentNode;
@@ -679,7 +681,7 @@ const findCssSelector = function (ele) {
     return "";
   }
 
-  const cssEscape = ele.ownerGlobal.CSS.escape;
+  const cssEscape = ele.documentGlobal.CSS.escape;
 
   // document.querySelectorAll("#id") returns multiple if elements share an ID
   if (
@@ -750,7 +752,7 @@ function getCssPath(ele) {
     return "";
   }
 
-  const nodeGlobal = ele.ownerGlobal.Node;
+  const nodeGlobal = ele.documentGlobal.Node;
 
   const getElementSelector = element => {
     if (!element.localName) {
@@ -812,7 +814,7 @@ function getXPath(ele) {
   // Otherwise walk the DOM up and create a part for each ancestor.
   const parts = [];
 
-  const nodeGlobal = ele.ownerGlobal.Node;
+  const nodeGlobal = ele.documentGlobal.Node;
   // Use nodeName (instead of localName) so namespace prefix is included (if any).
   while (ele && ele.nodeType === nodeGlobal.ELEMENT_NODE) {
     let nbOfPreviousSiblings = 0;
@@ -897,4 +899,5 @@ exports.isCssVariable = isCssVariable;
 exports.ELEMENT_BACKED_PSEUDO_ELEMENTS = new Set([
   "::details-content",
   "::file-selector-button",
+  "::picker",
 ]);

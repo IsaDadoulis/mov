@@ -10,7 +10,7 @@ import mozilla.appservices.places.BookmarkRoot
  * Function for reducing a new bookmarks state based on the received action.
  */
 internal fun bookmarksReducer(state: BookmarksState, action: BookmarksAction) = when (action) {
-    is InitEditLoaded -> state.copy(
+    is BookmarkToEditLoaded -> state.copy(
         currentFolder = action.folder,
         bookmarksEditBookmarkState = BookmarksEditBookmarkState(
             bookmark = action.bookmark,
@@ -65,13 +65,16 @@ internal fun bookmarksReducer(state: BookmarksState, action: BookmarksAction) = 
     is ReceivedSyncSignInUpdate -> {
         state.copy(isSignedIntoSync = action.isSignedIn)
     }
+    RootOverflowMenuClicked -> state.copy(rootMenuShown = true)
+    RootOverflowMenuDismissed -> state.copy(rootMenuShown = false)
+    is ImportAction.ImportFileClicked -> state.copy(rootMenuShown = false)
+    ImportAction.ImportFailed,
+    is ImportAction.ImportSucceeded,
     CloseClicked,
     FirstSyncCompleted,
-    ViewDisposed,
     SelectFolderAction.ViewAppeared,
     SignIntoSyncClicked,
-    is InitEdit,
-    Init,
+    is ViewAppeared,
     PrivateBrowsingAuthorized,
     -> state
 }
@@ -93,6 +96,25 @@ private fun BookmarksState.handleOpenTabsConfirmationDialogAction(
         )
     }
 }
+
+private fun List<SelectFolderItem>.updateItemInTree(
+    guidToUpdate: String,
+    transform: (SelectFolderItem) -> SelectFolderItem,
+): List<SelectFolderItem> =
+    map {
+        if (it.guid == guidToUpdate) {
+            transform(it)
+        } else if (it.expansionState is SelectFolderExpansionState.Open) {
+            it.copy(
+                expansionState = SelectFolderExpansionState.Open(
+                    children =
+                        it.expansionState.children.updateItemInTree(guidToUpdate, transform),
+                ),
+            )
+        } else {
+            it
+        }
+    }
 
 private fun BookmarksState.handleSelectFolderAction(action: SelectFolderAction): BookmarksState {
     return when (action) {
@@ -138,6 +160,26 @@ private fun BookmarksState.handleSelectFolderAction(action: SelectFolderAction):
         )
         is SelectFolderAction.SortMenu -> this.handleSortMenuAction(action)
 
+        is SelectFolderAction.ChevronClicked -> if (action.folder.expansionState is SelectFolderExpansionState.Open) {
+            copy(
+                bookmarksSelectFolderState = bookmarksSelectFolderState?.copy(
+                    folders = bookmarksSelectFolderState.folders.updateItemInTree(
+                        guidToUpdate = action.folder.guid,
+                        transform = { it.copy(expansionState = SelectFolderExpansionState.Closed) },
+                    ),
+                ) ?: this.bookmarksSelectFolderState,
+            )
+        } else {
+            // we wait for additional items to load when we are expanding a folder
+            this
+        }
+
+        is SelectFolderAction.ExpandedFolderLoaded -> copy(
+            bookmarksSelectFolderState = bookmarksSelectFolderState?.copy(
+                folders = bookmarksSelectFolderState.folders.updateItemInTree(action.folder.guid, { action.folder }),
+            ) ?: bookmarksSelectFolderState,
+        )
+
         SelectFolderAction.ViewAppeared -> this
     }
 }
@@ -150,17 +192,19 @@ private fun BookmarksState.handleEditBookmarkAction(action: EditBookmarkAction):
             ),
         )
 
-        EditBookmarkAction.DeleteClicked -> this.copy(
-            bookmarksSnackbarState = bookmarksEditBookmarkState?.let {
-                bookmarksSnackbarState.addGuidToDelete(it.bookmark.guid)
-            } ?: BookmarksSnackbarState.None,
-            bookmarksEditBookmarkState = null,
-        )
+        EditBookmarkAction.DeleteClicked -> {
+            val guidToRemove = bookmarksEditBookmarkState?.bookmark?.guid
+            this.copy(
+                bookmarksEditBookmarkState = null,
+                bookmarkItems = this.bookmarkItems.filterNot { it.guid == guidToRemove },
+                bookmarksSnackbarState = BookmarksSnackbarState.None,
+            )
+        }
 
         is EditBookmarkAction.TitleChanged -> this.copy(
             bookmarksEditBookmarkState = bookmarksEditBookmarkState?.let {
                 it.copy(
-                    bookmark = it.bookmark.copy(title = action.title),
+                    bookmark = it.bookmark.copy(title = action.title.replace("\n", " ")),
                     edited = true,
                 )
             },
@@ -193,10 +237,9 @@ private fun BookmarksState.handleAddFolderAction(action: AddFolderAction): Bookm
                 folder = action.folder,
             ),
         )
-
         is AddFolderAction.TitleChanged -> this.copy(
             bookmarksAddFolderState = bookmarksAddFolderState?.copy(
-                folderBeingAddedTitle = action.updatedText,
+                folderBeingAddedTitle = action.updatedText.replace("\n", " "),
             ),
         )
     }
@@ -207,7 +250,7 @@ private fun BookmarksState.handleEditFolderAction(action: EditFolderAction): Boo
         is EditFolderAction.TitleChanged -> this.copy(
             bookmarksEditFolderState = bookmarksEditFolderState?.let {
                 it.copy(
-                    folder = it.folder.copy(title = action.updatedText),
+                    folder = it.folder.copy(title = action.updatedText.replace("\n", " ")),
                 )
             },
         )
@@ -232,27 +275,16 @@ private fun BookmarksState.handleEditFolderAction(action: EditFolderAction): Boo
 
 private fun BookmarksState.handleSnackbarAction(action: SnackbarAction): BookmarksState {
     return when (action) {
-        SnackbarAction.Undo -> {
-            this.copy(
-                bookmarksSnackbarState = BookmarksSnackbarState.None,
-                bookmarksDeletionSnackbarQueueCount = 0,
-            )
-        }
-
         SnackbarAction.Dismissed -> {
-            if (bookmarksDeletionSnackbarQueueCount > 1) {
-                this.copy(bookmarksDeletionSnackbarQueueCount = bookmarksDeletionSnackbarQueueCount - 1)
-            } else {
-                withDeletedItemsRemoved()
-                    .copy(
-                        bookmarksSnackbarState = BookmarksSnackbarState.None,
-                        bookmarksDeletionSnackbarQueueCount = 0,
-                    )
-            }
+            copy(bookmarksSnackbarState = BookmarksSnackbarState.None)
         }
 
         SnackbarAction.SelectFolderFailed -> {
             this.copy(bookmarksSnackbarState = BookmarksSnackbarState.SelectFolderFailed)
+        }
+
+        SnackbarAction.ImportFailed -> {
+            this.copy(bookmarksSnackbarState = BookmarksSnackbarState.ImportFailed)
         }
     }
 }
@@ -276,9 +308,6 @@ private fun BookmarksState.handleDeletionDialogAction(action: DeletionDialogActi
 private fun BookmarksState.withDeletedItemsRemoved(): BookmarksState = when {
     bookmarksDeletionDialogState is DeletionDialogState.Presenting -> copy(
         bookmarkItems = bookmarkItems.filterNot { bookmarksDeletionDialogState.guidsToDelete.contains(it.guid) },
-    )
-    bookmarksSnackbarState is BookmarksSnackbarState.UndoDeletion -> copy(
-        bookmarkItems = bookmarkItems.filterNot { bookmarksSnackbarState.guidsToDelete.contains(it.guid) },
     )
     else -> this
 }
@@ -346,6 +375,13 @@ private fun BookmarksState.respondToBackClick(): BookmarksState = when {
             bookmarksAddFolderState != null && bookmarksEditBookmarkState != null -> {
                 copy(bookmarksAddFolderState = null)
             }
+            bookmarksAddFolderState != null && bookmarksMultiselectMoveState != null -> {
+                copy(
+                    bookmarksAddFolderState = null,
+                    bookmarksMultiselectMoveState = null,
+                    bookmarksSelectFolderState = null,
+                )
+            }
             else -> copy(
                 bookmarksMultiselectMoveState = null,
                 bookmarksSelectFolderState = null,
@@ -409,12 +445,14 @@ private fun BookmarksState.handleSortMenuAction(action: BookmarksAction): Bookma
 @Suppress("CyclomaticComplexMethod")
 private fun BookmarksState.handleListMenuAction(action: BookmarksListMenuAction): BookmarksState =
     when (action) {
+        is BookmarksListMenuAction.Bookmark.SelectClicked -> toggleSelectionOf(action.bookmark)
         is BookmarksListMenuAction.Bookmark.EditClicked -> this.copy(
             bookmarksEditBookmarkState = BookmarksEditBookmarkState(
                 bookmark = action.bookmark,
                 folder = currentFolder,
             ),
         )
+        is BookmarksListMenuAction.Folder.SelectClicked -> toggleSelectionOf(action.folder)
         is BookmarksListMenuAction.Folder.EditClicked -> copy(
             bookmarksEditFolderState = BookmarksEditFolderState(
                 parent = currentFolder,
@@ -427,10 +465,11 @@ private fun BookmarksState.handleListMenuAction(action: BookmarksListMenuAction)
                     bookmarksDeletionDialogState = DeletionDialogState.LoadingCount(this.selectedItems.map { it.guid }),
                 )
             } else {
+                val guidToRemove = this.selectedItems.firstOrNull()?.guid
                 copy(
-                    bookmarksSnackbarState = bookmarksSnackbarState.addGuidsToDelete(
-                        guids = this.selectedItems.map { it.guid },
-                    ),
+                    bookmarkItems = this.bookmarkItems.filterNot { it.guid == guidToRemove },
+                    selectedItems = emptyList(),
+                    bookmarksSnackbarState = BookmarksSnackbarState.None,
                 )
             }
         }
@@ -448,30 +487,41 @@ private fun BookmarksState.handleListMenuAction(action: BookmarksListMenuAction)
                 }
             } ?: this
         is BookmarksListMenuAction.Bookmark.DeleteClicked -> copy(
-            bookmarksSnackbarState = bookmarksSnackbarState.addGuidToDelete(action.bookmark.guid),
-            bookmarksDeletionSnackbarQueueCount = bookmarksDeletionSnackbarQueueCount + 1,
+            bookmarkItems = this.bookmarkItems.filterNot { it.guid == action.bookmark.guid },
         )
         is BookmarksListMenuAction.Folder.DeleteClicked -> copy(
             bookmarksDeletionDialogState = DeletionDialogState.LoadingCount(listOf(action.folder.guid)),
         )
-        BookmarksListMenuAction.MultiSelect.MoveClicked -> copy(
-            bookmarksSelectFolderState = BookmarksSelectFolderState(
-                outerSelectionGuid = currentFolder.guid,
-            ),
-            bookmarksMultiselectMoveState = MultiselectMoveState(
-                guidsToMove = selectedItems.map { it.guid },
-                destination = currentFolder.guid,
-            ),
-        )
+        is BookmarksListMenuAction.Bookmark.MoveClicked -> copy(
+            selectedItems = listOf(action.bookmark),
+        ).handleMoveClicked()
+        is BookmarksListMenuAction.Folder.MoveClicked -> copy(
+            selectedItems = listOf(action.folder),
+        ).handleMoveClicked()
+        BookmarksListMenuAction.MultiSelect.MoveClicked -> this.handleMoveClicked()
         is BookmarksListMenuAction.SelectAll -> copy(selectedItems = bookmarkItems)
         is BookmarksListMenuAction.SortMenu -> handleSortMenuAction(action)
         else -> this
     }.let { updatedState ->
         when (action) {
-            is BookmarksListMenuAction.MultiSelect -> updatedState.copy(
+            is BookmarksListMenuAction.MultiSelect,
+            is BookmarksListMenuAction.Bookmark.MoveClicked,
+            is BookmarksListMenuAction.Folder.MoveClicked,
+            -> updatedState.copy(
                 selectedItems = listOf(),
                 recursiveSelectedCount = null,
             )
             else -> updatedState
         }
     }
+
+private fun BookmarksState.handleMoveClicked(): BookmarksState =
+    copy(
+        bookmarksSelectFolderState = BookmarksSelectFolderState(
+            outerSelectionGuid = currentFolder.guid,
+        ),
+        bookmarksMultiselectMoveState = MultiselectMoveState(
+            guidsToMove = selectedItems.map { it.guid },
+            destination = currentFolder.guid,
+        ),
+    )

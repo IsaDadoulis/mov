@@ -10,13 +10,14 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.ui.platform.ComposeView
+import androidx.fragment.compose.content
 import androidx.navigation.fragment.navArgs
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.fragmentStore
-import org.mozilla.fenix.ext.settings
+import org.mozilla.fenix.ext.components
+import org.mozilla.fenix.ext.requireComponents
 import org.mozilla.fenix.settings.SupportUtils
-import org.mozilla.fenix.termsofuse.store.DefaultTermsOfUsePromptRepository
+import org.mozilla.fenix.termsofuse.experimentation.getTermsOfUsePromptContent
 import org.mozilla.fenix.termsofuse.store.TermsOfUsePromptAction
 import org.mozilla.fenix.termsofuse.store.TermsOfUsePromptPreferencesMiddleware
 import org.mozilla.fenix.termsofuse.store.TermsOfUsePromptState
@@ -32,14 +33,14 @@ class TermsOfUseBottomSheetFragment : BottomSheetDialogFragment() {
 
     private val args by navArgs<TermsOfUseBottomSheetFragmentArgs>()
 
+    private var isAlreadyShowing: Boolean = false
+
     private val termsOfUsePromptStore by fragmentStore(TermsOfUsePromptState) {
         TermsOfUsePromptStore(
             initialState = it,
             middleware = listOf(
                 TermsOfUsePromptPreferencesMiddleware(
-                    repository = DefaultTermsOfUsePromptRepository(
-                        settings = requireContext().settings(),
-                    ),
+                    repository = requireComponents.termsOfUsePromptRepository,
                 ),
                 TermsOfUsePromptTelemetryMiddleware(),
             ),
@@ -52,7 +53,10 @@ class TermsOfUseBottomSheetFragment : BottomSheetDialogFragment() {
                 val bottomSheet = findViewById<View?>(materialR.id.design_bottom_sheet)
                 bottomSheet?.setBackgroundResource(android.R.color.transparent)
 
-                termsOfUsePromptStore.dispatch(TermsOfUsePromptAction.OnImpression(args.surface))
+                if (!isAlreadyShowing) {
+                    termsOfUsePromptStore.dispatch(TermsOfUsePromptAction.OnImpression(args.surface))
+                    isAlreadyShowing = true
+                }
             }
         }
 
@@ -60,11 +64,33 @@ class TermsOfUseBottomSheetFragment : BottomSheetDialogFragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View = ComposeView(requireContext()).apply {
-        setContent {
+    ): View {
+        val context = requireContext()
+        isAlreadyShowing = savedInstanceState?.getBoolean(IS_ALREADY_SHOW_KEY) ?: false
+        termsOfUsePromptStore.dispatch(TermsOfUsePromptAction.OnPromptCreated)
+        return content {
             FirefoxTheme {
+                val termsOfUsePromptContent = getTermsOfUsePromptContent(
+                    context = requireActivity().applicationContext,
+                    id = context.components.settings.termsOfUsePromptContentOptionId,
+                    onLearnMoreClicked = {
+                        termsOfUsePromptStore.dispatch(
+                            TermsOfUsePromptAction.OnLearnMoreClicked(args.surface),
+                        )
+                        SupportUtils.launchSandboxCustomTab(
+                            context,
+                            SupportUtils.getSumoURLForTopic(
+                                context,
+                                SupportUtils.SumoTopic.TERMS_OF_USE,
+                                useMobilePage = false,
+                            ),
+                        )
+                    },
+                )
+
                 TermsOfUseBottomSheet(
-                    showDragHandle = settings().shouldShowTermsOfUsePromptDragHandle,
+                    showDragHandle = context.components.settings.shouldShowTermsOfUsePromptDragHandle,
+                    termsOfUsePromptContent = termsOfUsePromptContent,
                     onDismiss = { dismiss() },
                     onDismissRequest = {
                         termsOfUsePromptStore.dispatch(
@@ -99,26 +125,22 @@ class TermsOfUseBottomSheetFragment : BottomSheetDialogFragment() {
                             SupportUtils.getMozillaPageUrl(SupportUtils.MozillaPage.PRIVACY_NOTICE),
                         )
                     },
-                    onLearnMoreClicked = {
-                        termsOfUsePromptStore.dispatch(
-                            TermsOfUsePromptAction.OnLearnMoreClicked(args.surface),
-                        )
-                        SupportUtils.launchSandboxCustomTab(
-                            context,
-                            SupportUtils.getSumoURLForTopic(
-                                context,
-                                SupportUtils.SumoTopic.TERMS_OF_USE,
-                                useMobilePage = false,
-                            ),
-                        )
-                    },
                 )
             }
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(IS_ALREADY_SHOW_KEY, isAlreadyShowing)
+    }
+
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
         termsOfUsePromptStore.dispatch(TermsOfUsePromptAction.OnPromptDismissed)
+    }
+
+    companion object {
+        private const val IS_ALREADY_SHOW_KEY = "is_already_showing"
     }
 }

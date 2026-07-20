@@ -1,6 +1,4 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*-
- * vim: set ts=8 sts=2 et sw=2 tw=80:
- * This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -32,9 +30,9 @@
 #include <new>
 #include <type_traits>
 
-#include "jsnum.h"
 #include "jstypes.h"
 
+#include "builtin/Number.h"
 #include "frontend/FoldConstants.h"
 #include "frontend/FunctionSyntaxKind.h"  // FunctionSyntaxKind
 #include "frontend/ModuleSharedContext.h"
@@ -45,6 +43,7 @@
 #include "frontend/ScriptIndex.h"  // ScriptIndex
 #include "frontend/TokenStream.h"  // IsKeyword, ReservedWordTokenKind, ReservedWordToCharZ, DeprecatedContent, *TokenStream*, CharBuffer, TokenKindToDesc
 #include "irregexp/RegExpAPI.h"
+#include "jit/JitOptions.h"  // fuzzingSafe
 #include "js/ColumnNumber.h"  // JS::LimitedColumnNumberOneOrigin, JS::ColumnNumberOneOrigin
 #include "js/ErrorReport.h"           // JSErrorBase
 #include "js/friend/ErrorMessages.h"  // js::GetErrorMessage, JSMSG_*
@@ -3651,12 +3650,6 @@ bool GeneralParser<ParseHandler, Unit>::functionFormalParametersAndBody(
     }
 
     setFunctionEndFromCurrentToken(funbox);
-
-    if (kind == FunctionSyntaxKind::Statement) {
-      if (!matchOrInsertSemicolon()) {
-        return false;
-      }
-    }
   }
 
   if (IsMethodDefinitionKind(kind) && pc_->superScopeNeedsHomeObject()) {
@@ -3728,6 +3721,10 @@ GeneralParser<ParseHandler, Unit>::functionStmt(uint32_t toStringStart,
     /* Unnamed function expressions are forbidden in statement context. */
     error(JSMSG_UNNAMED_FUNCTION_STMT);
     return errorResult();
+  }
+
+  if (name == TaggedParserAtomIndex::WellKnown::arguments()) {
+    pc_->numberOfArgumentsNames++;
   }
 
   // Note the declared name and check for early errors.
@@ -4157,11 +4154,8 @@ GeneralParser<ParseHandler, Unit>::PossibleError::error(ErrorKind kind) {
   if (kind == ErrorKind::Expression) {
     return exprError_;
   }
-  if (kind == ErrorKind::Destructuring) {
-    return destructuringError_;
-  }
-  MOZ_ASSERT(kind == ErrorKind::DestructuringWarning);
-  return destructuringWarning_;
+  MOZ_ASSERT(kind == ErrorKind::Destructuring);
+  return destructuringError_;
 }
 
 template <class ParseHandler, typename Unit>
@@ -4206,13 +4200,6 @@ void GeneralParser<ParseHandler, Unit>::PossibleError::
 
 template <class ParseHandler, typename Unit>
 void GeneralParser<ParseHandler, Unit>::PossibleError::
-    setPendingDestructuringWarningAt(const TokenPos& pos,
-                                     unsigned errorNumber) {
-  setPending(ErrorKind::DestructuringWarning, pos, errorNumber);
-}
-
-template <class ParseHandler, typename Unit>
-void GeneralParser<ParseHandler, Unit>::PossibleError::
     setPendingExpressionErrorAt(const TokenPos& pos, unsigned errorNumber) {
   setPending(ErrorKind::Expression, pos, errorNumber);
 }
@@ -4246,7 +4233,6 @@ bool GeneralParser<ParseHandler,
   // Clear pending destructuring error, because we're definitely not
   // in a destructuring context.
   setResolved(ErrorKind::Destructuring);
-  setResolved(ErrorKind::DestructuringWarning);
 
   // Report any pending expression error.
   return checkForError(ErrorKind::Expression);
@@ -4992,24 +4978,37 @@ bool GeneralParser<ParseHandler, Unit>::withClause(ListNodeType attributesSet) {
     return false;
   }
 
+  // https://tc39.es/ecma262/#prod-WithClause
+  // WithClause:
+  //     with { }
+  //     with { WithEntries ,opt }
   if (!mustMatchToken(TokenKind::LeftCurly, JSMSG_CURLY_AFTER_WITH)) {
     return false;
   }
 
-  // Handle the form |... with {}|
-  TokenKind token;
-  if (!tokenStream.getToken(&token)) {
+  js::HashSet<TaggedParserAtomIndex, TaggedParserAtomIndexHasher,
+              js::SystemAllocPolicy>
+      usedAttributeKeys;
+
+  bool empty;
+  if (!tokenStream.matchToken(&empty, TokenKind::RightCurly)) {
     return false;
   }
-  if (token == TokenKind::RightCurly) {
+  if (empty) {
+    // WithClause: with { }
     return true;
   }
 
-  js::HashSet<TaggedParserAtomIndex, TaggedParserAtomIndexHasher,
-              js::SystemAllocPolicy>
-      usedAssertionKeys;
-
+  // WithClause: with { WithEntries ,opt }
+  // WithEntries:
+  //    AttributeKey : StringLiteral
+  //    AttributeKey : StringLiteral , WithEntries
   for (;;) {
+    TokenKind token;
+    if (!tokenStream.getToken(&token)) {
+      return false;
+    }
+
     TaggedParserAtomIndex keyName;
     if (TokenKindIsPossibleIdentifierName(token)) {
       keyName = anyChars.currentName();
@@ -5020,7 +5019,7 @@ bool GeneralParser<ParseHandler, Unit>::withClause(ListNodeType attributesSet) {
       return false;
     }
 
-    auto p = usedAssertionKeys.lookupForAdd(keyName);
+    auto p = usedAttributeKeys.lookupForAdd(keyName);
     if (p) {
       UniqueChars str = this->parserAtoms().toPrintableString(keyName);
       if (!str) {
@@ -5030,7 +5029,7 @@ bool GeneralParser<ParseHandler, Unit>::withClause(ListNodeType attributesSet) {
       error(JSMSG_DUPLICATE_ATTRIBUTE_KEY, str.get());
       return false;
     }
-    if (!usedAssertionKeys.add(p, keyName)) {
+    if (!usedAttributeKeys.add(p, keyName)) {
       ReportOutOfMemory(this->fc_);
       return false;
     }
@@ -5052,23 +5051,32 @@ bool GeneralParser<ParseHandler, Unit>::withClause(ListNodeType attributesSet) {
     MOZ_TRY_VAR_OR_RETURN(importAttributeNode,
                           handler_.newImportAttribute(keyNode, valueNode),
                           false);
-
     handler_.addList(attributesSet, importAttributeNode);
 
-    if (!tokenStream.getToken(&token)) {
+    bool hasComma;
+    if (!tokenStream.matchToken(&hasComma, TokenKind::Comma)) {
       return false;
     }
-    if (token == TokenKind::Comma) {
-      if (!tokenStream.getToken(&token)) {
-        return false;
-      }
-    }
-    if (token == TokenKind::RightCurly) {
+    if (!hasComma) {
+      // No comma: end of WithEntries, expect closing '}'.
       break;
     }
+    // The comma is either the optional trailing ',' in WithClause
+    // (with { WithEntries ,opt }), or the ',' separator in WithEntries
+    // (AttributeKey : StringLiteral , WithEntries).
+    TokenKind next;
+    if (!tokenStream.peekToken(&next)) {
+      return false;
+    }
+    if (next == TokenKind::RightCurly) {
+      // Optional trailing comma in WithClause — '}' consumed below.
+      break;
+    }
+    // Comma was the WithEntries separator — another WithEntries must follow.
   }
 
-  return true;
+  return mustMatchToken(TokenKind::RightCurly,
+                        JSMSG_RC_AFTER_IMPORT_ATTRIBUTE_LIST);
 }
 
 template <class ParseHandler, typename Unit>
@@ -5239,6 +5247,8 @@ GeneralParser<ParseHandler, Unit>::importDeclaration() {
   ListNodeType importSpecSet =
       MOZ_TRY(handler_.newList(ParseNodeKind::ImportSpecList, pos()));
 
+  bool isSourcePhaseImport = false;
+  NameNodeType importSourceBinding;
   if (tt == TokenKind::String) {
     // Handle the form |import 'a'| by leaving the list empty. This is
     // equivalent to |import {} from 'a'|.
@@ -5257,46 +5267,101 @@ GeneralParser<ParseHandler, Unit>::importDeclaration() {
       // specifier to the list, with 'default' as the import name and
       // 'a' as the binding name. This is equivalent to
       // |import { default as a } from 'b'|.
-      NameNodeType importName =
-          MOZ_TRY(newName(TaggedParserAtomIndex::WellKnown::default_()));
-
-      TaggedParserAtomIndex bindingAtom = importedBinding();
-      if (!bindingAtom) {
-        return errorResult();
-      }
-
-      NameNodeType bindingName = MOZ_TRY(newName(bindingAtom));
-
-      if (!noteDeclaredName(bindingAtom, DeclarationKind::Import, pos())) {
-        return errorResult();
-      }
-
-      BinaryNodeType importSpec =
-          MOZ_TRY(handler_.newImportSpec(importName, bindingName));
-
-      handler_.addList(importSpecSet, importSpec);
-
-      if (!tokenStream.peekToken(&tt)) {
-        return errorResult();
-      }
-
-      if (tt == TokenKind::Comma) {
-        tokenStream.consumeKnownToken(tt);
-        if (!tokenStream.getToken(&tt)) {
+      if (options().sourcePhaseImports() && tt == TokenKind::Source) {
+        isSourcePhaseImport = true;
+        // Handle the form |import source a from 'b'|
+        if (!tokenStream.peekToken(&tt)) {
           return errorResult();
         }
 
-        if (tt == TokenKind::LeftCurly) {
-          if (!namedImports(importSpecSet)) {
+        // Detect "import source from from ..."
+        if (tt == TokenKind::From) {
+          tokenStream.consumeKnownToken(tt);
+          if (!tokenStream.peekToken(&tt)) {
             return errorResult();
           }
-        } else if (tt == TokenKind::Mul) {
-          if (!namespaceImport(importSpecSet)) {
+          if (tt != TokenKind::From) {
+            isSourcePhaseImport = false;
+          }
+          anyChars.ungetToken();
+        } else if (tt == TokenKind::Comma) {
+          isSourcePhaseImport = false;
+        }
+
+        if (isSourcePhaseImport) {
+          if (!tokenStream.getToken(&tt)) {
             return errorResult();
           }
-        } else {
-          error(JSMSG_NAMED_IMPORTS_OR_NAMESPACE_IMPORT);
+
+          if (!TokenKindIsPossibleIdentifierName(tt)) {
+            error(JSMSG_DECLARATION_AFTER_IMPORT_SOURCE);
+            return errorResult();
+          }
+
+          TaggedParserAtomIndex bindingAtom = importedBinding();
+          if (!bindingAtom) {
+            return errorResult();
+          }
+
+          importSourceBinding = MOZ_TRY(newName(bindingAtom));
+
+          // We handle import source like namespace imports.
+          // It's not an indirect binding, but instead a lexical definition,
+          // that's treated like a const variable.
+          if (!noteDeclaredName(bindingAtom, DeclarationKind::Const, pos())) {
+            return errorResult();
+          }
+
+          // The source phase import name is currently required to live on the
+          // environment.
+          pc_->varScope()
+              .lookupDeclaredName(bindingAtom)
+              ->value()
+              ->setClosedOver();
+        }
+      }
+      if (!isSourcePhaseImport) {
+        NameNodeType importName =
+            MOZ_TRY(newName(TaggedParserAtomIndex::WellKnown::default_()));
+
+        TaggedParserAtomIndex bindingAtom = importedBinding();
+        if (!bindingAtom) {
           return errorResult();
+        }
+
+        NameNodeType bindingName = MOZ_TRY(newName(bindingAtom));
+
+        if (!noteDeclaredName(bindingAtom, DeclarationKind::Import, pos())) {
+          return errorResult();
+        }
+
+        BinaryNodeType importSpec =
+            MOZ_TRY(handler_.newImportSpec(importName, bindingName));
+
+        handler_.addList(importSpecSet, importSpec);
+
+        if (!tokenStream.peekToken(&tt)) {
+          return errorResult();
+        }
+
+        if (tt == TokenKind::Comma) {
+          tokenStream.consumeKnownToken(tt);
+          if (!tokenStream.getToken(&tt)) {
+            return errorResult();
+          }
+
+          if (tt == TokenKind::LeftCurly) {
+            if (!namedImports(importSpecSet)) {
+              return errorResult();
+            }
+          } else if (tt == TokenKind::Mul) {
+            if (!namespaceImport(importSpecSet)) {
+              return errorResult();
+            }
+          } else {
+            error(JSMSG_NAMED_IMPORTS_OR_NAMESPACE_IMPORT);
+            return errorResult();
+          }
         }
       }
     } else {
@@ -5319,15 +5384,23 @@ GeneralParser<ParseHandler, Unit>::importDeclaration() {
     return errorResult();
   }
 
-  ListNodeType importAttributeList =
-      MOZ_TRY(handler_.newList(ParseNodeKind::ImportAttributeList, pos()));
+  Node importAttributeList;
+  if (isSourcePhaseImport) {
+    // Source phase imports do not support import attributes
+    importAttributeList = MOZ_TRY(handler_.newPosHolder(pos()));
+  } else {
+    ListNodeType attributeList =
+        MOZ_TRY(handler_.newList(ParseNodeKind::ImportAttributeList, pos()));
 
-  if (tt == TokenKind::With) {
-    tokenStream.consumeKnownToken(tt, TokenStream::SlashIsRegExp);
+    if (tt == TokenKind::With) {
+      tokenStream.consumeKnownToken(tt, TokenStream::SlashIsRegExp);
 
-    if (!withClause(importAttributeList)) {
-      return errorResult();
+      if (!withClause(attributeList)) {
+        return errorResult();
+      }
     }
+
+    importAttributeList = attributeList;
   }
 
   if (!matchOrInsertSemicolon(TokenStream::SlashIsRegExp)) {
@@ -5336,6 +5409,16 @@ GeneralParser<ParseHandler, Unit>::importDeclaration() {
 
   BinaryNodeType moduleRequest = MOZ_TRY(handler_.newModuleRequest(
       moduleSpec, importAttributeList, TokenPos(begin, pos().end)));
+
+  if (isSourcePhaseImport) {
+    BinaryNodeType node = MOZ_TRY(handler_.newImportSourceDeclaration(
+        importSourceBinding, moduleRequest, TokenPos(begin, pos().end)));
+    if (!processImport(node)) {
+      return errorResult();
+    }
+
+    return node;
+  }
 
   BinaryNodeType node = MOZ_TRY(handler_.newImportDeclaration(
       importSpecSet, moduleRequest, TokenPos(begin, pos().end)));
@@ -7577,6 +7660,11 @@ bool GeneralParser<ParseHandler, Unit>::classMember(
 #ifdef ENABLE_DECORATORS
   ListNodeType decorators = null();
   if (tt == TokenKind::At) {
+    if (fuzzingSafe) {
+      error(JSMSG_DECORATOR_FUZZING_UNSAFE);
+      return false;
+    }
+
     MOZ_TRY_VAR_OR_RETURN(decorators, decoratorList(yieldHandling), false);
 
     if (!tokenStream.getToken(&tt, TokenStream::SlashIsInvalid)) {
@@ -7628,6 +7716,14 @@ bool GeneralParser<ParseHandler, Unit>::classMember(
                            /* maybeDecl = */ Nothing(), classMembers, &propType,
                            &propAtom),
       false);
+
+#ifdef ENABLE_DECORATORS
+  if (!propAtom &&
+      (decorators || propType == PropertyType::FieldWithAccessor)) {
+    error(JSMSG_DECORATOR_COMPUTED_NYI);
+    return false;
+  }
+#endif
 
   if (propType == PropertyType::Field ||
       propType == PropertyType::FieldWithAccessor) {
@@ -8050,6 +8146,11 @@ GeneralParser<ParseHandler, Unit>::classDefinition(
   ListNodeType decorators = null();
   FunctionNodeType addInitializerFunction = null();
   if (anyChars.isCurrentTokenType(TokenKind::At)) {
+    if (fuzzingSafe) {
+      error(JSMSG_DECORATOR_FUZZING_UNSAFE);
+      return errorResult();
+    }
+
     decorators = MOZ_TRY(decoratorList(yieldHandling));
     TokenKind next;
     if (!tokenStream.getToken(&next)) {
@@ -8929,7 +9030,7 @@ GeneralParser<ParseHandler, Unit>::synthesizeAddInitializerFunction(
   if (!notePositionalFormalParameter(
           funNode, TaggedParserAtomIndex::WellKnown::initializer(), pos().begin,
           disallowDuplicateParams, &duplicatedParam)) {
-    return null();
+    return errorResult();
   }
   MOZ_ASSERT(!duplicatedParam);
   MOZ_ASSERT(pc_->positionalFormalParameterNames().length() == 1);
@@ -8945,15 +9046,15 @@ GeneralParser<ParseHandler, Unit>::synthesizeAddInitializerFunction(
   ListNodeType stmtList = MOZ_TRY(handler_.newStatementList(propNamePos));
 
   if (!noteUsedName(initializers)) {
-    return null();
+    return errorResult();
   }
 
   bool canSkipLazyClosedOverBindings = handler_.reuseClosedOverBindings();
   if (!pc_->declareFunctionThis(usedNames_, canSkipLazyClosedOverBindings)) {
-    return null();
+    return errorResult();
   }
   if (!pc_->declareNewTarget(usedNames_, canSkipLazyClosedOverBindings)) {
-    return null();
+    return errorResult();
   }
 
   LexicalScopeNodeType addInitializerBody = MOZ_TRY(finishLexicalScope(
@@ -9126,10 +9227,12 @@ GeneralParser<ParseHandler, Unit>::synthesizeAccessorBody(
     // that captures privateStateName and performs the following steps when
     // called:
     //   1.a. Let o be the this value.
-    notePositionalFormalParameter(funNode,
-                                  TaggedParserAtomIndex::WellKnown::value(),
-                                  /* pos = */ 0, false,
-                                  /* duplicatedParam = */ nullptr);
+    if (!notePositionalFormalParameter(
+            funNode, TaggedParserAtomIndex::WellKnown::value(),
+            /* pos = */ 0, false,
+            /* duplicatedParam = */ nullptr)) {
+      return errorResult();
+    }
 
     Node initializerExpr = MOZ_TRY(handler_.newName(
         TaggedParserAtomIndex::WellKnown::value(), propNamePos));
@@ -9684,6 +9787,10 @@ GeneralParser<ParseHandler, Unit>::statementListItem(
       //   DecoratorList[?Yield, ?Await] opt ClassDeclaration[?Yield, ~Default]
 #ifdef ENABLE_DECORATORS
     case TokenKind::At:
+      if (fuzzingSafe) {
+        error(JSMSG_DECORATOR_FUZZING_UNSAFE);
+        return errorResult();
+      }
       return classDefinition(yieldHandling, ClassStatement, NameRequired);
 #endif
 
@@ -10611,6 +10718,10 @@ typename ParseHandler::NodeResult GeneralParser<ParseHandler, Unit>::unaryExpr(
         return errorResult();
       }
 
+      if (handler_.isArgumentsLength(expr)) {
+        pc_->sc()->setIneligibleForArgumentsLength();
+      }
+
       return handler_.newDelete(begin, expr);
     }
     case TokenKind::Await: {
@@ -10891,7 +11002,7 @@ typename ParseHandler::NodeResult GeneralParser<ParseHandler, Unit>::memberExpr(
 #ifdef ENABLE_DECORATORS
         if (!noteUsedName(TaggedParserAtomIndex::WellKnown::
                               dot_instanceExtraInitializers_())) {
-          return null();
+          return errorResult();
         }
 #endif
       } else {
@@ -11529,6 +11640,14 @@ template <class ParseHandler, typename Unit>
 bool GeneralParser<ParseHandler, Unit>::checkDestructuringAssignmentTarget(
     Node expr, TokenPos exprPos, PossibleError* exprPossibleError,
     PossibleError* possibleError, TargetBehavior behavior) {
+  // |arguments.length| is reported as a property access by the check below, so
+  // the property-access early-return would otherwise swallow it before the
+  // ArgumentsLength optimization is disabled. Mirror the
+  // isArgumentsLength-first pattern used by assignExpr.
+  if (handler_.isArgumentsLength(expr)) {
+    pc_->sc()->setIneligibleForArgumentsLength();
+  }
+
   // Report any pending expression error if we're definitely not in a
   // destructuring context or the possible destructuring target is a
   // property accessor.
@@ -11597,24 +11716,13 @@ void GeneralParser<ParseHandler, Unit>::checkDestructuringAssignmentName(
 
   if (pc_->sc()->strict()) {
     if (handler_.isArgumentsName(name)) {
-      if (pc_->sc()->strict()) {
-        possibleError->setPendingDestructuringErrorAt(
-            namePos, JSMSG_BAD_STRICT_ASSIGN_ARGUMENTS);
-      } else {
-        possibleError->setPendingDestructuringWarningAt(
-            namePos, JSMSG_BAD_STRICT_ASSIGN_ARGUMENTS);
-      }
+      possibleError->setPendingDestructuringErrorAt(
+          namePos, JSMSG_BAD_STRICT_ASSIGN_ARGUMENTS);
       return;
     }
-
     if (handler_.isEvalName(name)) {
-      if (pc_->sc()->strict()) {
-        possibleError->setPendingDestructuringErrorAt(
-            namePos, JSMSG_BAD_STRICT_ASSIGN_EVAL);
-      } else {
-        possibleError->setPendingDestructuringWarningAt(
-            namePos, JSMSG_BAD_STRICT_ASSIGN_EVAL);
-      }
+      possibleError->setPendingDestructuringErrorAt(
+          namePos, JSMSG_BAD_STRICT_ASSIGN_EVAL);
       return;
     }
   }
@@ -11946,6 +12054,10 @@ GeneralParser<ParseHandler, Unit>::propertyOrMethodName(
     // ClassElementName[?Yield, ?Await] Initializer[+In, ?Yield, ?Await]opt`
     if (TokenKindCanStartPropertyName(tt)) {
       tokenStream.consumeKnownToken(tt);
+      if (fuzzingSafe) {
+        error(JSMSG_DECORATOR_FUZZING_UNSAFE);
+        return errorResult();
+      }
       hasAccessor = true;
     }
   }
@@ -12418,23 +12530,36 @@ GeneralParser<ParseHandler, Unit>::importExpr(YieldHandling yieldHandling,
     return errorResult();
   }
 
+  bool isSourcePhaseImport = false;
+
   if (next == TokenKind::Dot) {
     if (!tokenStream.getToken(&next)) {
       return errorResult();
     }
-    if (next != TokenKind::Meta) {
+    if (next == TokenKind::Meta) {
+      if (parseGoal() != ParseGoal::Module) {
+        errorAt(pos().begin, JSMSG_IMPORT_META_OUTSIDE_MODULE);
+        return errorResult();
+      }
+
+      NullaryNodeType metaHolder = MOZ_TRY(handler_.newPosHolder(pos()));
+
+      return handler_.newImportMeta(importHolder, metaHolder);
+    }
+
+    if (options().sourcePhaseImports()) {
+      if (next != TokenKind::Source) {
+        error(JSMSG_UNEXPECTED_TOKEN, "meta or source", TokenKindToDesc(next));
+        return errorResult();
+      }
+      isSourcePhaseImport = true;
+      if (!tokenStream.getToken(&next)) {
+        return errorResult();
+      }
+    } else {
       error(JSMSG_UNEXPECTED_TOKEN, "meta", TokenKindToDesc(next));
       return errorResult();
     }
-
-    if (parseGoal() != ParseGoal::Module) {
-      errorAt(pos().begin, JSMSG_IMPORT_META_OUTSIDE_MODULE);
-      return errorResult();
-    }
-
-    NullaryNodeType metaHolder = MOZ_TRY(handler_.newPosHolder(pos()));
-
-    return handler_.newImportMeta(importHolder, metaHolder);
   }
 
   if (next == TokenKind::LeftParen && allowCallSyntax) {
@@ -12446,7 +12571,9 @@ GeneralParser<ParseHandler, Unit>::importExpr(YieldHandling yieldHandling,
     }
 
     Node optionalArg;
-    if (next == TokenKind::Comma) {
+    if (next == TokenKind::Comma
+        // Unlike `import`, `import.source` does not have an optional parameter.
+        && !isSourcePhaseImport) {
       tokenStream.consumeKnownToken(TokenKind::Comma,
                                     TokenStream::SlashIsRegExp);
 
@@ -12481,7 +12608,11 @@ GeneralParser<ParseHandler, Unit>::importExpr(YieldHandling yieldHandling,
 
     Node spec = MOZ_TRY(handler_.newCallImportSpec(arg, optionalArg));
 
-    return handler_.newCallImport(importHolder, spec);
+    ParseNodeKind kind = ParseNodeKind::CallImportExpr;
+    if (isSourcePhaseImport) {
+      kind = ParseNodeKind::CallImportSourceExpr;
+    }
+    return handler_.newCallImport(importHolder, spec, kind);
   }
 
   error(JSMSG_UNEXPECTED_TOKEN_NO_EXPECT, TokenKindToDesc(next));
@@ -12515,6 +12646,11 @@ GeneralParser<ParseHandler, Unit>::primaryExpr(
 
 #ifdef ENABLE_DECORATORS
     case TokenKind::At:
+      if (fuzzingSafe) {
+        error(JSMSG_DECORATOR_FUZZING_UNSAFE);
+        return errorResult();
+      }
+
       return classDefinition(yieldHandling, ClassExpression, NameRequired);
 #endif
 

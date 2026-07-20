@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim:set expandtab ts=4 sw=2 sts=2 cin: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -17,6 +15,7 @@
 #include "mozilla/glean/AntitrackingMetrics.h"
 #include "mozilla/glean/NetwerkMetrics.h"
 #include "mozilla/glean/NetwerkProtocolHttpMetrics.h"
+#include "mozilla/net/CaptivePortalService.h"
 #include "mozilla/net/CookieServiceParent.h"
 #include "mozilla/StoragePrincipalHelper.h"
 
@@ -25,6 +24,7 @@
 #include "nsHttp.h"
 #include "nsHttpChannel.h"
 #include "nsHttpChannelAuthProvider.h"
+#include "nsHttpConnectionMgr.h"
 #include "nsHttpHandler.h"
 #include "nsIStreamConverter.h"
 #include "nsString.h"
@@ -94,9 +94,10 @@
 #include "nsIPrompt.h"
 #include "nsInputStreamPump.h"
 #include "nsURLHelper.h"
+#include "nsISiteIntegrityService.h"
+#include "nsISiteSecurityService.h"
 #include "nsISocketTransport.h"
 #include "nsIStreamConverterService.h"
-#include "nsISiteSecurityService.h"
 #include "nsIURIMutator.h"
 #include "nsString.h"
 #include "nsStringStream.h"
@@ -110,7 +111,9 @@
 #include "AlternateServices.h"
 #include "NetworkMarker.h"
 #include "nsIDNSRecord.h"
+#include "mozilla/dom/ClientInfo.h"
 #include "mozilla/dom/Document.h"
+#include "mozilla/dom/PolicyContainer.h"
 #include "nsICompressConvStats.h"
 #include "nsCORSListenerProxy.h"
 #include "nsISocketProvider.h"
@@ -124,7 +127,6 @@
 #include "HttpTransactionParent.h"
 #include "ThirdPartyUtil.h"
 #include "InterceptedHttpChannel.h"
-#include "../../cache2/CacheFileUtils.h"
 #include "nsINetworkLinkService.h"
 #include "mozilla/ContentBlockingAllowList.h"
 #include "mozilla/dom/ServiceWorkerUtils.h"
@@ -134,7 +136,7 @@
 #include "mozilla/net/CookieJarSettings.h"
 #include "mozilla/net/NeckoChannelParams.h"
 #include "mozilla/net/OpaqueResponseUtils.h"
-#include "mozilla/net/UrlClassifierFeatureFactory.h"
+#include "mozilla/net/ChannelClassifierUtils.h"
 #include "mozilla/net/URLPatternGlue.h"
 #include "mozilla/net/urlpattern_glue.h"
 #include "HttpTrafficAnalyzer.h"
@@ -175,13 +177,6 @@ namespace {
 #define RECOVER_FROM_CACHE_FILE_ERROR(result) \
   ((result) == NS_ERROR_FILE_NOT_FOUND ||     \
    (result) == NS_ERROR_FILE_CORRUPTED || (result) == NS_ERROR_OUT_OF_MEMORY)
-
-#define WRONG_RACING_RESPONSE_SOURCE(req)               \
-  (mRaceCacheWithNetwork &&                             \
-   (((mFirstResponseSource == RESPONSE_FROM_CACHE) &&   \
-     ((req) != mCachePump)) ||                          \
-    ((mFirstResponseSource == RESPONSE_FROM_NETWORK) && \
-     ((req) != mTransactionPump))))
 
 static NS_DEFINE_CID(kStreamListenerTeeCID, NS_STREAMLISTENERTEE_CID);
 
@@ -488,6 +483,7 @@ nsHttpChannel::nsHttpChannel() : HttpAsyncAborter<nsHttpChannel>(this) {
 }
 
 nsHttpChannel::~nsHttpChannel() {
+  MOZ_ASSERT(NS_IsMainThread(), "Must be released on main thread");
   PROFILER_MARKER("~nsHttpChannel", NETWORK, {}, TerminatingFlowMarker,
                   Flow::FromPointer(this));
   LOG(("Destroying nsHttpChannel [this=%p, nsIChannel=%p]\n", this,
@@ -507,7 +503,6 @@ nsHttpChannel::~nsHttpChannel() {
     MOZ_ASSERT(NS_SUCCEEDED(rv));
   }
 
-  ReleaseMainThreadOnlyReferences();
   if (gHttpHandler) {
     gHttpHandler->RemoveHttpChannel(mChannelId);
   }
@@ -515,36 +510,6 @@ nsHttpChannel::~nsHttpChannel() {
   if (mDictDecompress && mUsingDictionary) {
     mDictDecompress->UseCompleted();
   }
-}
-
-void nsHttpChannel::ReleaseMainThreadOnlyReferences() {
-  if (NS_IsMainThread()) {
-    // Already on main thread, let dtor to
-    // take care of releasing references
-    return;
-  }
-
-  nsTArray<nsCOMPtr<nsISupports>> arrayToRelease;
-  arrayToRelease.AppendElement(mAuthProvider.forget());
-  arrayToRelease.AppendElement(mRedirectChannel.forget());
-  arrayToRelease.AppendElement(mPreflightChannel.forget());
-  arrayToRelease.AppendElement(mDNSPrefetch.forget());
-
-  MOZ_DIAGNOSTIC_ASSERT(
-      !mEarlyHintObserver,
-      "Early hint observer should have been released in ReleaseListeners()");
-  arrayToRelease.AppendElement(mEarlyHintObserver.forget());
-  MOZ_DIAGNOSTIC_ASSERT(
-      !mChannelClassifier,
-      "Channel classifier should have been released in ReleaseListeners()");
-  arrayToRelease.AppendElement(
-      mChannelClassifier.forget().downcast<nsIURIClassifierCallback>());
-  MOZ_DIAGNOSTIC_ASSERT(
-      !mWarningReporter,
-      "Warning reporter should have been released in ReleaseListeners()");
-  arrayToRelease.AppendElement(mWarningReporter.forget());
-
-  NS_DispatchToMainThread(new ProxyReleaseRunnable(std::move(arrayToRelease)));
 }
 
 nsresult nsHttpChannel::Init(nsIURI* uri, uint32_t caps, nsProxyInfo* proxyInfo,
@@ -560,8 +525,8 @@ nsresult nsHttpChannel::Init(nsIURI* uri, uint32_t caps, nsProxyInfo* proxyInfo,
 nsresult nsHttpChannel::AddSecurityMessage(const nsAString& aMessageTag,
                                            const nsAString& aMessageCategory) {
   if (mWarningReporter) {
-    return mWarningReporter->ReportSecurityMessage(aMessageTag,
-                                                   aMessageCategory);
+    RefPtr<HttpChannelSecurityWarningReporter> reporter(mWarningReporter);
+    return reporter->ReportSecurityMessage(aMessageTag, aMessageCategory);
   }
   return HttpBaseChannel::AddSecurityMessage(aMessageTag, aMessageCategory);
 }
@@ -571,8 +536,8 @@ nsHttpChannel::LogBlockedCORSRequest(const nsAString& aMessage,
                                      const nsACString& aCategory,
                                      bool aIsWarning) {
   if (mWarningReporter) {
-    return mWarningReporter->LogBlockedCORSRequest(aMessage, aCategory,
-                                                   aIsWarning);
+    RefPtr<HttpChannelSecurityWarningReporter> reporter(mWarningReporter);
+    return reporter->LogBlockedCORSRequest(aMessage, aCategory, aIsWarning);
   }
   return NS_ERROR_UNEXPECTED;
 }
@@ -582,8 +547,9 @@ nsHttpChannel::LogMimeTypeMismatch(const nsACString& aMessageName,
                                    bool aWarning, const nsAString& aURL,
                                    const nsAString& aContentType) {
   if (mWarningReporter) {
-    return mWarningReporter->LogMimeTypeMismatch(aMessageName, aWarning, aURL,
-                                                 aContentType);
+    RefPtr<HttpChannelSecurityWarningReporter> reporter(mWarningReporter);
+    return reporter->LogMimeTypeMismatch(aMessageName, aWarning, aURL,
+                                         aContentType);
   }
   return NS_ERROR_UNEXPECTED;
 }
@@ -634,6 +600,30 @@ bool nsHttpChannel::StorageAccessReloadedChannel() {
   return LoadStorageAccessReloadChannel();
 }
 
+void nsHttpChannel::PrimeSuspendAfterExamineResponse() {
+  mSuspendAfterExamineResponse = Some(true);
+}
+
+void nsHttpChannel::CancelSuspendOrResumeAfterExamineResponse() {
+  if (mSuspendAfterExamineResponse.isNothing()) {
+    return;
+  }
+  bool oldValue = mSuspendAfterExamineResponse.ref().exchange(false);
+  if (!oldValue) {
+    Resume();
+  }
+}
+
+void nsHttpChannel::MaybeSuspendAfterExamineResponse() {
+  if (mSuspendAfterExamineResponse.isNothing()) {
+    return;
+  }
+  bool oldValue = mSuspendAfterExamineResponse.ref().exchange(false);
+  if (oldValue) {
+    Suspend();
+  }
+}
+
 nsresult nsHttpChannel::PrepareToConnect() {
   LOG(("nsHttpChannel::PrepareToConnect [this=%p]\n", this));
 
@@ -649,66 +639,74 @@ nsresult nsHttpChannel::PrepareToConnect() {
       mURI, mLoadInfo->GetExternalContentPolicyType(), &mRequestHead, IsHTTPS(),
       this, nsHttpChannel::StaticSuspend,
       [self = RefPtr(this)](bool aNeedsResume, DictionaryCacheEntry* aDict) {
-        self->mDictDecompress = aDict;
         if (aNeedsResume) {
           LOG_DICTIONARIES(("Resuming after getting Dictionary headers"));
           self->Resume();
         }
-        if (self->mDictDecompress) {
-          LOG_DICTIONARIES(
-              ("Added dictionary header for %p, DirectoryCacheEntry %p",
-               self.get(), aDict));
-          AUTO_PROFILER_FLOW_MARKER(
-              "nsHttpHandler::AddAcceptAndDictionaryHeaders Add "
-              "Available-Dictionary",
-              NETWORK, Flow::FromPointer(self));
-          // mDictDecompress is set if we added Available-Dictionary
-          self->mDictDecompress->InUse();
-          self->mUsingDictionary = true;
+        if (!aDict) {
+          return true;
+        }
+        LOG_DICTIONARIES(
+            ("Added dictionary header for %p, DictionaryCacheEntry %p",
+             self.get(), aDict));
+        AUTO_PROFILER_FLOW_MARKER(
+            "nsHttpHandler::AddAcceptAndDictionaryHeaders Add "
+            "Available-Dictionary",
+            NETWORK, Flow::FromPointer(self));
+        // These need to be set before calling prefetch
+        self->mDictDecompress = aDict;
+        self->mDictDecompress->InUse();
+        self->mUsingDictionary = true;
+        // If this fails, we won't add the dictionary and the
+        // Available-Dictionary header.
+        RefPtr<LoadContextInfo> lci = GetLoadContextInfo(self);
+        if (NS_SUCCEEDED(aDict->Prefetch(
+                lci, self->mShouldSuspendForDictionary,
+                [self](nsresult aResult) {
+                  // this is called when the prefetch is complete to
+                  // un-Suspend the channel
+                  PROFILER_MARKER("Dictionary Prefetch", NETWORK,
+                                  MarkerTiming::IntervalEnd(), FlowMarker,
+                                  Flow::FromPointer(self));
+                  if (NS_FAILED(aResult)) {
+                    LOG(
+                        ("nsHttpChannel::SetupChannelForTransaction [this=%p] "
+                         "Dictionary prefetch failed: 0x%08" PRIx32,
+                         self.get(), static_cast<uint32_t>(aResult)));
+                    if (self->mUsingDictionary) {
+                      self->mDictDecompress->UseCompleted();
+                      self->mUsingDictionary = false;
+                    }
+                    self->mDictDecompress = nullptr;
+                    if (self->mSuspendedForDictionary) {
+                      self->mSuspendedForDictionary = false;
+                      self->Cancel(aResult);
+                      self->Resume();
+                    }
+                    return;
+                  }
+                  MOZ_ASSERT(self->mDictDecompress->DictionaryReady());
+                  if (self->mSuspendedForDictionary) {
+                    LOG(
+                        ("nsHttpChannel::SetupChannelForTransaction [this=%p] "
+                         "Resuming channel "
+                         "suspended for Dictionary",
+                         self.get()));
+                    self->mSuspendedForDictionary = false;
+                    self->Resume();
+                  }
+                }))) {
           PROFILER_MARKER("Dictionary Prefetch", NETWORK,
                           MarkerTiming::IntervalStart(), FlowMarker,
                           Flow::FromPointer(self));
-          // XXX if this fails, retry the connection (we assume that the
-          // DictionaryCacheEntry has been removed).  Failure should be only in
-          // weird cases like no storage service.
-          return NS_SUCCEEDED(self->mDictDecompress->Prefetch(
-              GetLoadContextInfo(self), self->mShouldSuspendForDictionary,
-              [self](nsresult aResult) {
-                // this is called when the prefetch is complete to
-                // un-Suspend the channel
-                PROFILER_MARKER("Dictionary Prefetch", NETWORK,
-                                MarkerTiming::IntervalEnd(), FlowMarker,
-                                Flow::FromPointer(self));
-                if (NS_FAILED(aResult)) {
-                  LOG(
-                      ("nsHttpChannel::SetupChannelForTransaction [this=%p] "
-                       "Dictionary prefetch failed: 0x%08" PRIx32,
-                       self.get(), static_cast<uint32_t>(aResult)));
-                  if (self->mUsingDictionary) {
-                    self->mDictDecompress->UseCompleted();
-                    self->mUsingDictionary = false;
-                  }
-                  self->mDictDecompress = nullptr;
-                  if (self->mSuspendedForDictionary) {
-                    self->mSuspendedForDictionary = false;
-                    self->Cancel(aResult);
-                    self->Resume();
-                  }
-                  return;
-                }
-                MOZ_ASSERT(self->mDictDecompress->DictionaryReady());
-                if (self->mSuspendedForDictionary) {
-                  LOG(
-                      ("nsHttpChannel::SetupChannelForTransaction [this=%p] "
-                       "Resuming channel "
-                       "suspended for Dictionary",
-                       self.get()));
-                  self->mSuspendedForDictionary = false;
-                  self->Resume();
-                }
-              }));
+          return true;
         }
-        return true;
+        // Need to undo these if we're not going to be able to use the dict
+        self->mDictDecompress->UseCompleted();
+        self->mDictDecompress = nullptr;
+        self->mUsingDictionary = false;
+        LOG_DICTIONARIES(("** Prefetch failed!!!!"));
+        return false;
       });
   if (NS_FAILED(rv)) return rv;
 
@@ -829,8 +827,7 @@ nsresult nsHttpChannel::ContinuePrepareToConnect() {
 
 void nsHttpChannel::HandleContinueCancellingByURLClassifier(
     nsresult aErrorCode) {
-  MOZ_ASSERT(
-      UrlClassifierFeatureFactory::IsClassifierBlockingErrorCode(aErrorCode));
+  MOZ_ASSERT(ChannelClassifierUtils::IsClassifierBlockingErrorCode(aErrorCode));
   MOZ_ASSERT(!mCallOnResume, "How did that happen?");
 
   if (mSuspendCount) {
@@ -1045,6 +1042,13 @@ static bool canUseHTTPSRRonNetwork(bool& aTRREnabled) {
     }
   }
 
+  // With Happy Eyeballs enabled we can allow native HTTPS RR queries: HE's
+  // resolution-delay timer lets connection attempts proceed using the A/AAAA
+  // results even when the native HTTPS RR lookup is slow or blocked.
+  if (StaticPrefs::network_http_happy_eyeballs_enabled()) {
+    return true;
+  }
+
   if (RefPtr<NetworkConnectivityService> ncs =
           NetworkConnectivityService::GetSingleton()) {
     nsINetworkConnectivityService::ConnectivityState state;
@@ -1098,8 +1102,8 @@ nsresult nsHttpChannel::MaybeUseHTTPSRRForUpgrade(bool aShouldUpgrade,
       return true;
     }
 
-    auto dnsStrategy = GetProxyDNSStrategy();
-    if (dnsStrategy != ProxyDNSStrategy::ORIGIN) {
+    auto dnsStrategy = ComputeProxyDNSStrategy();
+    if (dnsStrategy != nsIHttpChannelInternal::PROXY_DNS_STRATEGY_ORIGIN) {
       return true;
     }
 
@@ -1352,8 +1356,12 @@ nsresult nsHttpChannel::HandleOverrideResponse() {
     }
   }
 
-  rv = ProcessSecurityHeaders();
+  rv = ProcessWAICTHeader();
   if (NS_FAILED(rv)) {
+    return rv;
+  }
+
+  if (NS_FAILED(ProcessSecurityHeaders())) {
     NS_WARNING("ProcessSecurityHeaders failed, continuing load.");
   }
 
@@ -1502,24 +1510,6 @@ nsresult nsHttpChannel::ConnectOnTailUnblock() {
       return NS_ERROR_DOCUMENT_NOT_CACHED;
     }
     // otherwise, let's just proceed without using the cache.
-  }
-
-  if (mRaceCacheWithNetwork && ((mCacheEntry && !CachedContentIsValid() &&
-                                 (mDidReval || LoadCachedContentIsPartial())) ||
-                                mIgnoreCacheEntry)) {
-    // We won't send the conditional request because the unconditional
-    // request was already sent (see bug 1377223).
-    glean::network::race_cache_validation
-        .EnumGet(glean::network::RaceCacheValidationLabel::eNotsent)
-        .Add();
-  }
-
-  // When racing, if OnCacheEntryAvailable is called before AsyncOpenURI
-  // returns, then we may not have started reading from the cache.
-  // If the content is valid, we should attempt to do so, as technically the
-  // cache has won the race.
-  if (mRaceCacheWithNetwork && CachedContentIsValid()) {
-    (void)ReadFromCache();
   }
 
   return TriggerNetwork();
@@ -1723,7 +1713,10 @@ void nsHttpChannel::SpeculativeConnect() {
   NS_NewNotificationCallbacksAggregation(mCallbacks, mLoadGroup,
                                          getter_AddRefs(callbacks));
   if (!callbacks) return;
-  bool httpsRRAllowed = !(mCaps & NS_HTTP_DISALLOW_HTTPS_RR);
+  // Disable HTTPS RR, since the new HappyEyeballs implementation will handle
+  // it.
+  bool httpsRRAllowed = !(mCaps & NS_HTTP_DISALLOW_HTTPS_RR) &&
+                        !(mCaps & NS_HTTP_USE_HAPPY_EYEBALLS);
   (void)gHttpHandler->MaybeSpeculativeConnectWithHTTPSRR(
       mConnectionInfo, callbacks,
       mCaps & (NS_HTTP_DISALLOW_SPDY | NS_HTTP_TRR_MODE_MASK |
@@ -1739,6 +1732,7 @@ void nsHttpChannel::DoNotifyListenerCleanup() {
 
 void nsHttpChannel::ReleaseListeners() {
   HttpBaseChannel::ReleaseListeners();
+
   mChannelClassifier = nullptr;
   mWarningReporter = nullptr;
   mEarlyHintObserver = nullptr;
@@ -1856,37 +1850,8 @@ nsresult nsHttpChannel::SetupChannelForTransaction() {
 
   nsresult rv;
 
-  mozilla::MutexAutoLock lock(mRCWNLock);
-
   if (StaticPrefs::network_http_priority_header_enabled()) {
     SetPriorityHeader();
-  }
-
-  // If we're racing cache with network, conditional or byte range header
-  // could be added in OnCacheEntryCheck. We cannot send conditional request
-  // without having the entry, so we need to remove the headers here and
-  // ignore the cache entry in OnCacheEntryAvailable.
-  if (mRaceCacheWithNetwork && AwaitingCacheCallbacks()) {
-    if (mDidReval) {
-      LOG(("  Removing conditional request headers"));
-      UntieValidationRequest();
-      mDidReval = false;
-      mIgnoreCacheEntry = true;
-    }
-
-    if (LoadCachedContentIsPartial()) {
-      LOG(("  Removing byte range request headers"));
-      UntieByteRangeRequest();
-      StoreCachedContentIsPartial(false);
-      mIgnoreCacheEntry = true;
-    }
-
-    if (mIgnoreCacheEntry) {
-      mAvailableCachedAltDataType.Truncate();
-      StoreDeliveringAltData(false);
-      mAltDataLength = -1;
-      mCacheInputStream.CloseAndRelease();
-    }
   }
 
   StoreUsedNetwork(1);
@@ -2070,9 +2035,9 @@ LNAPermission nsHttpChannel::UpdateLocalNetworkAccessPermissions(
   // We should arrive at this point after LNA has been detected at the
   // transaction layer and has errored
 
-  MOZ_ASSERT(aPermissionType == LOCAL_HOST_PERMISSION_KEY ||
+  MOZ_ASSERT(aPermissionType == LOOPBACK_NETWORK_PERMISSION_KEY ||
              aPermissionType == LOCAL_NETWORK_PERMISSION_KEY);
-  LNAPermission userPerms = aPermissionType == LOCAL_HOST_PERMISSION_KEY
+  LNAPermission userPerms = aPermissionType == LOOPBACK_NETWORK_PERMISSION_KEY
                                 ? mLNAPermission.mLocalHostPermission
                                 : mLNAPermission.mLocalNetworkPermission;
 
@@ -2085,6 +2050,46 @@ LNAPermission nsHttpChannel::UpdateLocalNetworkAccessPermissions(
   }
 
   MOZ_ASSERT(mLoadInfo->TriggeringPrincipal(), "need triggering principal");
+
+  // Skip LNA checks if the triggering principal and target are same origin
+  // Note: This could be a case where there is a network change or device
+  // migration to a private or corporate network.
+  //
+  // This only holds when we connect directly to the origin's own endpoint. If
+  // the connection was rerouted via Alt-Svc to a different host/port, a
+  // same-origin URL no longer implies we are talking to the origin itself: a
+  // public origin could steer same-origin traffic to an attacker-selected
+  // private address. Don't grant the exemption in that case.
+  // This exemption (same origin) should apply only to secure contexts.
+
+  bool reroutedElsewhere =
+      mConnectionInfo && !mConnectionInfo->GetRoutedHost().IsEmpty() &&
+      (!mConnectionInfo->GetRoutedHost().Equals(mConnectionInfo->GetOrigin()) ||
+       mConnectionInfo->RoutedPort() != mConnectionInfo->OriginPort());
+
+  const bool triggeringPrincipalIsPotentiallyTrustworthy =
+      mLoadInfo->TriggeringPrincipal()->GetIsOriginPotentiallyTrustworthy();
+
+  bool isSameOrigin = false;
+  nsresult rv =
+      mLoadInfo->TriggeringPrincipal()->IsSameOrigin(mURI, &isSameOrigin);
+
+  if (NS_SUCCEEDED(rv) && isSameOrigin && !reroutedElsewhere &&
+      triggeringPrincipalIsPotentiallyTrustworthy) {
+    userPerms = LNAPermission::Granted;
+    return userPerms;
+  }
+
+  // Skip LNA checks if captive portal is active
+  nsCOMPtr<nsICaptivePortalService> cps = CaptivePortalService::GetSingleton();
+  if (cps) {
+    int32_t state = cps->State();
+    if (state == nsICaptivePortalService::LOCKED_PORTAL &&
+        aPermissionType == LOCAL_NETWORK_PERMISSION_KEY) {
+      userPerms = LNAPermission::Granted;
+      return userPerms;
+    }
+  }
 
   // Step 1. Check for  Existing Allow or Deny permission
   if (nsContentUtils::IsExactSitePermAllow(mLoadInfo->TriggeringPrincipal(),
@@ -2107,6 +2112,17 @@ LNAPermission nsHttpChannel::UpdateLocalNetworkAccessPermissions(
           mLoadInfo->GetTriggeringThirdPartyClassificationFlags(&flags)) &&
       (flags & (CF::CLASSIFIED_ANY_BASIC_TRACKING |
                 CF::CLASSIFIED_ANY_SOCIAL_TRACKING)) != 0) {
+    userPerms = LNAPermission::Denied;
+    return userPerms;
+  }
+
+  // Check if we should block LNA requests from insecure contexts
+  if (StaticPrefs::network_lna_block_insecure_contexts() &&
+      !triggeringPrincipalIsPotentiallyTrustworthy) {
+    LOG(
+        ("nsHttpChannel::UpdateLocalNetworkAccessPermissions [this=%p] "
+         "blocking LNA request from insecure context\n",
+         this));
     userPerms = LNAPermission::Denied;
     return userPerms;
   }
@@ -2181,14 +2197,6 @@ nsresult nsHttpChannel::InitTransaction() {
   EnsureRequestContext();
 
   HttpTrafficCategory category = CreateTrafficCategory();
-  std::function<void(TransactionObserverResult&&)> observer;
-  if (mTransactionObserver) {
-    observer = [transactionObserver{std::move(mTransactionObserver)}](
-                   TransactionObserverResult&& aResult) {
-      transactionObserver->Complete(aResult.versionOk(), aResult.authOk(),
-                                    aResult.closeReason());
-    };
-  }
   mTransaction->SetIsForWebTransport(!!mWebTransportSessionEventListener);
 
   RefPtr<mozilla::dom::BrowsingContext> bc;
@@ -2196,7 +2204,17 @@ nsresult nsHttpChannel::InitTransaction() {
 
   nsILoadInfo::IPAddressSpace parentAddressSpace =
       nsILoadInfo::IPAddressSpace::Unknown;
-  if (!bc) {
+  // For worker-initiated requests, read IP address space from the policy
+  // container which carries the parent document's address space.
+  Maybe<dom::ClientInfo> clientInfo = mLoadInfo->GetClientInfo();
+  if (clientInfo.isSome() && clientInfo->Type() != dom::ClientType::Window) {
+    nsCOMPtr<nsIPolicyContainer> policyContainer =
+        mLoadInfo->GetPolicyContainer();
+    if (policyContainer) {
+      parentAddressSpace =
+          PolicyContainer::Cast(policyContainer)->GetIPAddressSpace();
+    }
+  } else if (!bc) {
     parentAddressSpace = mLoadInfo->GetParentIpAddressSpace();
   } else {
     parentAddressSpace = bc->GetCurrentIPAddressSpace();
@@ -2224,8 +2242,8 @@ nsresult nsHttpChannel::InitTransaction() {
       mCaps, mConnectionInfo, &mRequestHead, mUploadStream, mReqContentLength,
       LoadUploadStreamHasHeaders(), GetCurrentSerialEventTarget(), callbacks,
       this, mBrowserId, category, mRequestContext, mClassOfService,
-      mInitialRwin, LoadResponseTimeoutEnabled(), mChannelId,
-      std::move(observer), parentAddressSpace, mLNAPermission);
+      mInitialRwin, LoadResponseTimeoutEnabled(), mChannelId, nullptr,
+      parentAddressSpace, mLNAPermission);
   if (NS_FAILED(rv)) {
     mTransaction = nullptr;
     return rv;
@@ -2401,7 +2419,8 @@ nsresult nsHttpChannel::CallOnStartRequest() {
     (void)mResponseHead->GetHeader(nsHttp::Content_Encoding, contentEncoding);
     // Note: doesn't handle multiple compressors: "dcb, gzip" or
     // "gzip, dcb" (etc)
-    if (contentEncoding.Equals("dcb") || contentEncoding.Equals("dcz")) {
+    if (contentEncoding.LowerCaseEqualsLiteral("dcb") ||
+        contentEncoding.LowerCaseEqualsLiteral("dcz")) {
       LOG_DICTIONARIES(
           ("Still had %s encoding at CallOnStartRequest, converting",
            contentEncoding.get()));
@@ -2411,8 +2430,12 @@ nsresult nsHttpChannel::CallOnStartRequest() {
       // if somehow it is, we need a converter; content can't be allowed
       // to see dcb/dcz since it can't convert them
       StoreHasAppliedConversion(false);
-      rv = DoApplyContentConversions(mListener, getter_AddRefs(listener),
-                                     nullptr);
+      // IMPORTANT: Must use DoApplyContentConversionsInternal with
+      // aRemoveEncodings=true to clear Content-Encoding header. Otherwise,
+      // decompressed data will be cached with dcb/dcz in metadata, causing
+      // corruption on cache reads.
+      rv = DoApplyContentConversionsInternal(
+          mListener, getter_AddRefs(listener), true, nullptr);
       if (NS_FAILED(rv)) {
         return rv;
       }
@@ -2425,6 +2448,14 @@ nsresult nsHttpChannel::CallOnStartRequest() {
         mCompressListener = listener;
 
         StoreHasAppliedConversion(true);
+      } else {
+        // Failed to install decompressor for dcb/dcz - this is a fatal error
+        // as content cannot handle these encodings
+        LOG_DICTIONARIES(
+            ("FATAL: Failed to install decompressor for %s at "
+             "CallOnStartRequest",
+             contentEncoding.get()));
+        return NS_ERROR_INVALID_CONTENT_ENCODING;
       }
     }
   }
@@ -2470,7 +2501,8 @@ nsresult nsHttpChannel::CallOnStartRequest() {
                mConnectionInfo->OriginPort() !=
                    mConnectionInfo->DefaultPort()) {
       mResponseHead->SetContentType(nsLiteralCString(TEXT_PLAIN));
-    } else {
+    } else if (!mLoadInfo->GetSkipContentSniffing() ||
+               opaqueResponse == OpaqueResponse::Sniff) {
       // Uh-oh.  We had better find out what type we are!
       mListener = new nsUnknownDecoder(mListener);
       unknownDecoderStarted = true;
@@ -2485,7 +2517,8 @@ nsresult nsHttpChannel::CallOnStartRequest() {
           mListener, &HttpBaseChannel::CallTypeSniffers);
     } else if (opaqueResponse == OpaqueResponse::Sniff) {
       MOZ_DIAGNOSTIC_ASSERT(mORB);
-      nsresult rv = mORB->EnsureOpaqueResponseIsAllowedAfterSniff(this);
+      RefPtr<OpaqueResponseBlocker> orb(mORB);
+      nsresult rv = orb->EnsureOpaqueResponseIsAllowedAfterSniff(this);
 
       if (NS_FAILED(rv)) {
         return rv;
@@ -2605,7 +2638,7 @@ nsresult nsHttpChannel::CallOnStartRequest() {
                  "the child process directly. We MUST NOT apply content "
                  "converter in this case.");
       mListener = listener;
-      mCompressListener = listener;
+      mCompressListener = std::move(listener);
 
       StoreHasAppliedConversion(true);
     }
@@ -2618,11 +2651,7 @@ nsresult nsHttpChannel::CallOnStartRequest() {
     // We must keep the cache entry in case of partial request.
     // Concurrent access is the same, we need the entry in
     // OnStopRequest.
-    // We also need the cache entry when racing cache with network to find
-    // out what is the source of the data.
-    if (!LoadCachedContentIsPartial() && !LoadConcurrentCacheAccess() &&
-        !(mRaceCacheWithNetwork &&
-          mFirstResponseSource == RESPONSE_FROM_CACHE)) {
+    if (!LoadCachedContentIsPartial() && !LoadConcurrentCacheAccess()) {
       CloseCacheEntry(false);
     }
   }
@@ -2633,13 +2662,23 @@ nsresult nsHttpChannel::CallOnStartRequest() {
 NS_IMETHODIMP nsHttpChannel::GetHttpProxyConnectResponseCode(
     int32_t* aResponseCode) {
   NS_ENSURE_ARG_POINTER(aResponseCode);
-
-  if (mConnectionInfo && mConnectionInfo->UsingConnect()) {
-    *aResponseCode = mProxyConnectResponseCode;
+  if (mProxyConnectResponseHead) {
+    *aResponseCode = mProxyConnectResponseHead->Head().Status();
+  } else if (mConnectionInfo && mConnectionInfo->UsingConnect()) {
+    *aResponseCode = 0;
   } else {
     *aResponseCode = -1;
   }
   return NS_OK;
+}
+
+NS_IMETHODIMP nsHttpChannel::GetHttpProxyResponseHeader(
+    const nsACString& aHeader, nsACString& aValue) {
+  if (mProxyConnectResponseHead) {
+    return mProxyConnectResponseHead->Head().GetHeader(
+        nsHttp::ResolveAtom(aHeader), aValue);
+  }
+  return NS_ERROR_NOT_AVAILABLE;
 }
 
 nsresult nsHttpChannel::ProcessFailedProxyConnect(uint32_t httpStatus) {
@@ -2759,6 +2798,73 @@ nsresult nsHttpChannel::ProcessHSTSHeader(nsITransportSecurityInfo* aSecInfo) {
     LOG(("nsHttpChannel: Failed to parse %s header, continuing load.\n",
          atom.get()));
   }
+  return NS_OK;
+}
+
+// https://github.com/rozbb/waict-integrity-draft/
+nsresult nsHttpChannel::ProcessWAICTHeader() {
+#ifdef NIGHTLY_BUILD
+  if (!StaticPrefs::security_waict_downgrade_protection_enable()) {
+    return NS_OK;
+  }
+
+  // The WAICT header is only relevant for document loads.
+  ExtContentPolicyType type = mLoadInfo->GetExternalContentPolicyType();
+  if (type != ExtContentPolicy::TYPE_DOCUMENT &&
+      type != ExtContentPolicy::TYPE_SUBDOCUMENT) {
+    return NS_OK;
+  }
+
+  nsISiteIntegrityService* integrityService =
+      gHttpHandler->GetSiteIntegrityService();
+  NS_ENSURE_TRUE(integrityService, NS_ERROR_OUT_OF_MEMORY);
+
+  // Unlike HSTS, WAICT is supported for HTTP as well, so we need to use the
+  // correct helper.
+  OriginAttributes originAttributes;
+  if (mURI->SchemeIs("https")) {
+    if (NS_WARN_IF(!StoragePrincipalHelper::GetOriginAttributesForHTTPSRR(
+            this, originAttributes))) {
+      return NS_ERROR_FAILURE;
+    }
+  } else {
+    if (NS_WARN_IF(!StoragePrincipalHelper::GetOriginAttributesForHSTS(
+            this, originAttributes))) {
+      return NS_ERROR_FAILURE;
+    }
+  }
+
+  nsAutoCString headerValue;
+  nsresult rv =
+      mResponseHead->GetHeader(nsHttp::Integrity_Policy_WAICT, headerValue);
+  if (rv == NS_ERROR_NOT_AVAILABLE || headerValue.IsEmpty()) {
+    LOG(
+        ("nsHttpChannel: No Integrity-Policy-WAICT header, checking if URI is "
+         "protected.\n"));
+
+    bool isProtected = false;
+    rv = integrityService->IsProtectedURI(mURI, originAttributes, &isProtected);
+    if (NS_FAILED(rv)) {
+      return rv;
+    }
+
+    if (isProtected) {
+      LOG(
+          ("nsHttpChannel: URI is protected but missing WAICT header, "
+           "aborting load.\n"));
+      Cancel(NS_ERROR_CORRUPTED_CONTENT);
+      DoNotifyListener();
+      return NS_ERROR_CORRUPTED_CONTENT;
+    }
+
+    LOG(("nsHttpChannel: URI is not protected, continuing load.\n"));
+    return NS_OK;
+  }
+  if (NS_WARN_IF(NS_FAILED(rv))) {
+    return rv;
+  }
+#endif
+
   return NS_OK;
 }
 
@@ -3036,14 +3142,12 @@ nsresult nsHttpChannel::ProcessResponse(nsHttpConnectionInfo* aConnInfo) {
     return ProcessFailedProxyConnect(httpStatus);
   }
 
-  MOZ_ASSERT(!CachedContentIsValid() || mRaceCacheWithNetwork,
-             "We should not be hitting the network if we have valid cached "
-             "content unless we are racing the network and cache");
-
   ProcessSSLInformation();
 
   // notify "http-on-examine-response" observers
   gHttpHandler->OnExamineResponse(this);
+
+  MaybeSuspendAfterExamineResponse();
 
   return ContinueProcessResponse1(aConnInfo);
 }
@@ -3095,7 +3199,8 @@ nsresult nsHttpChannel::ContinueProcessResponse1(
       RefPtr<HttpChannelParent> httpParent;
       CookieServiceParent::CookieProcessingGuard cookieProcessingGuard;
 
-      if (!LoadOnStartRequestCalled()) {
+      // Skip parent channel interaction for background revalidating channels.
+      if (!LoadOnStartRequestCalled() && !mStaleRevalidation) {
         // This can only happen when a range request is created again in
         // nsHttpChannel::ContinueOnStopRequest. If OnStartRequest is already
         // called, we shouldn't call SetCookieHeaders.
@@ -3119,11 +3224,15 @@ nsresult nsHttpChannel::ContinueProcessResponse1(
       }
     }
 
+    rv = ProcessWAICTHeader();
+    if (NS_FAILED(rv)) {
+      return rv;
+    }
+
     // Given a successful connection, process any STS or PKP data that's
     // relevant.
-    nsresult rv = ProcessSecurityHeaders();
-    if (NS_FAILED(rv)) {
-      NS_WARNING("ProcessSTSHeader failed, continuing load.");
+    if (NS_FAILED(ProcessSecurityHeaders())) {
+      NS_WARNING("ProcessSecurityHeaders failed, continuing load.");
     }
 
     if ((httpStatus < 500) && (httpStatus != 421)) {
@@ -3153,6 +3262,14 @@ nsresult nsHttpChannel::ContinueProcessResponse1(
   }
 
   gHttpHandler->OnAfterExamineResponse(this);
+
+  if (mResponseHead && mResponseHead->HasHeader(nsHttp::Clear_Site_Data)) {
+    if (nsCOMPtr<nsIObserverService> obsService =
+            services::GetObserverService()) {
+      obsService->NotifyObservers(static_cast<nsIHttpChannel*>(this),
+                                  "clear-site-data", nullptr);
+    }
+  }
 
   // No process switch needed, continue as normal.
   return ContinueProcessResponse2(rv);
@@ -3337,8 +3454,6 @@ nsresult nsHttpChannel::ContinueProcessResponse3(nsresult rv) {
         // auth header if cached credentials should be attempted.
         rv = NS_ERROR_FAILURE;
       } else if (httpStatus == 401 &&
-                 StaticPrefs::
-                     network_auth_supress_auth_prompt_for_XFO_failures() &&
                  !nsContentSecurityUtils::CheckCSPFrameAncestorAndXFO(this)) {
         // CSP Frame Ancestor and X-Frame-Options check has failed
         // Do not prompt http auth - Bug 1629307
@@ -3442,7 +3557,7 @@ nsresult nsHttpChannel::ContinueProcessResponseAfterNotModified(nsresult aRv) {
        static_cast<uint32_t>(aRv)));
 
   // We cannot read from the cache entry, it might be in an
-  // incosistent state.  Doom it and redirect the channel
+  // inconsistent state.  Doom it and redirect the channel
   // to the same URI to reload from the network.
   mCacheInputStream.CloseAndRelease();
   if (mCacheEntry) {
@@ -3481,20 +3596,6 @@ static void ReportHttpResponseVersion(HttpVersion version) {
 
 void nsHttpChannel::UpdateCacheDisposition(bool aSuccessfulReval,
                                            bool aPartialContentUsed) {
-  if (mRaceDelay && !mRaceCacheWithNetwork &&
-      (LoadCachedContentIsPartial() || mDidReval)) {
-    if (aSuccessfulReval || aPartialContentUsed) {
-      glean::network::race_cache_validation
-          .EnumGet(glean::network::RaceCacheValidationLabel::eCachedcontentused)
-          .Add();
-    } else {
-      glean::network::race_cache_validation
-          .EnumGet(
-              glean::network::RaceCacheValidationLabel::eCachedcontentnotused)
-          .Add();
-    }
-  }
-
   PROFILER_MARKER_TEXT(
       "CacheDisposition", NETWORK, {},
       nsPrintfCString(
@@ -3541,8 +3642,13 @@ nsresult nsHttpChannel::ContinueProcessResponse4(nsresult rv) {
   if (NS_SUCCEEDED(rv)) {
     UpdateInhibitPersistentCachingFlag();
 
-    MaybeCreateCacheEntryWhenRCWN();
-
+    if (mCacheEntry) {
+      rv = UpdateExpirationTime();
+      if (NS_FAILED(rv)) {
+        LOG(("ContinueProcessResponse4 UpdateExpirationTime failed [rv=%x]\n",
+             static_cast<uint32_t>(rv)));
+      }
+    }
     rv = InitCacheEntry();
     if (NS_FAILED(rv)) {
       LOG(
@@ -3593,16 +3699,6 @@ nsresult nsHttpChannel::ContinueProcessNormal(nsresult rv) {
 
   UpdateInhibitPersistentCachingFlag();
 
-  MaybeCreateCacheEntryWhenRCWN();
-
-  // this must be called before firing OnStartRequest, since http clients,
-  // such as imagelib, expect our cache entry to already have the correct
-  // expiration time (bug 87710).
-  if (mCacheEntry) {
-    rv = InitCacheEntry();
-    if (NS_FAILED(rv)) CloseCacheEntry(true);
-  }
-
   // We may need to install the cache listener before CallonStartRequest,
   // since InstallCacheListener can modify the Content-Encoding to remove
   // dcb/dcz (and perhaps others), and CallOnStartRequest() copies
@@ -3611,15 +3707,31 @@ nsresult nsHttpChannel::ContinueProcessNormal(nsresult rv) {
   // dictionary-compressed), call it after CallOnStartRequest so that we
   // save the compressed data in the cache, and run the decompressor in the
   // content process.
-  bool isDictionaryCompressed = false;
+  mIsDictionaryCompressed = false;
   nsAutoCString contentEncoding;
   (void)mResponseHead->GetHeader(nsHttp::Content_Encoding, contentEncoding);
-  // Note: doesn't handle dcb, gzip or gzip, dcb (etc)
-  if (contentEncoding.Equals("dcb") || contentEncoding.Equals("dcz")) {
-    isDictionaryCompressed = true;
+  if (contentEncoding.LowerCaseEqualsLiteral("dcb") ||
+      contentEncoding.LowerCaseEqualsLiteral("dcz")) {
+    mIsDictionaryCompressed = true;
+  } else if (contentEncoding.LowerCaseFindASCII("dcb") != -1 ||
+             contentEncoding.LowerCaseFindASCII("dcz") != -1) {
+    // Reject responses that combine dcb/dcz with other encodings
+    // (e.g. "dcb, gzip" or "gzip, dcz"). We don't support chained
+    // dictionary compression with other compression methods.
+    LOG_DICTIONARIES(("Rejecting response with unsupported multi-encoding: %s",
+                      contentEncoding.get()));
+    Cancel(NS_ERROR_INVALID_CONTENT_ENCODING);
+    return NS_ERROR_INVALID_CONTENT_ENCODING;
   }
 
   if (mCacheEntry && !LoadCacheEntryIsReadOnly()) {
+    // Must update expiration time early - ParseDictionary reads it, and
+    // it's no longer done in InitCacheEntry to avoid double calculation
+    rv = UpdateExpirationTime();
+    if (NS_FAILED(rv)) {
+      LOG(("UpdateExpirationTime failed in ContinueProcessNormal"));
+    }
+
     // XXX We may want to consider recompressing any dcb/dcz files to save space
     // and improve hitrate.  Downside is CPU use, complexity and perhaps delay,
     // maybe.
@@ -3638,12 +3750,12 @@ nsresult nsHttpChannel::ContinueProcessNormal(nsresult rv) {
       }
     }
 
-    if (isDictionaryCompressed || mDictSaving) {
-      LOG(("Decompressing before saving into cache [channel=%p]", this));
-      rv = DoInstallCacheListener(isDictionaryCompressed, &dictionary, 0);
-    }
+    // we would call DoInstallCacheListener() here, but it will close the
+    // cache input stream, which causes problems if we going to be
+    // suspended because we're replacing a active dictionary. Instead we'll
+    // call it in ContinueProcessNormal2()
   } else {
-    if (isDictionaryCompressed) {
+    if (mIsDictionaryCompressed) {
       // We still need to decompress in the parent if it's dcb or dcz even if
       // not saving to the cache
       LOG_DICTIONARIES(
@@ -3661,13 +3773,116 @@ nsresult nsHttpChannel::ContinueProcessNormal(nsresult rv) {
         LOG_DICTIONARIES(("Installed nsHTTPCompressConv %p without cache tee",
                           listener.get()));
         mListener = listener;
-        mCompressListener = listener;
+        mCompressListener = std::move(listener);
         StoreHasAppliedConversion(true);
       } else {
         LOG_DICTIONARIES(("Didn't install decompressor without cache tee"));
+        // This should never happen for dictionary-compressed content (dcb/dcz)
+        // as it MUST be decompressed in the parent process
+        if (mIsDictionaryCompressed) {
+          LOG_DICTIONARIES(
+              ("FATAL: Failed to install decompressor for "
+               "dictionary-compressed content"));
+          Cancel(NS_ERROR_INVALID_CONTENT_ENCODING);
+          return NS_ERROR_INVALID_CONTENT_ENCODING;
+        }
       }
     }
   }  // else we'll call InstallCacheListener after CallOnStartRequest
+
+  // ParseDictionary may have resulted in our Suspend()ing this request
+  // until the old dictionary we're replacing has been read from the cache.
+  // If we continue we'll call InitCacheEntry() and Doom/truncate the entry
+  // the old one is reading from.
+  return ContinueProcessNormal2(rv);
+}
+
+nsresult nsHttpChannel::ContinueProcessNormal2(nsresult rv) {
+  if (mSuspendCount) {
+    LOG_DICTIONARIES(
+        ("*** Suspended %s in ContinueProcessNormal for dictionary "
+         "replacement!  [this=%p]\n",
+         mSpec.get(), this));
+    LOG(("Waiting until resume to finish processing response [this=%p]\n",
+         this));
+    mCallOnResume = [rv](nsHttpChannel* self) {
+      (void)self->ContinueProcessNormal2(rv);
+      return NS_OK;
+    };
+    return NS_OK;
+  }
+
+  if (NS_FAILED(rv) && !mCanceled) {
+    // The process switch failed, cancel this channel.
+    Cancel(rv);
+    return CallOnStartRequest();
+  }
+
+  // this must be called before firing OnStartRequest, since http clients,
+  // such as imagelib, expect our cache entry to already have the correct
+  // expiration time (bug 87710).
+  if (mCacheEntry) {
+    rv = InitCacheEntry();
+    if (NS_FAILED(rv)) CloseCacheEntry(true);
+  }
+
+  // CRITICAL: Check if dictionary is ready BEFORE creating decompressor.
+  // If we create the decompressor before the dictionary is ready, it will
+  // be created without the dictionary attached, causing decompression to fail.
+  // The dictionary prefetch callback (in PrepareToConnect) will call Resume()
+  // when ready, which will re-invoke ContinueProcessNormal2 via mCallOnResume.
+  if (mIsDictionaryCompressed && mDictDecompress && mUsingDictionary &&
+      mShouldSuspendForDictionary && !mDictDecompress->DictionaryReady()) {
+    LOG_DICTIONARIES(
+        ("nsHttpChannel::ContinueProcessNormal2 [this=%p] Suspending before "
+         "creating decompressor, waiting for dictionary",
+         this));
+    Suspend();
+    mSuspendedForDictionary = true;
+    // Set up callback to resume processing when dictionary loads
+    mCallOnResume = [](nsHttpChannel* self) {
+      return self->ContinueProcessNormal3();
+    };
+    return NS_OK;
+  }
+
+  return ContinueProcessNormal3();
+}
+
+nsresult nsHttpChannel::ContinueProcessNormal3() {
+  if (mCanceled) {
+    return CallOnStartRequest();
+  }
+  nsresult rv = NS_OK;
+
+  // Finish post-ParseDictionary work, must be done after waiting if Suspended
+  if (mCacheEntry && !LoadCacheEntryIsReadOnly()) {
+    if (mIsDictionaryCompressed || mDictSaving) {
+      if (MOZ_LOG_TEST(mozilla::net::gDictionaryLog,
+                       mozilla::LogLevel::Debug)) {
+        nsAutoCString ceDebug;
+        if (mResponseHead) {
+          (void)mResponseHead->GetHeader(nsHttp::Content_Encoding, ceDebug);
+        }
+        LOG_DICTIONARIES(
+            ("ContinueProcessNormal3 [this=%p] dictCompressed=%d "
+             "dictSaving=%p Content-Encoding='%s' ApplyConversion=%d "
+             "HasApplied=%d",
+             this, mIsDictionaryCompressed, mDictSaving.get(), ceDebug.get(),
+             LoadApplyConversion(), LoadHasAppliedConversion()));
+      }
+      LOG(("Decompressing before saving into cache [channel=%p]", this));
+      rv = DoInstallCacheListener(mIsDictionaryCompressed || mDictSaving, 0);
+      if (NS_FAILED(rv)) {
+        LOG_DICTIONARIES(
+            ("DoInstallCacheListener FAILED: %x", static_cast<uint32_t>(rv)));
+        // Cache entry is now corrupted - we set up headers with dcb/dcz
+        // Content-Encoding but failed to install the decompressor that would
+        // clear it. Doom the entry to prevent serving corrupted data.
+        CloseCacheEntry(true);
+      }
+    }
+  }
 
   // Check that the server sent us what we were asking for
   if (LoadResuming()) {
@@ -3695,26 +3910,30 @@ nsresult nsHttpChannel::ContinueProcessNormal(nsresult rv) {
     }
   }
 
-  // If we don't have the entire dictionary yet, Suspend() the channel
-  // until the dictionary is in-memory.
-  if (mDictDecompress && mUsingDictionary && mShouldSuspendForDictionary &&
-      !mDictDecompress->DictionaryReady()) {
-    LOG(
-        ("nsHttpChannel::ContinueProcessNormal [this=%p] Suspending the "
-         "transaction, waiting for dictionary",
-         this));
-    Suspend();
-    mSuspendedForDictionary = true;
-  }
-
   rv = CallOnStartRequest();
   if (NS_FAILED(rv)) return rv;
 
   // If we didn't install cache listeners to decompress above
   // install the cache listener now (so they'll get compressed data)
-  if (!isDictionaryCompressed && !mDictSaving) {
+  if (!mIsDictionaryCompressed && !mDictSaving) {
     // install cache listener if we still have a cache entry open
     if (mCacheEntry && !LoadCacheEntryIsReadOnly()) {
+      if (MOZ_LOG_TEST(mozilla::net::gDictionaryLog,
+                       mozilla::LogLevel::Debug) &&
+          mResponseHead) {
+        nsAutoCString ceCheck;
+        (void)mResponseHead->GetHeader(nsHttp::Content_Encoding, ceCheck);
+        if (!ceCheck.IsEmpty()) {
+          nsAutoCString uadCheck;
+          (void)mResponseHead->GetHeader(nsHttp::Use_As_Dictionary, uadCheck);
+          LOG_DICTIONARIES(
+              ("WARNING: Saving cache entry with Content-Encoding='%s' "
+               "without decompression (mDictSaving=%p "
+               "Use-As-Dictionary='%s') for %s [this=%p]",
+               ceCheck.get(), mDictSaving.get(), uadCheck.get(), mSpec.get(),
+               this));
+        }
+      }
       rv = InstallCacheListener();
       if (NS_FAILED(rv)) return rv;
     }
@@ -3789,7 +4008,7 @@ nsresult nsHttpChannel::ProxyFailover() {
 }
 
 void nsHttpChannel::SetHTTPSSVCRecord(
-    already_AddRefed<nsIDNSHTTPSSVCRecord>&& aRecord) {
+    already_AddRefed<nsIDNSHTTPSSVCRecord> aRecord) {
   LOG(("nsHttpChannel::SetHTTPSSVCRecord [this=%p]\n", this));
   nsCOMPtr<nsIDNSHTTPSSVCRecord> record = aRecord;
   MOZ_ASSERT(!mHTTPSSVCRecord);
@@ -4269,7 +4488,7 @@ void RemoveFromVary(nsHttpResponseHead* aResponseHead,
   bool remove = false;
   for (const nsACString& token :
        nsCCharSeparatedTokenizer(buf, NS_HTTP_HEADER_SEP).ToRange()) {
-    if (token.Equals(aRemove)) {
+    if (token.EqualsIgnoreCase(aRemove)) {
       // Need to build a new string without aRemove
       remove = true;
       break;
@@ -4281,7 +4500,7 @@ void RemoveFromVary(nsHttpResponseHead* aResponseHead,
   nsAutoCString newValue;
   for (const nsACString& token :
        nsCCharSeparatedTokenizer(buf, NS_HTTP_HEADER_SEP).ToRange()) {
-    if (!token.Equals(aRemove)) {
+    if (!token.EqualsIgnoreCase(aRemove)) {
       if (!newValue.IsEmpty()) {
         newValue += ","_ns;
       }
@@ -4605,7 +4824,7 @@ void nsHttpChannel::MaybeGenerateNELReport() {
   data.mFailures = 0;
   data.mCreationTime = TimeStamp::Now();
 
-  data.mPrincipal = channelPrincipal;
+  data.mPrincipal = std::move(channelPrincipal);
   data.mEndpointURL = endpointURL;
   data.mReportBodyJSON = body;
   nsAutoCString userAgent;
@@ -4740,41 +4959,6 @@ nsresult nsHttpChannel::OpenCacheEntry(bool isHttps) {
   return OpenCacheEntryInternal(isHttps);
 }
 
-#ifdef XP_WIN
-static mozilla::Maybe<bool> sHasSSD;
-#endif
-
-static bool RCWNEnabled() {
-  // State table for RCWN logic (race_with_non_ssd is Windows only):
-  // network.http.rcwn.enabled | Device  | race_with_non_ssd | Result
-  // true                      | any     | any               | Enabled
-  // false                     | SSD     | any               | Disabled
-  // false                     | non-SSD | true              | Enabled
-  // false                     | non-SSD | false             | Disabled
-
-  bool rcwnEnabled = StaticPrefs::network_http_rcwn_enabled();
-#ifdef XP_WIN
-  if (!rcwnEnabled) {
-    if (sHasSSD.isNothing()) {
-      bool hasSSD = true;
-      nsCOMPtr<nsIPropertyBag2> sysInfo =
-          mozilla::components::SystemInfo::Service();
-      if (NS_SUCCEEDED(sysInfo->GetPropertyAsBool(u"hasSSD"_ns, &hasSSD))) {
-        sHasSSD = Some(hasSSD);
-      } else {
-        // Failed to detect, assume SSD (conservative default)
-        sHasSSD = Some(true);
-      }
-    }
-    if (sHasSSD.isSome() && !sHasSSD.value()) {
-      // For non-SSD devices, check the non-SSD-specific preference
-      rcwnEnabled = StaticPrefs::network_http_rcwn_race_with_non_ssd();
-    }
-  }
-#endif
-  return rcwnEnabled;
-}
-
 nsresult nsHttpChannel::OpenCacheEntryInternal(bool isHttps) {
   nsresult rv;
 
@@ -4814,8 +4998,6 @@ nsresult nsHttpChannel::OpenCacheEntryInternal(bool isHttps) {
 
   RefPtr<mozilla::dom::BrowsingContext> bc;
   mLoadInfo->GetBrowsingContext(getter_AddRefs(bc));
-
-  bool maybeRCWN = false;
 
   nsAutoCString cacheControlRequestHeader;
   (void)mRequestHead.GetHeader(nsHttp::Cache_Control,
@@ -4857,8 +5039,6 @@ nsresult nsHttpChannel::OpenCacheEntryInternal(bool isHttps) {
     rv = cacheStorageService->PinningCacheStorage(info,
                                                   getter_AddRefs(cacheStorage));
   } else {
-    // Try to race only if we use disk cache storage
-    maybeRCWN = mRequestHead.IsSafeMethod();
     rv = cacheStorageService->DiskCacheStorage(info,
                                                getter_AddRefs(cacheStorage));
   }
@@ -4876,7 +5056,7 @@ nsresult nsHttpChannel::OpenCacheEntryInternal(bool isHttps) {
   }
 
   if (mPostID) {
-    mCacheIdExtension.Append(nsPrintfCString("%d", mPostID));
+    mCacheIdExtension.AppendInt(mPostID);
   }
   if (LoadIsTRRServiceChannel()) {
     mCacheIdExtension.Append("TRR");
@@ -4903,49 +5083,9 @@ nsresult nsHttpChannel::OpenCacheEntryInternal(bool isHttps) {
   mCacheQueueSizeWhenOpen =
       CacheStorageService::CacheQueueSize(mCacheOpenWithPriority);
 
-  // If the browser is set to offline, or it doesn't have any active network
-  // interfaces then don't race, as it's unlikely the network would win :)
-  if (NS_IsOffline()) {
-    maybeRCWN = false;
-  }
-
-  if ((mNetworkTriggerDelay || RCWNEnabled()) && maybeRCWN && mAllowRCWN) {
-    bool hasAltData = false;
-    uint32_t sizeInKb = 0;
-    rv = cacheStorage->GetCacheIndexEntryAttrs(
-        mCacheEntryURI, mCacheIdExtension, &hasAltData, &sizeInKb);
-
-    // We will attempt to race the network vs the cache if we've found
-    // this entry in the cache index, and it has appropriate attributes
-    // (doesn't have alt-data, and has a small size)
-    if (NS_SUCCEEDED(rv) && !hasAltData &&
-        sizeInKb < StaticPrefs::network_http_rcwn_small_resource_size_kb()) {
-      MaybeRaceCacheWithNetwork();
-    }
-  }
-
-  if (!mCacheOpenDelay) {
-    MOZ_ASSERT(NS_IsMainThread(), "Should be called on the main thread");
-    if (mNetworkTriggered) {
-      mRaceCacheWithNetwork = RCWNEnabled();
-    }
-    rv = cacheStorage->AsyncOpenURI(mCacheEntryURI, mCacheIdExtension,
-                                    cacheEntryOpenFlags, this);
-  } else {
-    // We pass `this` explicitly as a parameter due to the raw pointer
-    // to refcounted object in lambda analysis.
-    mCacheOpenFunc = [cacheEntryOpenFlags,
-                      cacheStorage](nsHttpChannel* self) -> void {
-      MOZ_ASSERT(NS_IsMainThread(), "Should be called on the main thread");
-      cacheStorage->AsyncOpenURI(self->mCacheEntryURI, self->mCacheIdExtension,
-                                 cacheEntryOpenFlags, self);
-    };
-
-    // calls nsHttpChannel::Notify after `mCacheOpenDelay` milliseconds
-    auto callback = MakeRefPtr<TimerCallback>(this);
-    NS_NewTimerWithCallback(getter_AddRefs(mCacheOpenTimer), callback,
-                            mCacheOpenDelay, nsITimer::TYPE_ONE_SHOT);
-  }
+  MOZ_ASSERT(NS_IsMainThread(), "Should be called on the main thread");
+  rv = cacheStorage->AsyncOpenURI(mCacheEntryURI, mCacheIdExtension,
+                                  cacheEntryOpenFlags, this);
   NS_ENSURE_SUCCESS(rv, rv);
 
   waitFlags.Keep(WAIT_FOR_CACHE_ENTRY);
@@ -4979,28 +5119,6 @@ nsHttpChannel::OnCacheEntryCheck(nsICacheEntry* entry, uint32_t* aResult) {
                             Flow::FromPointer(this));
   LOG(("nsHttpChannel::OnCacheEntryCheck enter [channel=%p entry=%p]", this,
        entry));
-
-  mozilla::MutexAutoLock lock(mRCWNLock);
-
-  if (mRaceCacheWithNetwork && mFirstResponseSource == RESPONSE_FROM_NETWORK) {
-    LOG(
-        ("Not using cached response because we've already got one from the "
-         "network %p",
-         this));
-    *aResult = ENTRY_NOT_WANTED;
-
-    // Net-win indicates that mOnStartRequestTimestamp is from net.
-    TimeDuration savedTime = (TimeStamp::Now() - mOnStartRequestTimestamp);
-    glean::network::race_cache_with_network_saved_time.AccumulateRawDuration(
-        savedTime);
-    PROFILER_MARKER_TEXT("RCWN", NETWORK, {},
-                         nsPrintfCString("Network won by %" PRId64 "ms",
-                                         int64_t(savedTime.ToMilliseconds())));
-    return NS_OK;
-  }
-  if (mRaceCacheWithNetwork && mFirstResponseSource == RESPONSE_PENDING) {
-    mOnCacheEntryCheckTimestamp = TimeStamp::Now();
-  }
 
   nsAutoCString cacheControlRequestHeader;
   (void)mRequestHead.GetHeader(nsHttp::Cache_Control,
@@ -5054,6 +5172,26 @@ nsHttpChannel::OnCacheEntryCheck(nsICacheEntry* entry, uint32_t* aResult) {
   rv = nsHttp::GetHttpResponseHeadFromCacheEntry(entry,
                                                  mCachedResponseHead.get());
   NS_ENSURE_SUCCESS(rv, rv);
+
+  // Purge stale cache entries that have dcb/dcz Content-Encoding in their
+  // metadata. These were written by early compression dictionary code that
+  // failed to clear Content-Encoding before writing cache metadata.  The data
+  // body is decompressed but the header is wrong; serving such entries would
+  // cause crashes in content processes.  Doom and re-fetch from network.
+  {
+    nsAutoCString cachedEncoding;
+    (void)mCachedResponseHead->GetHeader(nsHttp::Content_Encoding,
+                                         cachedEncoding);
+    if (cachedEncoding.LowerCaseFindASCII("dcb") != -1 ||
+        cachedEncoding.LowerCaseFindASCII("dcz") != -1) {
+      LOG(("Dooming stale cache entry with dcb/dcz Content-Encoding [%s]\n",
+           mSpec.get()));
+      glean::http3::stale_dcb_dcz_cache_entries_purged.Add(1);
+      entry->AsyncDoom(nullptr);
+      *aResult = ENTRY_NOT_WANTED;
+      return NS_OK;
+    }
+  }
 
   bool isCachedRedirect = WillRedirect(*mCachedResponseHead);
 
@@ -5380,18 +5518,7 @@ nsHttpChannel::OnCacheEntryAvailable(nsICacheEntry* entry, bool aNew,
   rv = OnCacheEntryAvailableInternal(entry, aNew, status);
   if (NS_FAILED(rv)) {
     CloseCacheEntry(false);
-    if (mRaceCacheWithNetwork && mNetworkTriggered &&
-        mFirstResponseSource != RESPONSE_FROM_CACHE) {
-      // Ignore the error if we're racing cache with network and the cache
-      // didn't win, The network part will handle cancelation or any other
-      // error. Otherwise we could end up calling the listener twice, see
-      // bug 1397593.
-      LOG(
-          ("  not calling AsyncAbort() because we're racing cache with "
-           "network"));
-    } else {
-      (void)AsyncAbort(rv);
-    }
+    (void)AsyncAbort(rv);
   }
 
   return NS_OK;
@@ -5408,17 +5535,6 @@ nsresult nsHttpChannel::OnCacheEntryAvailableInternal(nsICacheEntry* entry,
     return mStatus;
   }
 
-  if (mIgnoreCacheEntry) {
-    if (!entry || aNew) {
-      // We use this flag later to decide whether to report
-      // LABELS_NETWORK_RACE_CACHE_VALIDATION::NotSent. We didn't have
-      // an usable entry, so drop the flag.
-      mIgnoreCacheEntry = false;
-    }
-    entry = nullptr;
-    status = NS_ERROR_NOT_AVAILABLE;
-  }
-
   rv = OnNormalCacheEntryAvailable(entry, aNew, status);
 
   if (NS_FAILED(rv) && (mLoadFlags & LOAD_ONLY_FROM_CACHE)) {
@@ -5432,21 +5548,6 @@ nsresult nsHttpChannel::OnCacheEntryAvailableInternal(nsICacheEntry* entry,
   // We may be waiting for more callbacks...
   if (AwaitingCacheCallbacks()) {
     return NS_OK;
-  }
-
-  bool valid = CachedContentIsValid();
-  if (mRaceCacheWithNetwork &&
-      ((mCacheEntry && !valid && (mDidReval || LoadCachedContentIsPartial())) ||
-       mIgnoreCacheEntry)) {
-    // We won't send the conditional request because the unconditional
-    // request was already sent (see bug 1377223).
-    glean::network::race_cache_validation
-        .EnumGet(glean::network::RaceCacheValidationLabel::eNotsent)
-        .Add();
-  }
-
-  if (mRaceCacheWithNetwork && valid) {
-    (void)ReadFromCache();
   }
 
   return TriggerNetwork();
@@ -5486,24 +5587,6 @@ nsresult nsHttpChannel::OnNormalCacheEntryAvailable(nsICacheEntry* aEntry,
   if (NS_SUCCEEDED(aEntryStatus)) {
     mCacheEntry = aEntry;
     StoreCacheEntryIsWriteOnly(aNew);
-
-    if (!aNew && !mAsyncOpenTime.IsNull()) {
-      // We use microseconds for IO operations. For consistency let's use
-      // microseconds here too.
-      uint32_t duration = (TimeStamp::Now() - mAsyncOpenTime).ToMicroseconds();
-      bool isSlow = false;
-      if ((mCacheOpenWithPriority &&
-           mCacheQueueSizeWhenOpen >=
-               StaticPrefs::
-                   network_http_rcwn_cache_queue_priority_threshold()) ||
-          (!mCacheOpenWithPriority &&
-           mCacheQueueSizeWhenOpen >=
-               StaticPrefs::network_http_rcwn_cache_queue_normal_threshold())) {
-        isSlow = true;
-      }
-      CacheFileUtils::CachePerfStats::AddValue(
-          CacheFileUtils::CachePerfStats::ENTRY_OPEN, duration, isSlow);
-    }
   }
 
   return NS_OK;
@@ -5806,56 +5889,6 @@ nsresult nsHttpChannel::ReadFromCache(void) {
        "Using cached copy of: %s\n",
        this, mSpec.get()));
 
-  // When racing the cache with the network with a timer, and we get data from
-  // the cache, we should prevent the timer from triggering a network request.
-  if (mNetworkTriggerTimer) {
-    mNetworkTriggerTimer->Cancel();
-    mNetworkTriggerTimer = nullptr;
-  }
-
-  if (mRaceCacheWithNetwork) {
-    MOZ_ASSERT(mFirstResponseSource != RESPONSE_FROM_CACHE);
-    if (mFirstResponseSource == RESPONSE_PENDING) {
-      LOG(("First response from cache"));
-      PROFILER_MARKER_TEXT(
-          "RCWN", NETWORK, {},
-          nsPrintfCString("Cache won for %s (%p)", mSpec.get(), this));
-      mFirstResponseSource = RESPONSE_FROM_CACHE;
-
-      // Cancel the transaction because we will serve the request from the cache
-      CancelNetworkRequest(NS_BINDING_ABORTED);
-      if (mTransactionPump && mSuspendCount) {
-        uint32_t suspendCount = mSuspendCount;
-        while (suspendCount--) {
-          mTransactionPump->Resume();
-        }
-      }
-      mTransaction = nullptr;
-      mTransactionPump = nullptr;
-    } else {
-      MOZ_ASSERT(mFirstResponseSource == RESPONSE_FROM_NETWORK);
-      LOG(
-          ("Skipping read from cache because first response was from "
-           "network\n"));
-
-      if (!mOnCacheEntryCheckTimestamp.IsNull()) {
-        TimeStamp currentTime = TimeStamp::Now();
-        TimeDuration savedTime = currentTime - mOnStartRequestTimestamp;
-        glean::network::race_cache_with_network_saved_time
-            .AccumulateRawDuration(savedTime);
-
-        PROFILER_MARKER_TEXT(
-            "RCWN", NETWORK, {},
-            nsPrintfCString("Network won by %" PRId64 "ms for %s",
-                            int64_t(savedTime.ToMilliseconds()), mSpec.get()));
-        TimeDuration diffTime = currentTime - mOnCacheEntryCheckTimestamp;
-        glean::network::race_cache_with_network_ocec_on_start_diff
-            .AccumulateRawDuration(diffTime);
-      }
-      return NS_OK;
-    }
-  }
-
   if (mCachedResponseHead) mResponseHead = std::move(mCachedResponseHead);
 
   UpdateInhibitPersistentCachingFlag();
@@ -5943,7 +5976,7 @@ void nsHttpChannel::CloseCacheEntry(bool doomOnFailure) {
   if (LoadInitedCacheEntry()) {
     MOZ_ASSERT(mResponseHead, "oops");
     if (NS_FAILED(mStatus) && doomOnFailure && LoadCacheEntryIsWriteOnly() &&
-        !mResponseHead->IsResumable()) {
+        (!mResponseHead || !mResponseHead->IsResumable())) {
       doom = true;
     }
   } else if (LoadCacheEntryIsWriteOnly()) {
@@ -5959,6 +5992,33 @@ void nsHttpChannel::CloseCacheEntry(bool doomOnFailure) {
     if (mSecurityInfo) {
       mCacheEntry->SetSecurityInfo(mSecurityInfo);
     }
+
+    // For prefetch requests without cache headers, force the cache entry
+    // to remain valid so that subsequent navigations reuse the prefetched
+    // response instead of re-fetching. See bug 1527334.
+    if (NS_SUCCEEDED(mStatus) && mResponseHead) {
+      nsAutoCString secPurpose;
+      nsHttpAtom secPurposeAtom = nsHttp::ResolveAtom("Sec-Purpose"_ns);
+      if (secPurposeAtom &&
+          NS_SUCCEEDED(mRequestHead.GetHeader(secPurposeAtom, secPurpose)) &&
+          secPurpose.EqualsLiteral("prefetch") &&
+          !mResponseHead->MustValidate()) {
+        nsAutoCString expires;
+        (void)mResponseHead->GetHeader(nsHttp::Expires, expires);
+        nsAutoCString cacheControlHeader;
+        (void)mResponseHead->GetHeader(nsHttp::Cache_Control,
+                                       cacheControlHeader);
+        CacheControlParser cacheControl(cacheControlHeader);
+        uint32_t maxAge;
+        if (!cacheControl.MaxAge(&maxAge) && expires.IsEmpty()) {
+          uint32_t forceValidFor =
+              StaticPrefs::network_prefetch_next_force_valid_for();
+          if (forceValidFor > 0) {
+            mCacheEntry->ForceValidFor(forceValidFor);
+          }
+        }
+      }
+    }
   }
 
   mCachedResponseHead = nullptr;
@@ -5971,52 +6031,6 @@ void nsHttpChannel::CloseCacheEntry(bool doomOnFailure) {
   mCacheEntry = nullptr;
   StoreCacheEntryIsWriteOnly(false);
   StoreInitedCacheEntry(false);
-}
-
-void nsHttpChannel::MaybeCreateCacheEntryWhenRCWN() {
-  mozilla::MutexAutoLock lock(mRCWNLock);
-
-  // Create cache entry for writing only when we're racing cache with network
-  // and we don't have the entry because network won.
-  if (mCacheEntry || !mRaceCacheWithNetwork ||
-      mFirstResponseSource != RESPONSE_FROM_NETWORK ||
-      LoadCacheEntryIsReadOnly()) {
-    return;
-  }
-
-  LOG(("nsHttpChannel::MaybeCreateCacheEntryWhenRCWN [this=%p]", this));
-
-  nsCOMPtr<nsICacheStorageService> cacheStorageService(
-      components::CacheStorage::Service());
-  if (!cacheStorageService) {
-    return;
-  }
-
-  nsCOMPtr<nsICacheStorage> cacheStorage;
-  RefPtr<LoadContextInfo> info = GetLoadContextInfo(this);
-  (void)cacheStorageService->DiskCacheStorage(info,
-                                              getter_AddRefs(cacheStorage));
-  if (!cacheStorage) {
-    return;
-  }
-
-  (void)cacheStorage->OpenTruncate(mCacheEntryURI, mCacheIdExtension,
-                                   getter_AddRefs(mCacheEntry));
-
-  LOG(("  created entry %p", mCacheEntry.get()));
-
-  if (AwaitingCacheCallbacks()) {
-    // Setting mIgnoreCacheEntry to true ensures that we won't close this
-    // write-only entry in OnCacheEntryAvailable() if this method was called
-    // after OnCacheEntryCheck().
-    mIgnoreCacheEntry = true;
-  }
-
-  mAvailableCachedAltDataType.Truncate();
-  StoreDeliveringAltData(false);
-  mAltDataLength = -1;
-  mCacheInputStream.CloseAndRelease();
-  StoreCachedContentIsValid(CachedContentValidity::Invalid);
 }
 
 // Initialize the cache entry for writing.
@@ -6064,11 +6078,13 @@ nsresult nsHttpChannel::InitCacheEntry() {
     }
 
     StoreCacheEntryIsWriteOnly(true);
-  }
 
-  // Set the expiration time for this cache entry
-  rv = UpdateExpirationTime();
-  if (NS_FAILED(rv)) return rv;
+    // Since we recreated, the new entry doesn't have expiration set yet.
+    // UpdateExpirationTime was called before ParseDictionary on the old entry,
+    // but we need to set it on this new entry too.
+    rv = UpdateExpirationTime();
+    if (NS_FAILED(rv)) return rv;
+  }
 
   // mark this weakly framed until a response body is seen
   mCacheEntry->SetMetaDataElement("strongly-framed", "0");
@@ -6225,6 +6241,25 @@ nsresult nsHttpChannel::UpdateCacheEntryHeaders(nsICacheEntry* entry,
   rv = entry->SetMetaDataElement("original-response-headers", head.get());
   if (NS_FAILED(rv)) return rv;
 
+  // Store No-Vary-Search header in cache metadata and notify the secondary
+  // index so variant URLs can match this entry on future cache lookups.
+  nsAutoCString noVarySearch;
+  if (StaticPrefs::network_cache_no_vary_search() &&
+      NS_SUCCEEDED(
+          mResponseHead->GetHeader(nsHttp::No_Vary_Search, noVarySearch)) &&
+      !noVarySearch.IsEmpty()) {
+    rv = entry->SetMetaDataElement("no-vary-search", noVarySearch.get());
+    if (NS_FAILED(rv)) {
+      return rv;
+    }
+
+    if (mCacheEntryURI) {
+      if (auto* svc = CacheStorageService::Self()) {
+        svc->NoteNoVarySearchEntry(entry, mCacheEntryURI);
+      }
+    }
+  }
+
   // Indicate we have successfully finished setting metadata on the cache
   // entry.
   return entry->MetaDataReady();
@@ -6252,14 +6287,17 @@ bool nsHttpChannel::ParseDictionary(nsICacheEntry* aEntry,
     }
 
     // Verify if the matchVal has regexp groups.  If so, reject it
-    UrlpPattern pattern;
-    UrlpOptions options;
-    if (!urlp_parse_pattern_from_string(&matchVal, &mSpec, options, &pattern)) {
+    UrlPatternGlue pattern;
+    UrlPatternOptions options{};
+    if (!urlpattern_parse_pattern_from_string(&matchVal, &mSpec, options,
+                                              &pattern)) {
       LOG_DICTIONARIES(
           ("Failed to parse dictionary pattern %s", matchVal.get()));
       return false;
     }
-    if (urlp_get_has_regexp_groups(pattern)) {
+
+    auto freePattern = MakeScopeExit([&] { urlpattern_pattern_free(pattern); });
+    if (urlpattern_get_has_regexp_groups(pattern)) {
       LOG_DICTIONARIES(("Pattern %s has regexp groups", matchVal.get()));
       return false;
     }
@@ -6267,6 +6305,10 @@ bool nsHttpChannel::ParseDictionary(nsICacheEntry* aEntry,
     nsCString hash;
     // Available now for use
     RefPtr<DictionaryCache> dicts(DictionaryCache::GetInstance());
+    if (!dicts) {
+      // Shutdown has occurred, cannot add dictionary
+      return false;
+    }
     LOG_DICTIONARIES(
         ("Adding DictionaryCache entry for %s: key %s, matchval %s, id=%s, "
          "match-dest[0]=%s, type=%s",
@@ -6285,7 +6327,7 @@ bool nsHttpChannel::ParseDictionary(nsICacheEntry* aEntry,
     if (mDictSaving) {
       if (mDictSaving->ShouldSuspendUntilCacheRead()) {
         LOG_DICTIONARIES(("Suspending %p to wait for cache read", this));
-        mTransactionPump->Suspend();
+        Suspend();
         mDictSaving->CallbackOnCacheRead([self = RefPtr(this)](nsresult) {
           LOG_DICTIONARIES(("Resuming %p after cache read", self.get()));
           self->Resume();
@@ -6345,7 +6387,7 @@ nsresult nsHttpChannel::FinalizeCacheEntry() {
 }
 
 nsresult nsHttpChannel::InstallCacheListener(int64_t offset) {
-  return DoInstallCacheListener(false, nullptr, offset);
+  return DoInstallCacheListener(false, offset);
 }
 
 // Open an output stream to the cache entry and insert a listener tee into
@@ -6357,16 +6399,14 @@ nsresult nsHttpChannel::InstallCacheListener(int64_t offset) {
 // entry is being used as a dictionary (Use-As-Dictionary), we want the data
 // to in the cache to be decompressed, so we should install a decompressor
 // before the tee as well.
-nsresult nsHttpChannel::DoInstallCacheListener(bool aIsDictionaryCompressed,
-                                               nsACString* aDictionary,
+nsresult nsHttpChannel::DoInstallCacheListener(bool aSaveDecompressed,
                                                int64_t offset) {
   nsresult rv;
 
   LOG(("Preparing to write data into the cache [uri=%s]\n", mSpec.get()));
 
   MOZ_ASSERT(mCacheEntry);
-  MOZ_ASSERT(LoadCacheEntryIsWriteOnly() || LoadCachedContentIsPartial() ||
-             mRaceCacheWithNetwork);
+  MOZ_ASSERT(LoadCacheEntryIsWriteOnly() || LoadCachedContentIsPartial());
   MOZ_ASSERT(mListener);
 
   LOG(("Trading cache input stream for output stream [channel=%p]", this));
@@ -6440,7 +6480,7 @@ nsresult nsHttpChannel::DoInstallCacheListener(bool aIsDictionaryCompressed,
 
   // Note: this doesn't handle cases like "dcb, gzip" or (worse?) "gzip, dcb".
   // We could in theory handle them.
-  if (aDictionary || aIsDictionaryCompressed) {
+  if (aSaveDecompressed) {
     nsCOMPtr<nsIStreamListener> listener;
     // otherwise we won't convert in the parent process
     SetApplyConversion(true);
@@ -6464,11 +6504,45 @@ nsresult nsHttpChannel::DoInstallCacheListener(bool aIsDictionaryCompressed,
       LOG_DICTIONARIES(
           ("Installed nsHTTPCompressConv %p before tee", listener.get()));
       mListener = listener;
-      mCompressListener = listener;
+      mCompressListener = std::move(listener);
       StoreHasAppliedConversion(true);
 
     } else {
-      LOG_DICTIONARIES(("Didn't install decompressor before tee"));
+      nsAutoCString contentEncoding;
+      (void)mResponseHead->GetHeader(nsHttp::Content_Encoding, contentEncoding);
+      if (contentEncoding.IsEmpty()) {
+        // No Content-Encoding — data is already raw. Normal for dictionary
+        // responses served without transfer encoding.
+        LOG_DICTIONARIES(
+            ("No decompressor needed before tee (no Content-Encoding)"));
+      } else if (mIsDictionaryCompressed) {
+        // dcb/dcz can only be decompressed in the parent process with
+        // the dictionary. If we can't install the decompressor, this is
+        // fatal — the content process can't decode it.
+        LOG_DICTIONARIES(
+            ("FATAL: Cannot decompress dcb/dcz content. "
+             "Content-Encoding='%s' ApplyConversion=%d HasApplied=%d "
+             "[this=%p]",
+             contentEncoding.get(), LoadApplyConversion(),
+             LoadHasAppliedConversion(), this));
+        Cancel(NS_ERROR_INVALID_CONTENT_ENCODING);
+        return NS_ERROR_INVALID_CONTENT_ENCODING;
+      } else if (mDictSaving) {
+        // Saving a dictionary but can't install a decompressor — we'd store
+        // compressed data with a hash computed over compressed bytes. Cancel
+        // the dictionary save but leave Content-Encoding for downstream
+        // decompression.
+        LOG_DICTIONARIES(
+            ("Cannot save dictionary without decompressor. "
+             "Content-Encoding='%s' ApplyConversion=%d HasApplied=%d "
+             "[this=%p]. Canceling dictionary save.",
+             contentEncoding.get(), LoadApplyConversion(),
+             LoadHasAppliedConversion(), this));
+        MOZ_DIAGNOSTIC_ASSERT(false, "Can't save dictionary uncompressed");
+        mCacheEntry->SetDictionary(nullptr);
+        DictionaryCache::RemoveDictionary(nsCString(mDictSaving->GetURI()));
+        mDictSaving = nullptr;
+      }
     }
     // We may have modified Content-Encoding; make sure cache metadata
     // reflects that.  Pass nullptr so we pick up the Vary updates above
@@ -6479,6 +6553,18 @@ nsresult nsHttpChannel::DoInstallCacheListener(bool aIsDictionaryCompressed,
     }
   }
 
+#ifdef DEBUG
+  // Verify that Content-Encoding was properly cleared
+  nsAutoCString verifyEncoding;
+  (void)mResponseHead->GetHeader(nsHttp::Content_Encoding, verifyEncoding);
+  MOZ_ASSERT(!verifyEncoding.Equals("dcb") && !verifyEncoding.Equals("dcz"),
+             "Content-Encoding should have been cleared for dcb/dcz");
+  if (aSaveDecompressed) {
+    MOZ_ASSERT(
+        verifyEncoding.IsEmpty(),
+        "Content-Encoding should have been cleared for dictionary resources");
+  }
+#endif
   return NS_OK;
 }
 
@@ -6962,7 +7048,29 @@ NS_IMETHODIMP nsHttpChannel::ConnectionRestartable(bool aRestartable) {
 //-----------------------------------------------------------------------------
 
 NS_IMPL_ADDREF_INHERITED(nsHttpChannel, HttpBaseChannel)
-NS_IMPL_RELEASE_INHERITED(nsHttpChannel, HttpBaseChannel)
+bool nsHttpChannel::DispatchRelease() {
+  if (NS_IsMainThread()) {
+    return false;
+  }
+
+  NS_DispatchToMainThread(
+      NewNonOwningRunnableMethod("net::nsHttpChannel::Release", this,
+                                 &nsHttpChannel::Release),
+      NS_DISPATCH_NORMAL);
+
+  return true;
+}
+
+NS_IMETHODIMP_(MozExternalRefCountType)
+nsHttpChannel::Release() {
+  nsrefcnt count = mRefCnt - 1;
+  if (DispatchRelease()) {
+    // Redispatched to the main thread.
+    return count;
+  }
+
+  NS_IMPL_RELEASE_INHERITED_GUTS(nsHttpChannel, HttpBaseChannel);
+}
 
 NS_INTERFACE_MAP_BEGIN(nsHttpChannel)
   NS_INTERFACE_MAP_ENTRY(nsIRequest)
@@ -6990,7 +7098,6 @@ NS_INTERFACE_MAP_BEGIN(nsHttpChannel)
   NS_INTERFACE_MAP_ENTRY(nsIDNSListener)
   NS_INTERFACE_MAP_ENTRY(nsISupportsWeakReference)
   NS_INTERFACE_MAP_ENTRY(nsICorsPreflightCallback)
-  NS_INTERFACE_MAP_ENTRY(nsIRaceCacheWithNetwork)
   NS_INTERFACE_MAP_ENTRY(nsIRequestTailUnblockCallback)
   NS_INTERFACE_MAP_ENTRY_CONCRETE(nsHttpChannel)
   NS_INTERFACE_MAP_ENTRY(nsIEarlyHintObserver)
@@ -7025,8 +7132,8 @@ nsHttpChannel::Cancel(nsresult status) {
   // other reason, for example because we've received notification about our
   // parent process side channel being canceled, in which case we cannot expect
   // that CancelByURLClassifier() would have handled this case.
-  if (UrlClassifierFeatureFactory::IsClassifierBlockingErrorCode(status) &&
-      !UrlClassifierFeatureFactory::IsClassifierBlockingErrorCode(mStatus)) {
+  if (ChannelClassifierUtils::IsClassifierBlockingErrorCode(status) &&
+      !ChannelClassifierUtils::IsClassifierBlockingErrorCode(mStatus)) {
     MOZ_CRASH_UNSAFE_PRINTF("Blocking classifier error %" PRIx32
                             " need to be handled by CancelByURLClassifier()",
                             static_cast<uint32_t>(status));
@@ -7061,8 +7168,7 @@ nsHttpChannel::Cancel(nsresult status) {
 
 NS_IMETHODIMP
 nsHttpChannel::CancelByURLClassifier(nsresult aErrorCode) {
-  MOZ_ASSERT(
-      UrlClassifierFeatureFactory::IsClassifierBlockingErrorCode(aErrorCode));
+  MOZ_ASSERT(ChannelClassifierUtils::IsClassifierBlockingErrorCode(aErrorCode));
   MOZ_ASSERT(NS_IsMainThread());
   // We should never have a pump open while a CORS preflight is in progress.
   MOZ_ASSERT_IF(mPreflightChannel, !mCachePump);
@@ -7115,8 +7221,7 @@ nsHttpChannel::CancelByURLClassifier(nsresult aErrorCode) {
 }
 
 void nsHttpChannel::ContinueCancellingByURLClassifier(nsresult aErrorCode) {
-  MOZ_ASSERT(
-      UrlClassifierFeatureFactory::IsClassifierBlockingErrorCode(aErrorCode));
+  MOZ_ASSERT(ChannelClassifierUtils::IsClassifierBlockingErrorCode(aErrorCode));
   MOZ_ASSERT(NS_IsMainThread());
   // We should never have a pump open while a CORS preflight is in progress.
   MOZ_ASSERT_IF(mPreflightChannel, !mCachePump);
@@ -7141,7 +7246,7 @@ nsresult nsHttpChannel::CancelInternal(nsresult status) {
   LOG(("nsHttpChannel::CancelInternal [this=%p]\n", this));
   bool channelClassifierCancellationPending =
       !!LoadChannelClassifierCancellationPending();
-  if (UrlClassifierFeatureFactory::IsClassifierBlockingErrorCode(status)) {
+  if (ChannelClassifierUtils::IsClassifierBlockingErrorCode(status)) {
     StoreChannelClassifierCancellationPending(0);
   }
 
@@ -7162,7 +7267,7 @@ nsresult nsHttpChannel::CancelInternal(nsresult status) {
     const nsACString& permissionKey =
         (mTransaction && mTransaction->GetTargetIPAddressSpace() ==
                              nsILoadInfo::IPAddressSpace::Local)
-            ? LOCAL_HOST_PERMISSION_KEY
+            ? LOOPBACK_NETWORK_PERMISSION_KEY
             : LOCAL_NETWORK_PERMISSION_KEY;
     OnPermissionPromptResult(false, permissionKey);
     return NS_OK;
@@ -7174,7 +7279,8 @@ nsresult nsHttpChannel::CancelInternal(nsresult status) {
 
   // We don't want the content process to see any header values
   // when the request is blocked by ORB
-  if (mChannelBlockedByOpaqueResponse && mCachedOpaqueResponseBlockingPref) {
+  if (mChannelBlockedByOpaqueResponse && mCachedOpaqueResponseBlockingPref &&
+      mResponseHead) {
     mResponseHead->ClearHeaders();
   }
 
@@ -7232,6 +7338,25 @@ nsresult nsHttpChannel::CancelInternal(nsresult status) {
     (void)AsyncAbort(status);
   }
 
+  // If suspended waiting for dictionary prefetch, unblock it so the channel
+  // can proceed to cleanup. The prefetch callback may never fire, so we must
+  // not rely on it to call Resume().
+  if (mSuspendedForDictionary) {
+    LOG(
+        ("nsHttpChannel::CancelInternal resuming dictionary-suspended channel "
+         "[this=%p]\n",
+         this));
+    mSuspendedForDictionary = false;
+    mCallOnResume = nullptr;
+    // Null out the already-cancelled pumps so Resume() won't re-trigger
+    // their OnStopRequest before AsyncAbort's DoNotifyListener can call
+    // OnStartRequest on our listener.
+    mTransactionPump = nullptr;
+    mCachePump = nullptr;
+    Resume();
+    needAsyncAbort = true;
+  }
+
   // If we already have mCallOnResume, AsyncAbort will be called in
   // ResumeInternal.
   if (needAsyncAbort && !mCallOnResume && !mSuspendCount) {
@@ -7260,9 +7385,9 @@ nsHttpChannel::Suspend() {
   MOZ_ASSERT(NS_IsMainThread());
   NS_ENSURE_TRUE(LoadIsPending(), NS_ERROR_NOT_AVAILABLE);
 
-  PROFILER_MARKER("nsHttpChannel::Suspend", NETWORK, {}, FlowMarker,
-                  Flow::FromPointer(this));
-  LOG(("nsHttpChannel::SuspendInternal [this=%p]\n", this));
+  PROFILER_MARKER("nsHttpChannel::Suspend", NETWORK, {MarkerStack::Capture()},
+                  FlowMarker, Flow::FromPointer(this));
+  LOG(("nsHttpChannel::Suspend [this=%p]\n", this));
   LogCallingScriptLocation(this);
 
   ++mSuspendCount;
@@ -7442,6 +7567,10 @@ nsHttpChannel::GetSecurityInfo(nsITransportSecurityInfo** securityInfo) {
 // any error.
 NS_IMETHODIMP
 nsHttpChannel::AsyncOpen(nsIStreamListener* aListener) {
+  // doContentSecurityCheck and OnOpeningRequest fire observers that may
+  // spin nested event loops; hold a strong ref to this.
+  RefPtr<nsHttpChannel> self(this);
+
   AUTO_PROFILER_FLOW_MARKER("nsHttpChannel::AsyncOpen", NETWORK,
                             Flow::FromPointer(this));
   nsCOMPtr<nsIStreamListener> listener = aListener;
@@ -7561,7 +7690,7 @@ nsHttpChannel::AsyncOpen(nsIStreamListener* aListener) {
   StoreIsPending(true);
   StoreWasOpened(true);
 
-  mListener = listener;
+  mListener = std::move(listener);
 
   if (nsIOService::UseSocketProcess() &&
       !gIOService->IsSocketProcessLaunchComplete()) {
@@ -7614,8 +7743,7 @@ void nsHttpChannel::AsyncOpenFinal(TimeStamp aTimeStamp) {
   // lookup is not needed so CheckIsTrackerWithLocalTable() will return an
   // error and then we can MaybeResolveProxyAndBeginConnect() right away.
   // We skip the check in case this is an internal redirected channel
-  if (!LoadAuthRedirectedChannel() &&
-      NS_ShouldClassifyChannel(this, ClassifyType::ETP)) {
+  if (NS_ShouldClassifyChannel(this, ClassifyType::ETP)) {
     RefPtr<nsHttpChannel> self = this;
     willCallback = NS_SUCCEEDED(
         AsyncUrlChannelClassifier::CheckChannel(this, [self]() -> void {
@@ -7649,8 +7777,16 @@ void nsHttpChannel::MaybeResolveProxyAndBeginConnect() {
   // settings if we are never going to make a network connection.
   if (!mProxyInfo &&
       !(mLoadFlags & (LOAD_ONLY_FROM_CACHE | LOAD_NO_NETWORK_IO)) &&
-      !BypassProxy() && NS_SUCCEEDED(ResolveProxy())) {
-    return;
+      !BypassProxy()) {
+    nsCOMPtr<nsIProtocolProxyService> pps =
+        mozilla::components::ProtocolProxy::Service();
+    nsCOMPtr<nsIProtocolProxyService2> pps2 = do_QueryInterface(pps);
+    if (pps2 && pps2->IsEffectivelyDirect()) {
+      mozilla::glean::networking::proxy_fast_path_used.Add(1);
+      MaybeStartDNSPrefetch();
+    } else if (NS_SUCCEEDED(ResolveProxy())) {
+      return;
+    }
   }
 
   if (!gHttpHandler->Active()) {
@@ -7686,16 +7822,25 @@ nsHttpChannel::GetOrCreateChannelClassifier() {
   return classifier.forget();
 }
 
-ProxyDNSStrategy nsHttpChannel::GetProxyDNSStrategy() {
+nsIHttpChannelInternal::ProxyDNSStrategy
+nsHttpChannel::ComputeProxyDNSStrategy() {
   // When network_dns_force_use_https_rr is true, return DNS_PREFETCH_ORIGIN.
   // This ensures that we always perform HTTPS RR query.
   nsCOMPtr<nsProxyInfo> proxyInfo(static_cast<nsProxyInfo*>(mProxyInfo.get()));
   if (!proxyInfo || StaticPrefs::network_dns_force_use_https_rr()) {
-    return ProxyDNSStrategy::ORIGIN;
+    return nsIHttpChannelInternal::PROXY_DNS_STRATEGY_ORIGIN;
   }
 
   // If the proxy is not to perform name resolution itself.
   return GetProxyDNSStrategyHelper(proxyInfo->Type(), proxyInfo->Flags());
+}
+
+NS_IMETHODIMP
+nsHttpChannel::GetProxyDNSStrategy(
+    nsIHttpChannelInternal::ProxyDNSStrategy* aStrategy) {
+  NS_ENSURE_ARG_POINTER(aStrategy);
+  *aStrategy = ComputeProxyDNSStrategy();
+  return NS_OK;
 }
 
 // BeginConnect() SHOULD NOT call AsyncAbort(). AsyncAbort will be called by
@@ -7906,13 +8051,13 @@ nsresult nsHttpChannel::BeginConnect() {
   }
 
   bool trrEnabled = false;
-  auto dnsStrategy = GetProxyDNSStrategy();
+  auto dnsStrategy = ComputeProxyDNSStrategy();
   bool httpsRRAllowed =
       !LoadBeConservative() && !(mCaps & NS_HTTP_BE_CONSERVATIVE) &&
       !(mLoadInfo->TriggeringPrincipal()->IsSystemPrincipal() &&
         mLoadInfo->GetExternalContentPolicyType() !=
             ExtContentPolicy::TYPE_DOCUMENT) &&
-      dnsStrategy == ProxyDNSStrategy::ORIGIN &&
+      dnsStrategy == nsIHttpChannelInternal::PROXY_DNS_STRATEGY_ORIGIN &&
       !mConnectionInfo->UsingConnect() && canUseHTTPSRRonNetwork(trrEnabled) &&
       StaticPrefs::network_dns_use_https_rr_as_altsvc();
   if (!httpsRRAllowed) {
@@ -7922,6 +8067,38 @@ nsresult nsHttpChannel::BeginConnect() {
       mCaps |= NS_HTTP_FORCE_WAIT_HTTP_RR;
     }
   }
+
+  auto canUseHappyEyeballs = [&]() {
+    if (!StaticPrefs::network_http_happy_eyeballs_enabled()) {
+      return false;
+    }
+
+    if (LoadBeConservative() || (mCaps & NS_HTTP_BE_CONSERVATIVE)) {
+      return false;
+    }
+
+    if (mProxyInfo) {
+      return false;
+    }
+
+    if (mWebTransportSessionEventListener) {
+      return false;
+    }
+
+    if (mUpgradeProtocolCallback) {
+      return false;
+    }
+
+    return true;
+  };
+
+  if (canUseHappyEyeballs()) {
+    LOG(("%p NS_HTTP_USE_HAPPY_EYEBALLS ", this));
+    mCaps |= NS_HTTP_USE_HAPPY_EYEBALLS;
+    mCaps &= ~NS_HTTP_FORCE_WAIT_HTTP_RR;
+    mConnectionInfo->SetHappyEyeballsEnabled(true);
+  }
+
   // No need to lookup HTTPSSVC record if mHTTPSSVCRecord already contains a
   // value.
   StoreUseHTTPSSVC(StaticPrefs::network_dns_upgrade_with_https_rr() &&
@@ -8005,7 +8182,6 @@ nsresult nsHttpChannel::BeginConnect() {
   // skip classifier checks if this channel was the result of internal auth
   // redirect
   bool shouldBeClassifiedForTracker =
-      !LoadAuthRedirectedChannel() &&
       NS_ShouldClassifyChannel(this, ClassifyType::ETP);
 
   if (shouldBeClassifiedForTracker) {
@@ -8035,6 +8211,18 @@ nsresult nsHttpChannel::BeginConnect() {
   bool shouldBeClassifiedForSafeBrowsing =
       NS_ShouldClassifyChannel(this, ClassifyType::SafeBrowsing);
 
+  if (shouldBeClassifiedForTracker) {
+    PrimeSuspendAfterExamineResponse();
+    RefPtr<nsHttpChannel> self(this);
+    nsresult rv =
+        AntiTrackingChannelClassifierUtils::CheckChannelBeforeProcessResponse(
+            this,
+            [self]() { self->CancelSuspendOrResumeAfterExamineResponse(); });
+    if (NS_FAILED(rv)) {
+      CancelSuspendOrResumeAfterExamineResponse();
+    }
+  }
+
   if (shouldBeClassifiedForSafeBrowsing) {
     // Start nsChannelClassifier to catch phishing and malware URIs.
     RefPtr<nsChannelClassifier> channelClassifier =
@@ -8061,12 +8249,15 @@ void nsHttpChannel::MaybeStartDNSPrefetch() {
   // be correct, and even when it isn't, the timing still represents _a_
   // valid DNS lookup timing for the site, even if it is not _the_
   // timing we used.
+  if (mDNSPrefetch) {
+    return;
+  }
   if ((mLoadFlags & (LOAD_NO_NETWORK_IO | LOAD_ONLY_FROM_CACHE)) ||
       LoadAuthRedirectedChannel()) {
     return;
   }
 
-  auto dnsStrategy = GetProxyDNSStrategy();
+  auto dnsStrategy = ComputeProxyDNSStrategy();
 
   LOG(
       ("nsHttpChannel::MaybeStartDNSPrefetch [this=%p, strategy=%u] "
@@ -8074,7 +8265,7 @@ void nsHttpChannel::MaybeStartDNSPrefetch() {
        this, static_cast<uint32_t>(dnsStrategy),
        mCaps & NS_HTTP_REFRESH_DNS ? ", refresh requested" : ""));
 
-  if (dnsStrategy == ProxyDNSStrategy::ORIGIN) {
+  if (dnsStrategy == nsIHttpChannelInternal::PROXY_DNS_STRATEGY_ORIGIN) {
     OriginAttributes originAttributes;
     StoragePrincipalHelper::GetOriginAttributesForNetworkState(
         this, originAttributes);
@@ -8085,8 +8276,6 @@ void nsHttpChannel::MaybeStartDNSPrefetch() {
     if (mCaps & NS_HTTP_REFRESH_DNS) {
       dnsFlags |= nsIDNSService::RESOLVE_BYPASS_CACHE;
     }
-
-    (void)mDNSPrefetch->PrefetchHigh(dnsFlags);
 
     bool unused;
     if (StaticPrefs::network_dns_use_https_rr_as_altsvc() && !mHTTPSSVCRecord &&
@@ -8105,6 +8294,15 @@ void nsHttpChannel::MaybeStartDNSPrefetch() {
                                       // Do nothing. This is a DNS prefetch.
                                     });
     }
+
+    // Issue per-family prefetches (A and AAAA) so Happy Eyeballs can reuse
+    // them instead of starting its own lookups. Skip a family that won't be
+    // queried; with IPv6 disabled the AAAA request collapses to A, so skip it
+    // to avoid a duplicate.
+    bool skipIPv4 = mCaps & NS_HTTP_DISABLE_IPV4;
+    bool skipIPv6 = (mCaps & NS_HTTP_DISABLE_IPV6) ||
+                    StaticPrefs::network_dns_disableIPv6();
+    (void)mDNSPrefetch->PrefetchHighPerFamily(dnsFlags, skipIPv4, skipIPv6);
   }
 }
 
@@ -8515,6 +8713,26 @@ nsHttpChannel::GetResponseStart(TimeStamp* _retval) {
 }
 
 NS_IMETHODIMP
+nsHttpChannel::GetFirstInterimResponseStart(TimeStamp* _retval) {
+  if (mTransaction) {
+    *_retval = mTransaction->GetFirstInterimResponseStart();
+  } else {
+    *_retval = mTransactionTimings.firstInterimResponseStart;
+  }
+  return NS_OK;
+}
+
+NS_IMETHODIMP
+nsHttpChannel::GetFinalResponseHeadersStart(TimeStamp* _retval) {
+  if (mTransaction) {
+    *_retval = mTransaction->GetFinalResponseHeadersStart();
+  } else {
+    *_retval = mTransactionTimings.finalResponseHeadersStart;
+  }
+  return NS_OK;
+}
+
+NS_IMETHODIMP
 nsHttpChannel::GetResponseEnd(TimeStamp* _retval) {
   if (mTransaction) {
     *_retval = mTransaction->GetResponseEnd();
@@ -8734,7 +8952,9 @@ nsHttpChannel::GetEssentialDomainCategory(nsCString& domain) {
   if (domain == "aus5.mozilla.org"_ns) {
     return EssentialDomainCategory::Aus5MozillaOrg;
   }
-  if (domain == "firefox.settings.services.mozilla.com"_ns) {
+  if (domain == "firefox.settings.services.mozilla.com"_ns ||
+      domain == "firefox-settings-attachments.cdn.mozilla.net"_ns ||
+      domain == "content-signature-2.cdn.mozilla.net"_ns) {
     return EssentialDomainCategory::RemoteSettings;
   }
   if (domain == "incoming.telemetry.mozilla.com"_ns) {
@@ -8787,39 +9007,53 @@ static void ReportLNAAccessToConsole(nsHttpChannel* aChannel,
 
 nsresult nsHttpChannel::ProcessLNAActions() {
   if (!mTransaction) {
-    // this could happen with rcwn enabled.
-    // We have hit network and have detected LNA, meanwhile cache won and reset
-    // the transaction in ReadFromCache
     return NS_ERROR_LOCAL_NETWORK_ACCESS_DENIED;
   }
+
   // Suspend to block any notification to the channel.
   // This will get resumed in
   // nsHttpChannel::OnPermissionPromptResult
   UpdateCurrentIpAddressSpace();
   mWaitingForLNAPermission = true;
   Suspend();
-  auto permissionKey = mTransaction->GetTargetIPAddressSpace() ==
-                               nsILoadInfo::IPAddressSpace::Local
-                           ? LOCAL_HOST_PERMISSION_KEY
+  auto targetAddressSpace = mTransaction->GetTargetIPAddressSpace();
+  auto permissionKey = targetAddressSpace == nsILoadInfo::IPAddressSpace::Local
+                           ? LOOPBACK_NETWORK_PERMISSION_KEY
                            : LOCAL_NETWORK_PERMISSION_KEY;
   LNAPermission permissionUpdateResult =
       UpdateLocalNetworkAccessPermissions(permissionKey);
 
   if (LNAPermission::Granted == permissionUpdateResult) {
-    // permission granted
+    // permission granted (auto-allow via permanent permission)
+    mLNAPromptAction.AssignLiteral("auto_allow");
     return OnPermissionPromptResult(true, permissionKey);
   }
 
   if (LNAPermission::Denied == permissionUpdateResult) {
-    // permission denied
+    // permission denied (auto-deny via permanent permission)
+    mLNAPromptAction.AssignLiteral("auto_deny");
     return OnPermissionPromptResult(false, permissionKey);
   }
 
   // If we get here, we don't have any permission to access the local
   // host/network. We need to prompt the user for action
-  auto permissionPromptCallback = [self = RefPtr{this}](
-                                      bool aPermissionGranted,
-                                      const nsACString& aType) -> void {
+  auto permissionPromptCallback =
+      [self = RefPtr{this}](bool aPermissionGranted, const nsACString& aType,
+                            bool aPromptShown) -> void {
+    // Set mLNAPromptAction based on whether prompt was shown and user response
+    if (aPromptShown) {
+      if (aPermissionGranted) {
+        self->mLNAPromptAction.AssignLiteral("prompt_allow");
+      } else {
+        self->mLNAPromptAction.AssignLiteral("prompt_deny");
+      }
+    } else {
+      if (aPermissionGranted) {
+        self->mLNAPromptAction.AssignLiteral("auto_allow");
+      } else {
+        self->mLNAPromptAction.AssignLiteral("auto_deny");
+      }
+    }
     self->OnPermissionPromptResult(aPermissionGranted, aType);
   };
 
@@ -8886,8 +9120,7 @@ nsHttpChannel::OnStartRequest(nsIRequest* request) {
   AUTO_PROFILER_FLOW_MARKER("nsHttpChannel::OnStartRequest", NETWORK,
                             Flow::FromPointer(this));
 
-  if (!(mCanceled || NS_FAILED(mStatus)) &&
-      !WRONG_RACING_RESPONSE_SOURCE(request)) {
+  if (!(mCanceled || NS_FAILED(mStatus))) {
     // capture the request's status, so our consumers will know ASAP of any
     // connection failures, etc - bug 93581
     nsresult status;
@@ -8916,73 +9149,15 @@ nsHttpChannel::OnStartRequest(nsIRequest* request) {
 
   RecordOnStartTelemetry(mStatus, IsNavigation());
 
-  if (mRaceCacheWithNetwork) {
-    LOG(
-        ("  racingNetAndCache - mFirstResponseSource:%d fromCache:%d "
-         "fromNet:%d\n",
-         static_cast<int32_t>(mFirstResponseSource), request == mCachePump,
-         request == mTransactionPump));
-    if (mFirstResponseSource == RESPONSE_PENDING) {
-      // When the cache wins mFirstResponseSource is set to
-      // RESPONSE_FROM_CACHE earlier in ReadFromCache, so this must be a
-      // response from the network.
-      MOZ_ASSERT(request == mTransactionPump);
-      LOG(("  First response from network\n"));
-      {
-        // Race condition with OnCacheEntryCheck, which is not limited
-        // to main thread.
-        mozilla::MutexAutoLock lock(mRCWNLock);
-        mFirstResponseSource = RESPONSE_FROM_NETWORK;
-        // If we haven't gotten any response from the cache, we've won the
-        // race.  Any response from the case means it's a cache 'win', even if
-        // the response was "we don't have an entry" or "we have an entry but
-        // it's expired/invalid".
-        if (LoadCachedContentIsValid() == CachedContentValidity::Unset) {
-          StoreNetworkWonRace(1);
-        }
-        mOnStartRequestTimestamp = TimeStamp::Now();
-        PROFILER_MARKER_TEXT(
-            "RCWN", NETWORK, {},
-            nsPrintfCString("Network won on StartRequest valid=%d for %s - %p",
-                            LoadCachedContentIsValid(), mSpec.get(), this));
-
-        // Conditional or byte range header could be added in
-        // OnCacheEntryCheck. We need to remove them because the
-        // request might be sent again due to auth retry and we must
-        // not send these headers without having the entry.
-        if (mDidReval) {
-          LOG(("  Removing conditional request headers"));
-          UntieValidationRequest();
-          mDidReval = false;
-        }
-        if (LoadCachedContentIsPartial()) {
-          LOG(("  Removing byte range request headers"));
-          UntieByteRangeRequest();
-          StoreCachedContentIsPartial(false);
-        }
-      }
-      mAvailableCachedAltDataType.Truncate();
-      StoreDeliveringAltData(false);
-    } else if (WRONG_RACING_RESPONSE_SOURCE(request)) {
-      LOG(("  Early return when racing. This response not needed."));
-      return NS_OK;
-    } else {
-      PROFILER_MARKER_TEXT(
-          "RCWN", NETWORK, {},
-          nsPrintfCString("Cache won on StartRequest valid=%d for %s - %p",
-                          LoadCachedContentIsValid(), mSpec.get(), this));
-    }
-  }
-
   // Make sure things are what we expect them to be...
   MOZ_ASSERT(request == mCachePump || request == mTransactionPump,
              "Unexpected request");
 
-  MOZ_ASSERT(mRaceCacheWithNetwork || !(mTransactionPump && mCachePump) ||
+  MOZ_ASSERT(!(mTransactionPump && mCachePump) ||
                  LoadCachedContentIsPartial() || LoadTransactionReplaced(),
-             "If we have both pumps, we're racing cache with network, the cache"
-             " content is partial, or the cache entry was revalidated and "
-             "OnStopRequest was not called yet for the transaction pump.");
+             "If we have both pumps, the cache content is partial, or the "
+             "cache entry was revalidated and OnStopRequest was not called "
+             "yet for the transaction pump.");
 
   StoreAfterOnStartRequestBegun(true);
   if (mOnStartRequestTimestamp.IsNull()) {
@@ -8993,7 +9168,7 @@ nsHttpChannel::OnStartRequest(nsIRequest* request) {
       .AccumulateRawDuration(mSuspendTotalTime);
 
   if (mTransaction) {
-    mProxyConnectResponseCode = mTransaction->GetProxyConnectResponseCode();
+    mProxyConnectResponseHead = mTransaction->GetProxyConnectResponseHead();
     if (request == mTransactionPump) {
       StoreDataSentToChildProcess(mTransaction->DataSentToChildProcess());
     }
@@ -9182,6 +9357,7 @@ void nsHttpChannel::MaybeUpdateDocumentIPAddressSpaceFromCache() {
     NetAddr ipAddr;
     rv = ipAddr.InitFromString(ipAddrStr, port);
     NS_ENSURE_SUCCESS_VOID(rv);
+    mLoadInfo->SetIpAddressSpace(ipAddr.GetIpAddressSpace());
     bc->SetCurrentIPAddressSpace(ipAddr.GetIpAddressSpace());
   }
 }
@@ -9189,13 +9365,6 @@ void nsHttpChannel::MaybeUpdateDocumentIPAddressSpaceFromCache() {
 nsresult nsHttpChannel::OnPermissionPromptResult(bool aGranted,
                                                  const nsACString& aType) {
   mWaitingForLNAPermission = false;
-
-  // Set prompt action for telemetry
-  if (aGranted) {
-    mLNAPromptAction.AssignLiteral("allow");
-  } else {
-    mLNAPromptAction.AssignLiteral("deny");
-  }
 
   if (aGranted) {
     LOG(
@@ -9205,7 +9374,7 @@ nsresult nsHttpChannel::OnPermissionPromptResult(bool aGranted,
          this));
     // we need to cache this data as permission manager is updated async and
     // might not be reflected immediately
-    if (aType == LOCAL_HOST_PERMISSION_KEY) {
+    if (aType == LOOPBACK_NETWORK_PERMISSION_KEY) {
       mLNAPermission.mLocalHostPermission = LNAPermission::Granted;
     }
 
@@ -9243,7 +9412,7 @@ nsresult nsHttpChannel::OnPermissionPromptResult(bool aGranted,
 
   Resume();
 
-  if (aType == LOCAL_HOST_PERMISSION_KEY) {
+  if (aType == LOOPBACK_NETWORK_PERMISSION_KEY) {
     mLNAPermission.mLocalHostPermission = LNAPermission::Denied;
   }
 
@@ -9277,7 +9446,7 @@ nsresult nsHttpChannel::ContinueOnStartRequest1(nsresult result) {
   if (mAPIRedirectTo && !mCanceled) {
     nsAutoCString redirectToSpec;
     mAPIRedirectTo->first()->GetAsciiSpec(redirectToSpec);
-    LOG(("  redirectTo called with uri=%s", redirectToSpec.BeginReading()));
+    LOG(("  redirectTo called with uri=%s", redirectToSpec.get()));
 
     MOZ_ASSERT(!LoadOnStartRequestCalled());
     PushRedirectAsyncFunc(&nsHttpChannel::ContinueOnStartRequest2);
@@ -9314,7 +9483,7 @@ nsresult nsHttpChannel::ContinueOnStartRequest2(nsresult result) {
        mStatus == NS_ERROR_NET_TIMEOUT || mStatus == NS_ERROR_NET_RESET)) {
     PushRedirectAsyncFunc(&nsHttpChannel::ContinueOnStartRequest3);
     if (NS_SUCCEEDED(ProxyFailover())) {
-      mProxyConnectResponseCode = 0;
+      mProxyConnectResponseHead = nullptr;
       return NS_OK;
     }
     PopRedirectAsyncFunc(&nsHttpChannel::ContinueOnStartRequest3);
@@ -9414,27 +9583,27 @@ static void RecordHttpChanDispositionGlean(ChannelDisposition chanDisposition) {
   }
 }
 
+enum class HttpChannelDispositionUpgrade {
+  cancel,
+  disk,
+  netOk,
+  netEarlyFail,
+  netLateFail,
+};
+
 static nsLiteralCString HttpChanDispositionToTelemetryLabel(
-    Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE upgradeChanDisposition) {
-  if (upgradeChanDisposition ==
-      Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::cancel) {
-    return "cancel"_ns;
-  }
-  if (upgradeChanDisposition ==
-      Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::disk) {
-    return "disk"_ns;
-  }
-  if (upgradeChanDisposition ==
-      Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::netOk) {
-    return "net_ok"_ns;
-  }
-  if (upgradeChanDisposition ==
-      Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::netEarlyFail) {
-    return "net_early_fail"_ns;
-  }
-  if (upgradeChanDisposition ==
-      Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::netLateFail) {
-    return "net_late_fail"_ns;
+    HttpChannelDispositionUpgrade upgradeChanDisposition) {
+  switch (upgradeChanDisposition) {
+    case HttpChannelDispositionUpgrade::cancel:
+      return "cancel"_ns;
+    case HttpChannelDispositionUpgrade::disk:
+      return "disk"_ns;
+    case HttpChannelDispositionUpgrade::netOk:
+      return "net_ok"_ns;
+    case HttpChannelDispositionUpgrade::netEarlyFail:
+      return "net_early_fail"_ns;
+    case HttpChannelDispositionUpgrade::netLateFail:
+      return "net_late_fail"_ns;
   }
 
   MOZ_ASSERT_UNREACHABLE("Unknown value for upgradeChanDecomposition");
@@ -9451,7 +9620,7 @@ nsresult nsHttpChannel::LogConsoleError(const char* aTag) {
 
   nsAutoString errorText;
   nsresult rv = nsContentUtils::GetLocalizedString(
-      nsContentUtils::eNECKO_PROPERTIES, aTag, errorText);
+      PropertiesFile::NECKO_PROPERTIES, aTag, errorText);
   NS_ENSURE_SUCCESS(rv, rv);
 
   nsCOMPtr<nsIScriptError> error(do_CreateInstance(NS_SCRIPTERROR_CONTRACTID));
@@ -9639,7 +9808,15 @@ static void RecordLNATelemetry(nsHttpChannel* aChannel, bool aLoadSuccess) {
 
   nsILoadInfo::IPAddressSpace parentAddressSpace =
       nsILoadInfo::IPAddressSpace::Unknown;
-  if (!bc) {
+  Maybe<dom::ClientInfo> clientInfo = loadInfo->GetClientInfo();
+  if (clientInfo.isSome() && clientInfo->Type() != dom::ClientType::Window) {
+    nsCOMPtr<nsIPolicyContainer> policyContainer =
+        loadInfo->GetPolicyContainer();
+    if (policyContainer) {
+      parentAddressSpace =
+          PolicyContainer::Cast(policyContainer)->GetIPAddressSpace();
+    }
+  } else if (!bc) {
     parentAddressSpace = loadInfo->GetParentIpAddressSpace();
   } else {
     parentAddressSpace = bc->GetCurrentIPAddressSpace();
@@ -9658,10 +9835,7 @@ static void RecordLNATelemetry(nsHttpChannel* aChannel, bool aLoadSuccess) {
   }
 
   uint16_t port = 0;
-  if (NS_SUCCEEDED(peerAddr.GetPort(&port))) {
-    mozilla::glean::networking::local_network_access_port
-        .AccumulateSingleSample(port);
-  }
+  peerAddr.GetPort(&port);
 
   // label format is <parentAddressSpace>_to_<targetAddressSpace>_<scheme>
   // At this point we are sure that the request is a LNA,
@@ -9790,10 +9964,6 @@ nsHttpChannel::OnStopRequest(nsIRequest* request, nsresult status) {
     (void)LogConsoleError("InvalidHTTPResponseStatusLine");
   }
 
-  if (WRONG_RACING_RESPONSE_SOURCE(request)) {
-    return NS_OK;
-  }
-
   // It's possible that LoadUseHTTPSSVC() is false, but we already have
   // mHTTPSSVCRecord.
   if (LoadUseHTTPSSVC() || mHTTPSSVCRecord) {
@@ -9846,7 +10016,9 @@ nsHttpChannel::OnStopRequest(nsIRequest* request, nsresult status) {
 
   nsCOMPtr<nsICompressConvStats> conv = do_QueryInterface(mCompressListener);
   if (conv) {
-    conv->GetDecodedDataLength(&mDecodedBodySize);
+    uint64_t decodedDataLength = 0;
+    conv->GetDecodedDataLength(&decodedDataLength);
+    mDecodedBodySize = decodedDataLength;
   }
 
   bool isFromNet = request == mTransactionPump;
@@ -10088,34 +10260,27 @@ nsresult nsHttpChannel::ContinueOnStopRequest(nsresult aStatus, bool aIsFromNet,
   // HTTP_CHANNEL_DISPOSITION TELEMETRY
   ChannelDisposition chanDisposition = kHttpCanceled;
   // HTTP_CHANNEL_DISPOSITION_UPGRADE TELEMETRY
-  Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE upgradeChanDisposition =
-      Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::cancel;
+  HttpChannelDispositionUpgrade upgradeChanDisposition =
+      HttpChannelDispositionUpgrade::cancel;
 
   // HTTP 0.9 is more likely to be an error than really 0.9, so count it that
   // way
   if (mCanceled) {
     chanDisposition = kHttpCanceled;
-    upgradeChanDisposition =
-        Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::cancel;
-  } else if (!LoadUsedNetwork() ||
-             (mRaceCacheWithNetwork &&
-              mFirstResponseSource == RESPONSE_FROM_CACHE)) {
+    upgradeChanDisposition = HttpChannelDispositionUpgrade::cancel;
+  } else if (!LoadUsedNetwork()) {
     chanDisposition = kHttpDisk;
-    upgradeChanDisposition =
-        Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::disk;
+    upgradeChanDisposition = HttpChannelDispositionUpgrade::disk;
   } else if (NS_SUCCEEDED(aStatus) && mResponseHead &&
              mResponseHead->Version() != HttpVersion::v0_9) {
     chanDisposition = kHttpNetOK;
-    upgradeChanDisposition =
-        Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::netOk;
+    upgradeChanDisposition = HttpChannelDispositionUpgrade::netOk;
   } else if (!mTransferSize) {
     chanDisposition = kHttpNetEarlyFail;
-    upgradeChanDisposition =
-        Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::netEarlyFail;
+    upgradeChanDisposition = HttpChannelDispositionUpgrade::netEarlyFail;
   } else {
     chanDisposition = kHttpNetLateFail;
-    upgradeChanDisposition =
-        Telemetry::LABELS_HTTP_CHANNEL_DISPOSITION_UPGRADE::netLateFail;
+    upgradeChanDisposition = HttpChannelDispositionUpgrade::netLateFail;
   }
   // Browser upgrading only happens on HTTPS pages for mixed passive content
   // when upgrading is enabled.
@@ -10255,11 +10420,6 @@ nsresult nsHttpChannel::ContinueOnStopRequest(nsresult aStatus, bool aIsFromNet,
           StoreCachedContentIsValid(CachedContentValidity::Invalid);
           StoreCachedContentIsPartial(1);
 
-          // We are about to perform a different network request.
-          // We must set mRaceCacheWithNetwork to false because otherwise
-          // we would ignore the network response thinking we didn't need it.
-          mRaceCacheWithNetwork = false;
-
           // Perform the range request
           rv = ContinueConnect();
           if (NS_SUCCEEDED(rv)) {
@@ -10274,7 +10434,13 @@ nsresult nsHttpChannel::ContinueOnStopRequest(nsresult aStatus, bool aIsFromNet,
           LOG(("  but range request setup failed rv=0x%08" PRIx32
                ", failing load",
                static_cast<uint32_t>(rv)));
+          aStatus = NS_ERROR_NET_INTERRUPT;
         }
+
+        // Range-request recovery failed. Restore mResponseHead so that
+        // it's available to late callers of Cancel (such as the ORB
+        // async JS-validation callback)
+        mResponseHead = std::move(mCachedResponseHead);
       }
     }
   }
@@ -10296,8 +10462,6 @@ nsresult nsHttpChannel::ContinueOnStopRequest(nsresult aStatus, bool aIsFromNet,
       }
     }
   }
-
-  ReportRcwnStats(aIsFromNet);
 
   // Register entry to the PerformanceStorage resource timing
   MaybeReportTimingData();
@@ -10371,7 +10535,8 @@ nsresult nsHttpChannel::ContinueOnStopRequest(nsresult aStatus, bool aIsFromNet,
     MOZ_ASSERT(!LoadOnStopRequestCalled(),
                "We should not call OnStopRequest twice");
     StoreOnStopRequestCalled(true);
-    mListener->OnStopRequest(this, aStatus);
+    nsCOMPtr<nsIStreamListener> listener(mListener);
+    listener->OnStopRequest(this, aStatus);
   }
   StoreOnStopRequestCalled(true);
 
@@ -10385,7 +10550,8 @@ nsresult nsHttpChannel::ContinueOnStopRequest(nsresult aStatus, bool aIsFromNet,
 
   RemoveAsNonTailRequest();
 
-  if (mChannelBlockedByOpaqueResponse && mCachedOpaqueResponseBlockingPref) {
+  if (mChannelBlockedByOpaqueResponse && mCachedOpaqueResponseBlockingPref &&
+      mResponseHead) {
     mResponseHead->ClearHeaders();
   }
   // If a preferred alt-data type was set, this signals the consumer is
@@ -10469,7 +10635,7 @@ nsHttpChannel::OnDataAvailable(nsIRequest* request, nsIInputStream* input,
   // don't send out OnDataAvailable notifications if we've been canceled.
   if (mCanceled) return mStatus;
 
-  if (mAuthRetryPending || WRONG_RACING_RESPONSE_SOURCE(request) ||
+  if (mAuthRetryPending ||
       (request == mTransactionPump && LoadTransactionReplaced())) {
     uint32_t n;
     return input->ReadSegments(NS_DiscardSegment, nullptr, count, &n);
@@ -10552,8 +10718,8 @@ nsHttpChannel::OnDataAvailable(nsIRequest* request, nsIInputStream* input,
     } else {
       mOnDataAvailableStartTime = TimeStamp::Now();
     }
-    nsresult rv =
-        mListener->OnDataAvailable(this, input, mLogicalOffset, count);
+    nsCOMPtr<nsIStreamListener> listener = mListener;
+    nsresult rv = listener->OnDataAvailable(this, input, mLogicalOffset, count);
     if (NS_SUCCEEDED(rv)) {
       // by contract mListener must read all of "count" bytes, but
       // nsInputStreamPump is tolerant to seekable streams that violate that
@@ -10596,6 +10762,17 @@ nsHttpChannel::RetargetDeliveryTo(nsISerialEventTarget* aNewTarget) {
   if (aNewTarget->IsOnCurrentThread()) {
     NS_WARNING("Retargeting delivery to same thread");
     return NS_OK;
+  }
+  // Dictionary operations (saving, decompressing dcb/dcz, or using a
+  // dictionary for decompression) require the main thread for hash
+  // accumulation, origin metadata writes, and dictionary data access.
+  if (mDictSaving || mIsDictionaryCompressed || mDictDecompress) {
+    LOG(
+        ("nsHttpChannel::RetargetDeliveryTo %p refused — dictionary "
+         "operations active (saving=%p, compressed=%d, decompress=%p)\n",
+         this, mDictSaving.get(), mIsDictionaryCompressed,
+         mDictDecompress.get()));
+    return NS_ERROR_NOT_AVAILABLE;
   }
   if (!mTransactionPump && !mCachePump) {
     LOG(("nsHttpChannel::RetargetDeliveryTo %p %p no pump available\n", this,
@@ -10716,8 +10893,9 @@ nsHttpChannel::OnTransportStatus(nsITransport* trans, nsresult status,
 
     nsAutoCString host;
     mURI->GetHost(host);
+    nsCOMPtr<nsIProgressEventSink> progressSink(mProgressSink);
     if (!(mLoadFlags & LOAD_BACKGROUND)) {
-      mProgressSink->OnStatus(this, status, NS_ConvertUTF8toUTF16(host).get());
+      progressSink->OnStatus(this, status, NS_ConvertUTF8toUTF16(host).get());
     } else {
       nsCOMPtr<nsIParentChannel> parentChannel;
       NS_QueryNotificationCallbacks(this, parentChannel);
@@ -10728,8 +10906,7 @@ nsHttpChannel::OnTransportStatus(nsITransport* trans, nsresult status,
       // LOAD_BACKGROUND is checked again in |HttpChannelChild|, so the final
       // consumer won't get this event.
       if (SameCOMIdentity(parentChannel, mProgressSink)) {
-        mProgressSink->OnStatus(this, status,
-                                NS_ConvertUTF8toUTF16(host).get());
+        progressSink->OnStatus(this, status, NS_ConvertUTF8toUTF16(host).get());
       }
     }
 
@@ -10741,9 +10918,10 @@ nsHttpChannel::OnTransportStatus(nsITransport* trans, nsresult status,
       // Try to get mProgressSink if it was nulled out during OnStatus.
       if (!mProgressSink) {
         GetCallback(mProgressSink);
+        progressSink = mProgressSink;
       }
-      if (mProgressSink) {
-        mProgressSink->OnProgress(this, progress, progressMax);
+      if (progressSink) {
+        progressSink->OnProgress(this, progress, progressMax);
       }
     }
   }
@@ -10759,18 +10937,10 @@ NS_IMETHODIMP
 nsHttpChannel::IsFromCache(bool* value) {
   if (!LoadIsPending()) return NS_ERROR_NOT_AVAILABLE;
 
-  if (!mRaceCacheWithNetwork) {
-    // return false if reading a partial cache entry; the data isn't
-    // entirely from the cache!
-    *value = (mCachePump || (mLoadFlags & LOAD_ONLY_IF_MODIFIED)) &&
-             CachedContentIsValid() && !LoadCachedContentIsPartial();
-    return NS_OK;
-  }
-
-  // If we are racing network and cache (or skipping the cache)
-  // we just return the first response source.
-  *value = mFirstResponseSource == RESPONSE_FROM_CACHE;
-
+  // return false if reading a partial cache entry; the data isn't
+  // entirely from the cache!
+  *value = (mCachePump || (mLoadFlags & LOAD_ONLY_IF_MODIFIED)) &&
+           CachedContentIsValid() && !LoadCachedContentIsPartial();
   return NS_OK;
 }
 
@@ -10979,15 +11149,6 @@ nsHttpChannel::GetAlternativeDataInputStream(nsIInputStream** aInputStream) {
 //-----------------------------------------------------------------------------
 // nsHttpChannel::nsICachingChannel
 //-----------------------------------------------------------------------------
-
-NS_IMETHODIMP
-nsHttpChannel::IsRacing(bool* aIsRacing) {
-  if (!LoadAfterOnStartRequestBegun()) {
-    return NS_ERROR_NOT_AVAILABLE;
-  }
-  *aIsRacing = mRaceCacheWithNetwork;
-  return NS_OK;
-}
 
 NS_IMETHODIMP
 nsHttpChannel::GetCacheToken(nsISupports** token) {
@@ -11721,52 +11882,6 @@ void nsHttpChannel::SetGlobalPrivacyControl() {
   }
 }
 
-void nsHttpChannel::ReportRcwnStats(bool isFromNet) {
-  if (!StaticPrefs::network_http_rcwn_enabled()) {
-    return;
-  }
-
-  if (isFromNet) {
-    // Race was won by the network if:
-    // * we hadn't gotten a response from the cache yet when we started pumping
-    //   data from the network, whether or not the cache entry would have
-    //   been valid or not.
-    // * If we did get a response from the cache first, but it wasn't valid or
-    // just
-    //   indicated there was no entry, then it's not a network RCWN win
-    // * Note that we consider it a Network win even if an invalid/expired cache
-    //   response comes in after the network response.
-
-    if (mRaceCacheWithNetwork && LoadNetworkWonRace()) {
-      PROFILER_MARKER_TEXT(
-          "RCWN", NETWORK, {},
-          nsPrintfCString("Network won valid = %d, channel %p, URI %s",
-                          LoadCachedContentIsValid(), this, mSpec.get()));
-      gIOService->IncrementNetWonRequestNumber();
-      glean::network::race_cache_bandwidth_race_network_win.Accumulate(
-          mTransferSize);
-    } else {
-      PROFILER_MARKER_TEXT(
-          "RCWN", NETWORK, {},
-          nsPrintfCString(
-              "Cache won or was replaced, valid = %d, channel %p, URI %s",
-              LoadCachedContentIsValid(), this, mSpec.get()));
-    }
-  } else {
-    if (mRaceCacheWithNetwork || mRaceDelay) {
-      PROFILER_MARKER_TEXT(
-          "RCWN", NETWORK, {},
-          nsPrintfCString("Cache won valid=%d, channel %p, URI %s",
-                          LoadCachedContentIsValid(), this, mSpec.get()));
-      gIOService->IncrementCacheWonRequestNumber();
-      glean::network::race_cache_bandwidth_race_cache_win.Accumulate(
-          mTransferSize);
-    }
-  }
-
-  gIOService->IncrementRequestNumber();
-}
-
 void nsHttpChannel::ReportSystemChannelTelemetry(nsresult status) {
   // Use status and httpStatus to determine
   // if it was successful, and if we had connectivity / offline in this time
@@ -11894,100 +12009,6 @@ void nsHttpChannel::ReportSystemChannelTelemetry(nsresult status) {
   }
 }
 
-NS_IMETHODIMP
-nsHttpChannel::GetAllowRacing(bool* aAllowRacing) {
-  *aAllowRacing = mAllowRCWN;
-  return NS_OK;
-}
-
-NS_IMETHODIMP
-nsHttpChannel::SetAllowRacing(bool aAllowRacing) {
-  mAllowRCWN = aAllowRacing;
-  return NS_OK;
-}
-
-NS_IMETHODIMP
-nsHttpChannel::Test_delayCacheEntryOpeningBy(int32_t aTimeout) {
-  LOG(("nsHttpChannel::Test_delayCacheEntryOpeningBy this=%p timeout=%d", this,
-       aTimeout));
-  MOZ_ASSERT(NS_IsMainThread(), "Must be called on the main thread");
-  mRaceCacheWithNetwork = true;
-  mCacheOpenDelay = aTimeout;
-  if (mCacheOpenTimer) {
-    mCacheOpenTimer->SetDelay(aTimeout);
-  }
-  return NS_OK;
-}
-
-NS_IMETHODIMP
-nsHttpChannel::Test_triggerDelayedOpenCacheEntry() {
-  LOG(("nsHttpChannel::Test_triggerDelayedOpenCacheEntry this=%p", this));
-  MOZ_ASSERT(NS_IsMainThread(), "Must be called on the main thread");
-  nsresult rv;
-  if (!mCacheOpenDelay) {
-    // No delay was set.
-    return NS_ERROR_NOT_AVAILABLE;
-  }
-  if (!mCacheOpenFunc) {
-    // There should be a runnable.
-    return NS_ERROR_FAILURE;
-  }
-  if (mCacheOpenTimer) {
-    rv = mCacheOpenTimer->Cancel();
-    if (NS_FAILED(rv)) {
-      return rv;
-    }
-    mCacheOpenTimer = nullptr;
-  }
-  mCacheOpenDelay = 0;
-  // Avoid re-entrancy issues by nulling our mCacheOpenFunc before calling it.
-  std::function<void(nsHttpChannel*)> cacheOpenFunc = nullptr;
-  std::swap(cacheOpenFunc, mCacheOpenFunc);
-  cacheOpenFunc(this);
-
-  return NS_OK;
-}
-
-nsresult nsHttpChannel::TriggerNetworkWithDelay(uint32_t aDelay) {
-  MOZ_ASSERT(NS_IsMainThread(), "Must be called on the main thread");
-
-  LOG(("nsHttpChannel::TriggerNetworkWithDelay [this=%p, delay=%u]\n", this,
-       aDelay));
-
-  if (mCanceled) {
-    LOG(("  channel was canceled.\n"));
-    return mStatus;
-  }
-
-  // If a network request has already gone out, there is no point in
-  // doing this again.
-  if (mNetworkTriggered) {
-    LOG(("  network already triggered. Returning.\n"));
-    return NS_OK;
-  }
-
-  if (mNetworkTriggerDelay) {
-    aDelay = mNetworkTriggerDelay;
-  }
-
-  if (!aDelay) {
-    // We cannot call TriggerNetwork() directly here, because it would
-    // cause performance regression in tp6 tests, see bug 1398847.
-    return NS_DispatchToMainThread(
-        NewRunnableMethod("net::nsHttpChannel::TriggerNetworkWithDelay", this,
-                          &nsHttpChannel::TriggerNetwork),
-        NS_DISPATCH_NORMAL);
-  }
-
-  MOZ_ASSERT(!mNetworkTriggerTimer);
-  mNetworkTriggerTimer = NS_NewTimer();
-  auto callback = MakeRefPtr<TimerCallback>(this);
-  LOG(("Creating new networkTriggertimer for delay"));
-  mNetworkTriggerTimer->InitWithCallback(callback, aDelay,
-                                         nsITimer::TYPE_ONE_SHOT);
-  return NS_OK;
-}
-
 nsresult nsHttpChannel::TriggerNetwork() {
   MOZ_ASSERT(NS_IsMainThread(), "Must be called on the main thread");
 
@@ -12006,10 +12027,6 @@ nsresult nsHttpChannel::TriggerNetwork() {
   }
 
   mNetworkTriggered = true;
-  if (mNetworkTriggerTimer) {
-    mNetworkTriggerTimer->Cancel();
-    mNetworkTriggerTimer = nullptr;
-  }
 
   // If we are waiting for a proxy request, that means we can't trigger
   // the next step just yet. We need for mConnectionInfo to be non-null
@@ -12022,14 +12039,6 @@ nsresult nsHttpChannel::TriggerNetwork() {
     return NS_OK;
   }
 
-  // If |mCacheOpenFunc| is assigned, we're delaying opening the entry to
-  // simulate racing. Although cache entry opening hasn't started yet, we're
-  // actually racing, so we must set mRaceCacheWithNetwork to true now.
-  mRaceCacheWithNetwork =
-      AwaitingCacheCallbacks() &&
-      (mCacheOpenFunc || StaticPrefs::network_http_rcwn_enabled());
-
-  LOG(("  triggering network rcwn=%d\n", bool(mRaceCacheWithNetwork)));
   return ContinueConnect();
 }
 
@@ -12049,94 +12058,6 @@ nsresult nsHttpChannel::OnSuspendTimeout() {
   return NS_OK;
 }
 
-void nsHttpChannel::MaybeRaceCacheWithNetwork() {
-  nsresult rv;
-
-  nsCOMPtr<nsINetworkLinkService> netLinkSvc;
-  netLinkSvc = do_GetService(NS_NETWORK_LINK_SERVICE_CONTRACTID, &rv);
-  if (NS_FAILED(rv)) {
-    return;
-  }
-
-  uint32_t linkType;
-  rv = netLinkSvc->GetLinkType(&linkType);
-  if (NS_FAILED(rv)) {
-    return;
-  }
-
-  if (!(linkType == nsINetworkLinkService::LINK_TYPE_ETHERNET ||
-#ifndef MOZ_WIDGET_ANDROID
-        // On Android we don't assume an unknown link type is unmetered
-        linkType == nsINetworkLinkService::LINK_TYPE_UNKNOWN ||
-#endif
-        linkType == nsINetworkLinkService::LINK_TYPE_USB ||
-        linkType == nsINetworkLinkService::LINK_TYPE_WIFI)) {
-    return;
-  }
-
-  // Don't trigger the network if the load flags say so.
-  if (mLoadFlags & (LOAD_ONLY_FROM_CACHE | LOAD_NO_NETWORK_IO)) {
-    return;
-  }
-
-  // We must not race if the channel has a failure status code.
-  if (NS_FAILED(mStatus)) {
-    return;
-  }
-
-  // If a CORS Preflight is required we must not race.
-  if (LoadRequireCORSPreflight() && !LoadIsCorsPreflightDone()) {
-    return;
-  }
-
-  if (CacheFileUtils::CachePerfStats::IsCacheSlow()) {
-    // If the cache is slow, trigger the network request immediately.
-    mRaceDelay = 0;
-  } else {
-    // Give cache a headstart of 3 times the average cache entry open time.
-    mRaceDelay = CacheFileUtils::CachePerfStats::GetAverage(
-                     CacheFileUtils::CachePerfStats::ENTRY_OPEN, true) *
-                 3;
-    // We use microseconds in CachePerfStats but we need milliseconds
-    // for TriggerNetwork.
-    mRaceDelay /= 1000;
-  }
-
-  mRaceDelay = std::clamp<uint32_t>(
-      mRaceDelay, StaticPrefs::network_http_rcwn_min_wait_before_racing_ms(),
-      StaticPrefs::network_http_rcwn_max_wait_before_racing_ms());
-
-  MOZ_ASSERT(StaticPrefs::network_http_rcwn_enabled() || mNetworkTriggerDelay,
-             "The pref must be turned on.");
-  LOG(("nsHttpChannel::MaybeRaceCacheWithNetwork [this=%p, delay=%u]\n", this,
-       mRaceDelay));
-
-  TriggerNetworkWithDelay(mRaceDelay);
-}
-
-NS_IMETHODIMP
-nsHttpChannel::Test_triggerNetwork(int32_t aTimeout) {
-  LOG(("nsHttpChannel::Test_triggerNetwork this=%p timeout=%d", this,
-       aTimeout));
-  MOZ_ASSERT(NS_IsMainThread(), "Must be called on the main thread");
-
-  // We set the trigger delay to the specified timeout.
-  mRaceCacheWithNetwork = true;
-  mNetworkTriggerDelay = aTimeout;
-
-  // If we already have a timer, set the delay/
-  if (mNetworkTriggerTimer) {
-    // If the timeout is 0 and there is a timer, we can trigger
-    // the network immediately.
-    MOZ_ASSERT(LoadWasOpened(), "Must have been opened before");
-    if (!aTimeout) {
-      return TriggerNetwork();
-    }
-    mNetworkTriggerTimer->SetDelay(aTimeout);
-  }
-  return NS_OK;
-}
-
 nsHttpChannel::TimerCallback::TimerCallback(nsHttpChannel* aChannel)
     : mChannel(aChannel) {}
 
@@ -12150,12 +12071,6 @@ nsHttpChannel::TimerCallback::GetName(nsACString& aName) {
 
 NS_IMETHODIMP
 nsHttpChannel::TimerCallback::Notify(nsITimer* aTimer) {
-  if (aTimer == mChannel->mCacheOpenTimer) {
-    return mChannel->Test_triggerDelayedOpenCacheEntry();
-  }
-  if (aTimer == mChannel->mNetworkTriggerTimer) {
-    return mChannel->TriggerNetwork();
-  }
   if (aTimer == mChannel->mSuspendTimer) {
     return mChannel->OnSuspendTimeout();
   }
@@ -12585,9 +12500,11 @@ nsHttpChannel::EarlyHint(const nsACString& aLinkHeader,
                          const nsACString& aCspHeader) {
   LOG(("nsHttpChannel::EarlyHint.\n"));
 
-  if (mEarlyHintObserver && nsContentUtils::ComputeIsSecureContext(this)) {
-    LOG(("nsHttpChannel::EarlyHint propagated.\n"));
-    mEarlyHintObserver->EarlyHint(aLinkHeader, aReferrerPolicy, aCspHeader);
+  if (nsCOMPtr<nsIEarlyHintObserver> obs = mEarlyHintObserver) {
+    if (nsContentUtils::ComputeIsSecureContext(this)) {
+      LOG(("nsHttpChannel::EarlyHint propagated.\n"));
+      obs->EarlyHint(aLinkHeader, aReferrerPolicy, aCspHeader);
+    }
   }
   return NS_OK;
 }

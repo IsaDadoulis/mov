@@ -250,9 +250,9 @@ class MachFormatter(base.BaseFormatter):
             for key in ("test", "subtest", "assert"):
                 if not count[key]["unexpected"]:
                     continue
-                status_str = ", ".join(
-                    [f"{n} {s}" for s, n in sorted(count[key]["unexpected"].items())]
-                )
+                status_str = ", ".join([
+                    f"{n} {s}" for s, n in sorted(count[key]["unexpected"].items())
+                ])
                 rv.append(
                     "  {}: {} ({})".format(
                         key, sum(count[key]["unexpected"].values()), status_str
@@ -262,13 +262,11 @@ class MachFormatter(base.BaseFormatter):
         # Format intermittents
         if intermittents > 0:
             heading = "Known Intermittent Results"
-            rv.extend(
-                [
-                    "",
-                    self.color_formatter.heading(heading),
-                    self.color_formatter.heading("-" * len(heading)),
-                ]
-            )
+            rv.extend([
+                "",
+                self.color_formatter.heading(heading),
+                self.color_formatter.heading("-" * len(heading)),
+            ])
             if count["subtest"]["count"]:
                 for test_id, results in intermittent_logs.items():
                     test = self._get_file_name(test_id)
@@ -291,13 +289,11 @@ class MachFormatter(base.BaseFormatter):
         else:
             # Format test failures
             heading = "Error Summary"
-            rv.extend(
-                [
-                    "",
-                    self.color_formatter.heading(heading),
-                    self.color_formatter.heading("-" * len(heading)),
-                ]
-            )
+            rv.extend([
+                "",
+                self.color_formatter.heading(heading),
+                self.color_formatter.heading("-" * len(heading)),
+            ])
             if count["subtest"]["count"]:
                 for test_id, results in logs.items():
                     test = self._get_file_name(test_id)
@@ -407,6 +403,10 @@ class MachFormatter(base.BaseFormatter):
 
         return "%s LeakSanitizer: leak at %s" % (prefix, ", ".join(data["frames"]))
 
+    def tsan_error(self, data):
+        prefix = self.color_formatter.warning("WARNING")
+        return f"{prefix} ThreadSanitizer: {data['kind']} | {data['signature']}"
+
     def lsan_summary(self, data):
         allowed = data.get("allowed", False)
         if allowed:
@@ -425,7 +425,7 @@ class MachFormatter(base.BaseFormatter):
         data_log["level"] = "INFO"
         data_log["message"] = "leakcheck: %s leaked %d %s" % (
             data["process"],
-            data["bytes"],
+            data["count"],
             data["name"],
         )
         return self.log(data_log)
@@ -448,7 +448,7 @@ class MachFormatter(base.BaseFormatter):
                 )
 
             status = self.color_formatter.log_test_status_pass("FAIL")
-            return "%s leakcheck: " "%s missing output line for total leaks!\n" % (
+            return "%s leakcheck: %s missing output line for total leaks!\n" % (
                 status,
                 data["process"],
             )

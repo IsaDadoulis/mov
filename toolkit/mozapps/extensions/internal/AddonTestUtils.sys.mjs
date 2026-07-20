@@ -1168,7 +1168,7 @@ export var AddonTestUtils = {
    * Creates an XPI with the given files and installs it.
    *
    * @param {object} files
-   *        A files object as would be passed to {@see #createTempXPI}.
+   *        A files object as would be passed to {@link createTempXPIFile()}.
    * @returns {Promise}
    *        A promise which resolves when the add-on is installed.
    */
@@ -1546,8 +1546,8 @@ export var AddonTestUtils = {
 
   /**
    * @property {number} updateReason
-   *        The default update reason for {@see promiseFindAddonUpdates}
-   *        calls. May be overwritten by tests which primarily check for
+   *        The default update reason for {@link promiseFindAddonUpdates()} calls.
+   *        May be overwritten by tests which primarily check for
    *        updates with a particular reason.
    */
   updateReason: AddonManager.UPDATE_WHEN_PERIODIC_UPDATE,
@@ -1925,6 +1925,30 @@ export var AddonTestUtils = {
       }));
 
     return events;
+  },
+
+  /**
+   * Assert that the expected addon install telemetry steps were recorded.
+   *
+   * @param {Array<string>} expectedSteps
+   *        The expected extra.step values for install events.
+   * @param {string} [addonType]
+   *        If provided, only events with evt.object === addonType are considered.
+   *        If omitted, all install events are considered.
+   */
+  assertInstallTelemetryEvents(expectedSteps, addonType) {
+    let amInstallEvents = this.getAMTelemetryEvents()
+      .filter(
+        evt =>
+          evt.method === "install" &&
+          (addonType == null || evt.object === addonType)
+      )
+      .map(evt => evt.extra.step);
+    this.testScope.Assert.deepEqual(
+      amInstallEvents,
+      expectedSteps,
+      `got expected${addonType != null ? ` ${addonType}` : ""} install telemetry events`
+    );
   },
 
   /**

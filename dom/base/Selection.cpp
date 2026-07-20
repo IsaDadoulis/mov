@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -95,6 +93,36 @@ static LazyLogModule sSelectionLog("Selection");
 // 5. Verbose: Complete call stacks of APIs.
 LazyLogModule sSelectionAPILog("SelectionAPI");
 
+std::string format_as(SelectionType aType) {
+  constexpr const char* sNames[] = {
+      "eInvalid",
+      "eNone",
+      "eNormal",
+      "eSpellCheck",
+      "eIMERawClause",
+      "eIMESelectedRawClause",
+      "eIMEConvertedClause",
+      "eIMESelectedClause",
+      "eAccessibility",
+      "eFind",
+      "eURLSecondary",
+      "eURLStrikeout",
+      "eTargetText",
+      "eHighlight",
+  };
+  static_assert(static_cast<std::underlying_type_t<SelectionType>>(
+                    SelectionType::eInvalid) == -1);
+  MOZ_ASSERT(static_cast<std::underlying_type_t<SelectionType>>(
+                 SelectionType::eHighlight) == std::size(sNames) - 1);
+  const size_t index =
+      static_cast<std::underlying_type_t<SelectionType>>(aType) + 1;
+  return index >= std::size(sNames) ? "<invalid value>" : sNames[index];
+}
+
+std::ostream& operator<<(std::ostream& aStream, SelectionType aType) {
+  return aStream << format_as(aType);
+}
+
 MOZ_ALWAYS_INLINE bool NeedsToLogSelectionAPI(dom::Selection& aSelection) {
   return aSelection.Type() == SelectionType::eNormal &&
          MOZ_LOG_TEST(sSelectionAPILog, LogLevel::Info);
@@ -116,47 +144,48 @@ void LogStackForSelectionAPI() {
                             logLevel == LogLevel::Verbose
                                 ? 0u /* all */
                                 : 8u /* 8 inclusive ancestors */);
-  MOZ_LOG(sSelectionAPILog, logLevel, ("\n%s", buf.get()));
+  MOZ_LOG_FMT(sSelectionAPILog, logLevel, "\n{}", buf.get());
   sBufPtr = nullptr;
 }
 
 static void LogSelectionAPI(const dom::Selection* aSelection,
                             const char* aFuncName) {
-  MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-          ("%p Selection::%s()", aSelection, aFuncName));
+  MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info, "{} Selection::{}()",
+              static_cast<const void*>(aSelection), aFuncName);
 }
 
 static void LogSelectionAPI(const dom::Selection* aSelection,
                             const char* aFuncName, const char* aArgName,
                             const nsINode* aNode) {
-  MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-          ("%p Selection::%s(%s=%s)", aSelection, aFuncName, aArgName,
-           aNode ? ToString(*aNode).c_str() : "nullptr"));
+  MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info, "{} Selection::{}({}={})",
+              static_cast<const void*>(aSelection), aFuncName, aArgName,
+              RefPtr{aNode});
 }
 
 static void LogSelectionAPI(const dom::Selection* aSelection,
                             const char* aFuncName, const char* aArgName,
                             const dom::AbstractRange& aRange) {
-  MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-          ("%p Selection::%s(%s=%s)", aSelection, aFuncName, aArgName,
-           ToString(aRange).c_str()));
+  MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info, "{} Selection::{}({}={})",
+              static_cast<const void*>(aSelection), aFuncName, aArgName,
+              ToString(aRange));
 }
 
 static void LogSelectionAPI(const dom::Selection* aSelection,
                             const char* aFuncName, const char* aArgName1,
                             const nsINode* aNode, const char* aArgName2,
                             uint32_t aOffset) {
-  MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-          ("%p Selection::%s(%s=%s, %s=%u)", aSelection, aFuncName, aArgName1,
-           aNode ? ToString(*aNode).c_str() : "nullptr", aArgName2, aOffset));
+  MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info,
+              "{} Selection::{}({}={}, {}={})",
+              static_cast<const void*>(aSelection), aFuncName, aArgName1,
+              RefPtr{aNode}, aArgName2, aOffset);
 }
 
 static void LogSelectionAPI(const dom::Selection* aSelection,
                             const char* aFuncName, const char* aArgName,
                             const RawRangeBoundary& aBoundary) {
-  MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-          ("%p Selection::%s(%s=%s)", aSelection, aFuncName, aArgName,
-           ToString(aBoundary).c_str()));
+  MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info, "{} Selection::{}({}={})",
+              static_cast<const void*>(aSelection), aFuncName, aArgName,
+              aBoundary);
 }
 
 static void LogSelectionAPI(const dom::Selection* aSelection,
@@ -164,11 +193,11 @@ static void LogSelectionAPI(const dom::Selection* aSelection,
                             const nsAString& aStr1, const char* aArgName2,
                             const nsAString& aStr2, const char* aArgName3,
                             const nsAString& aStr3) {
-  MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-          ("%p Selection::%s(%s=%s, %s=%s, %s=%s)", aSelection, aFuncName,
-           aArgName1, NS_ConvertUTF16toUTF8(aStr1).get(), aArgName2,
-           NS_ConvertUTF16toUTF8(aStr2).get(), aArgName3,
-           NS_ConvertUTF16toUTF8(aStr3).get()));
+  MOZ_LOG_FMT(
+      sSelectionAPILog, LogLevel::Info, "{} Selection::{}({}={}, {}={}, {}={})",
+      static_cast<const void*>(aSelection), aFuncName, aArgName1,
+      NS_ConvertUTF16toUTF8(aStr1), aArgName2, NS_ConvertUTF16toUTF8(aStr2),
+      aArgName3, NS_ConvertUTF16toUTF8(aStr3));
 }
 
 static void LogSelectionAPI(const dom::Selection* aSelection,
@@ -178,16 +207,17 @@ static void LogSelectionAPI(const dom::Selection* aSelection,
                             const nsINode& aNode2, const char* aOffsetArgName2,
                             uint32_t aOffset2) {
   if (&aNode1 == &aNode2 && aOffset1 == aOffset2) {
-    MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-            ("%p Selection::%s(%s=%s=%s, %s=%s=%u)", aSelection, aFuncName,
-             aNodeArgName1, aNodeArgName2, ToString(aNode1).c_str(),
-             aOffsetArgName1, aOffsetArgName2, aOffset1));
+    MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info,
+                "{} Selection::{}({}={}={}, {}={}={})",
+                static_cast<const void*>(aSelection), aFuncName, aNodeArgName1,
+                aNodeArgName2, aNode1, aOffsetArgName1, aOffsetArgName2,
+                aOffset1);
   } else {
-    MOZ_LOG(
-        sSelectionAPILog, LogLevel::Info,
-        ("%p Selection::%s(%s=%s, %s=%u, %s=%s, %s=%u)", aSelection, aFuncName,
-         aNodeArgName1, ToString(aNode1).c_str(), aOffsetArgName1, aOffset1,
-         aNodeArgName2, ToString(aNode2).c_str(), aOffsetArgName2, aOffset2));
+    MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info,
+                "{} Selection::{}({}={}, {}={}, {}={}, {}={})",
+                static_cast<const void*>(aSelection), aFuncName, aNodeArgName1,
+                aNode1, aOffsetArgName1, aOffset1, aNodeArgName2, aNode2,
+                aOffsetArgName2, aOffset2);
   }
 }
 
@@ -200,18 +230,18 @@ static void LogSelectionAPI(const dom::Selection* aSelection,
                             nsDirection aDirection, const char* aReasonArgName,
                             int16_t aReason) {
   if (&aNode1 == &aNode2 && aOffset1 == aOffset2) {
-    MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-            ("%p Selection::%s(%s=%s=%s, %s=%s=%u, %s=%s, %s=%d)", aSelection,
-             aFuncName, aNodeArgName1, aNodeArgName2, ToString(aNode1).c_str(),
-             aOffsetArgName1, aOffsetArgName2, aOffset1, aDirArgName,
-             ToString(aDirection).c_str(), aReasonArgName, aReason));
+    MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info,
+                "{} Selection::{}({}={}={}, {}={}={}, {}={}, {}={})",
+                static_cast<const void*>(aSelection), aFuncName, aNodeArgName1,
+                aNodeArgName2, aNode1, aOffsetArgName1, aOffsetArgName2,
+                aOffset1, aDirArgName, aDirection, aReasonArgName, aReason);
   } else {
-    MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-            ("%p Selection::%s(%s=%s, %s=%u, %s=%s, %s=%u, %s=%s, %s=%d)",
-             aSelection, aFuncName, aNodeArgName1, ToString(aNode1).c_str(),
-             aOffsetArgName1, aOffset1, aNodeArgName2, ToString(aNode2).c_str(),
-             aOffsetArgName2, aOffset2, aDirArgName,
-             ToString(aDirection).c_str(), aReasonArgName, aReason));
+    MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info,
+                "{} Selection::{}({}={}, {}={}, {}={}, {}={}, {}={}, {}={})",
+                static_cast<const void*>(aSelection), aFuncName, aNodeArgName1,
+                aNode1, aOffsetArgName1, aOffset1, aNodeArgName2, aNode2,
+                aOffsetArgName2, aOffset2, aDirArgName, aDirection,
+                aReasonArgName, aReason);
   }
 }
 
@@ -221,14 +251,14 @@ static void LogSelectionAPI(const dom::Selection* aSelection,
                             const char* aArgName2,
                             const RawRangeBoundary& aBoundary2) {
   if (aBoundary1 == aBoundary2) {
-    MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-            ("%p Selection::%s(%s=%s=%s)", aSelection, aFuncName, aArgName1,
-             aArgName2, ToString(aBoundary1).c_str()));
+    MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info, "{} Selection::{}({}={}={})",
+                static_cast<const void*>(aSelection), aFuncName, aArgName1,
+                aArgName2, aBoundary1);
   } else {
-    MOZ_LOG(sSelectionAPILog, LogLevel::Info,
-            ("%p Selection::%s(%s=%s, %s=%s)", aSelection, aFuncName, aArgName1,
-             ToString(aBoundary1).c_str(), aArgName2,
-             ToString(aBoundary2).c_str()));
+    MOZ_LOG_FMT(sSelectionAPILog, LogLevel::Info,
+                "{} Selection::{}({}={}, {}={})",
+                static_cast<const void*>(aSelection), aFuncName, aArgName1,
+                aBoundary1, aArgName2, aBoundary2);
   }
 }
 }  // namespace mozilla
@@ -245,10 +275,14 @@ static void printRange(nsRange* aDomRange);
 #  define DEBUG_OUT_RANGE(x)
 #endif  // PRINT_RANGE
 
+uint64_t SelectionChangeGuard::sGeneration = 0;
+
 static constexpr nsLiteralCString kNoDocumentTypeNodeError =
     "DocumentType nodes are not supported"_ns;
 static constexpr nsLiteralCString kNoRangeExistsError =
     "No selection range exists"_ns;
+static constexpr nsLiteralCString kIndexSizeError =
+    "The offset is out of range."_ns;
 
 namespace mozilla {
 
@@ -351,30 +385,19 @@ const nsTHashSet<const nsINode*>& SelectionNodeCache::MaybeCollect(
         fullySelectedNodes.Insert(aNode);
       };
 
-      if (!StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-        UnsafePreContentIterator iter;
-        nsresult rv = iter.Init(range);
-        if (NS_FAILED(rv)) {
-          continue;
-        }
-        for (; !iter.IsDone(); iter.Next()) {
-          AddNodeIfFullySelected(iter.GetCurrentNode());
-        }
-      } else {
-        ContentSubtreeIterator subtreeIter;
-        nsresult rv = subtreeIter.InitWithAllowCrossShadowBoundary(range);
-        if (NS_FAILED(rv)) {
-          continue;
-        }
+      ContentSubtreeIterator subtreeIter;
+      nsresult rv = subtreeIter.InitWithAllowCrossShadowBoundary(range);
+      if (NS_FAILED(rv)) {
+        continue;
+      }
 
-        for (; !subtreeIter.IsDone(); subtreeIter.Next()) {
-          MOZ_DIAGNOSTIC_ASSERT(subtreeIter.GetCurrentNode());
-          if (subtreeIter.GetCurrentNode()->IsContent()) {
-            TreeIterator<FlattenedChildIterator> iter(
-                *(subtreeIter.GetCurrentNode()->AsContent()));
-            for (; iter.GetCurrent(); iter.GetNext()) {
-              AddNodeIfFullySelected(iter.GetCurrent());
-            }
+      for (; !subtreeIter.IsDone(); subtreeIter.Next()) {
+        MOZ_DIAGNOSTIC_ASSERT(subtreeIter.GetCurrentNode());
+        if (subtreeIter.GetCurrentNode()->IsContent()) {
+          TreeIterator<FlattenedChildIterator> iter(
+              *(subtreeIter.GetCurrentNode()->AsContent()));
+          for (; iter.GetCurrent(); iter.GetNext()) {
+            AddNodeIfFullySelected(iter.GetCurrent());
           }
         }
       }
@@ -857,16 +880,13 @@ NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(Selection)
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(Selection)
   {
-    uint32_t i, count = tmp->mStyledRanges.Length();
-    for (i = 0; i < count; ++i) {
-      NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mStyledRanges.mRanges[i].mRange)
-    }
-    count = tmp->mStyledRanges.mInvalidStaticRanges.Length();
+    uint32_t i, count = tmp->mStyledRanges.mInvalidStaticRanges.Length();
     for (i = 0; i < count; ++i) {
       NS_IMPL_CYCLE_COLLECTION_TRAVERSE(
           mStyledRanges.mInvalidStaticRanges[i].mRange);
     }
   }
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mStyledRanges.mRanges)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mAnchorFocusRange)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mFrameSelection)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mHighlightData.mHighlight)
@@ -925,7 +945,7 @@ void Selection::SetAnchorFocusRange(size_t aIndex) {
   }
   // Highlight selections may contain static ranges.
   MOZ_ASSERT(mSelectionType != SelectionType::eHighlight);
-  AbstractRange* anchorFocusRange = mStyledRanges.mRanges[aIndex].mRange;
+  AbstractRange* anchorFocusRange = mStyledRanges.GetAbstractRangeAt(aIndex);
   mAnchorFocusRange = anchorFocusRange->AsDynamicRange();
 }
 
@@ -982,28 +1002,47 @@ static int32_t CompareToRangeEnd(
 
   nsINode* end = aRange.GetMayCrossShadowBoundaryEndContainer();
   uint32_t endOffset = aRange.MayCrossShadowBoundaryEndOffset();
-  if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-    return *nsContentUtils::ComparePoints<TreeKind::Flat>(
-        aCompareBoundary, ConstRawRangeBoundary{end, endOffset});
-  }
-  return *nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
+  return *nsContentUtils::ComparePoints<TreeKind::Flat>(
       aCompareBoundary, ConstRawRangeBoundary{end, endOffset});
 }
 
+// Helper to extract AbstractRange* from array elements.
+// `FindInsertionPoint` is called with arrayish types that either hold a
+// `RefPtr<AbstractRange>` or a `StyledRange` (which holds a
+// `RefPtr<AbstractRange>`). The specializations below extract the
+// `AbstractRange*` from either type, to avoid needing to overload
+// `FindInsertionPoint` itself.
+template <typename T>
+static const AbstractRange* ExtractRange(const T& aElement) = delete;
+
+template <>
+const AbstractRange* ExtractRange<const StyledRange>(
+    const StyledRange& aElement) {
+  return aElement.mRange;
+}
+
+template <>
+const AbstractRange* ExtractRange<RefPtr<AbstractRange>>(
+    const RefPtr<AbstractRange>& aElement) {
+  return aElement.get();
+}
+
 // static
-template <typename PT, typename RT>
+template <typename PT, typename RT, typename ArrayType>
 size_t Selection::StyledRanges::FindInsertionPoint(
-    const nsTArray<StyledRange>* aElementArray,
-    const RangeBoundaryBase<PT, RT>& aBoundary,
+    const ArrayType& aElementArray, const RangeBoundaryBase<PT, RT>& aBoundary,
     int32_t (*aComparator)(const RangeBoundaryBase<PT, RT>&,
                            const AbstractRange&)) {
+  using ElementType = std::remove_reference_t<decltype(aElementArray[0])>;
+
   int32_t beginSearch = 0;
-  int32_t endSearch = aElementArray->Length();  // one beyond what to check
+  int32_t endSearch = aElementArray.Length();  // one beyond what to check
 
   if (endSearch) {
     int32_t center = endSearch - 1;  // Check last index, then binary search
     do {
-      const AbstractRange* range = (*aElementArray)[center].mRange;
+      const AbstractRange* range =
+          ExtractRange<ElementType>(aElementArray[center]);
 
       int32_t cmp{aComparator(aBoundary, *range)};
 
@@ -1046,22 +1085,12 @@ nsresult Selection::StyledRanges::SubtractRange(
   }
 
   // First we want to compare to the range start
-  int32_t cmp = [&range, &aSubtract]() {
-    if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-      return CompareToRangeStart<TreeKind::Flat>(range->StartRef(), aSubtract);
-    }
-    return CompareToRangeStart<TreeKind::ShadowIncludingDOM>(range->StartRef(),
-                                                             aSubtract);
-  }();
+  const int32_t cmp =
+      CompareToRangeStart<TreeKind::Flat>(range->StartRef(), aSubtract);
 
   // Also, make a comparison to the range end
-  int32_t cmp2 = [&range, &aSubtract]() {
-    if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-      return CompareToRangeEnd<TreeKind::Flat>(range->EndRef(), aSubtract);
-    }
-    return CompareToRangeEnd<TreeKind::ShadowIncludingDOM>(range->EndRef(),
-                                                           aSubtract);
-  }();
+  const int32_t cmp2 =
+      CompareToRangeEnd<TreeKind::Flat>(range->EndRef(), aSubtract);
 
   // If the existing range left overlaps the new range (aSubtract) then
   // cmp < 0, and cmp2 < 0
@@ -1123,20 +1152,14 @@ static void UserSelectRangesToAdd(nsRange* aItem,
   }
 }
 
-static nsINode* DetermineSelectstartEventTarget(
-    const bool aSelectionEventsOnTextControlsEnabled, const nsRange& aRange) {
+static nsINode* DetermineSelectstartEventTarget(const nsRange& aRange) {
   nsINode* target = aRange.GetStartContainer();
-  if (aSelectionEventsOnTextControlsEnabled) {
-    // Get the first element which isn't in a native anonymous subtree
-    while (target && target->IsInNativeAnonymousSubtree()) {
-      target = target->GetParent();
-    }
-  } else {
-    if (target->IsInNativeAnonymousSubtree()) {
-      // This is a selection under a text control, so don't dispatch the
-      // event.
-      target = nullptr;
-    }
+  if (target && target->IsInNativeAnonymousSubtree()) {
+    // This is a selection under a text control, selectstart target depends on
+    // the pref.
+    target = StaticPrefs::dom_select_events_textcontrols_selectstart_enabled()
+                 ? target->GetClosestNativeAnonymousSubtreeRootParentOrHost()
+                 : nullptr;
   }
   return target;
 }
@@ -1144,11 +1167,10 @@ static nsINode* DetermineSelectstartEventTarget(
 /**
  * @return true, iff the default action should be executed.
  */
-static bool MaybeDispatchSelectstartEvent(
-    const nsRange& aRange, const bool aSelectionEventsOnTextControlsEnabled,
-    Document* aDocument) {
-  nsCOMPtr<nsINode> selectstartEventTarget = DetermineSelectstartEventTarget(
-      aSelectionEventsOnTextControlsEnabled, aRange);
+static bool MaybeDispatchSelectstartEvent(const nsRange& aRange,
+                                          Document* aDocument) {
+  nsCOMPtr<nsINode> selectstartEventTarget =
+      DetermineSelectstartEventTarget(aRange);
 
   bool executeDefaultAction = true;
 
@@ -1219,10 +1241,8 @@ nsresult Selection::AddRangesForUserSelectableNodes(
       // on text controls, so for now we only support doing that under a
       // pref, disabled by default.
       // See https://github.com/w3c/selection-api/issues/53.
-      const bool executeDefaultAction = MaybeDispatchSelectstartEvent(
-          *aRange,
-          StaticPrefs::dom_select_events_textcontrols_selectstart_enabled(),
-          doc);
+      const bool executeDefaultAction =
+          MaybeDispatchSelectstartEvent(*aRange, doc);
 
       if (!executeDefaultAction) {
         return NS_OK;
@@ -1272,11 +1292,11 @@ nsresult Selection::AddRangesForSelectableNodes(
     return NS_ERROR_UNEXPECTED;
   }
 
-  MOZ_LOG(
+  MOZ_LOG_FMT(
       sSelectionLog, LogLevel::Debug,
-      ("%s: selection=%p, type=%i, range=(%p, StartOffset=%u, EndOffset=%u)",
-       __FUNCTION__, this, static_cast<int>(GetType()), aRange,
-       aRange->StartOffset(), aRange->EndOffset()));
+      "{}: selection={}, type={}, range=({}, StartOffset={}, EndOffset={})",
+      __func__, static_cast<void*>(this), GetType(), static_cast<void*>(aRange),
+      aRange->StartOffset(), aRange->EndOffset());
 
   if (mUserInitiated) {
     return AddRangesForUserSelectableNodes(aRange, aOutIndex,
@@ -1411,14 +1431,14 @@ nsresult Selection::StyledRanges::MaybeAddRangeAndTruncateOverlaps(
   // between these indices are fully overlapped by the new range, and so can be
   // removed.
   AutoTArray<StyledRange, 2> overlaps;
-  overlaps.AppendElement(mRanges[startIndex]);
+  overlaps.AppendElement(GetStyledRangeAt(startIndex));
   if (endIndex - 1 != startIndex) {
-    overlaps.AppendElement(mRanges[endIndex - 1]);
+    overlaps.AppendElement(GetStyledRangeAt(endIndex - 1));
   }
 
   // Remove all the overlapping ranges
   for (size_t i = startIndex; i < endIndex; ++i) {
-    mRanges[i].mRange->UnregisterSelection(mSelection);
+    GetAbstractRangeAt(i)->UnregisterSelection(mSelection);
   }
   mRanges.RemoveElementsAt(startIndex, endIndex - startIndex);
 
@@ -1430,15 +1450,8 @@ nsresult Selection::StyledRanges::MaybeAddRangeAndTruncateOverlaps(
 
   // Insert the new element into our "leftovers" array
   // `aRange` is positioned, so it has to have a start container.
-  size_t insertionPoint = [&temp, &aRange]() {
-    if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-      return FindInsertionPoint(&temp, aRange->StartRef(),
-                                CompareToRangeStart<TreeKind::Flat>);
-    };
-    return FindInsertionPoint(
-        &temp, aRange->StartRef(),
-        CompareToRangeStart<TreeKind::ShadowIncludingDOM>);
-  }();
+  const size_t insertionPoint = FindInsertionPoint(
+      temp, aRange->StartRef(), CompareToRangeStart<TreeKind::Flat>);
 
   temp.InsertElementAt(insertionPoint, StyledRange(aRange));
 
@@ -1464,17 +1477,11 @@ nsresult Selection::StyledRanges::RemoveRangeAndUnregisterSelection(
   // get O(log n) time, but that requires many expensive DOM comparisons.
   // For even several thousand items, this is probably faster because the
   // comparisons are so fast.
-  int32_t idx = -1;
-  uint32_t i;
-  for (i = 0; i < mRanges.Length(); i++) {
-    if (mRanges[i].mRange == &aRange) {
-      idx = (int32_t)i;
-      break;
-    }
+  const bool rangeExists = mRanges.RemoveElement(&aRange);
+  if (!rangeExists) {
+    return NS_ERROR_DOM_NOT_FOUND_ERR;
   }
-  if (idx < 0) return NS_ERROR_DOM_NOT_FOUND_ERR;
 
-  mRanges.RemoveElementAt(idx);
   aRange.UnregisterSelection(mSelection);
 #ifdef ACCESSIBILITY
   a11y::SelectionManager::SelectionRangeChanged(mSelection.GetType(), aRange);
@@ -1484,7 +1491,7 @@ nsresult Selection::StyledRanges::RemoveRangeAndUnregisterSelection(
 }
 nsresult Selection::RemoveCollapsedRanges() {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__);
+    LogSelectionAPI(this, __func__);
     LogStackForSelectionAPI();
   }
 
@@ -1494,7 +1501,7 @@ nsresult Selection::RemoveCollapsedRanges() {
 nsresult Selection::StyledRanges::RemoveCollapsedRanges() {
   uint32_t i = 0;
   while (i < mRanges.Length()) {
-    const AbstractRange* range = mRanges[i].mRange;
+    RefPtr<AbstractRange> range = GetAbstractRangeAt(i);
     // If nsRange::mCrossShadowBoundaryRange exists, it means
     // there's a cross boundary selection, so obviously
     // we shouldn't remove this range.
@@ -1506,7 +1513,7 @@ nsresult Selection::StyledRanges::RemoveCollapsedRanges() {
         !range->AsDynamicRange()->CrossShadowBoundaryRangeCollapsed());
 
     if (collapsed) {
-      nsresult rv = RemoveRangeAndUnregisterSelection(*mRanges[i].mRange);
+      nsresult rv = RemoveRangeAndUnregisterSelection(*range);
       NS_ENSURE_SUCCESS(rv, rv);
     } else {
       ++i;
@@ -1520,7 +1527,7 @@ void Selection::Clear(nsPresContext* aPresContext, IsUnlinking aIsUnlinking) {
 
   mStyledRanges.UnregisterSelection();
   for (uint32_t i = 0; i < mStyledRanges.Length(); ++i) {
-    SelectFrames(aPresContext, *mStyledRanges.mRanges[i].mRange, false);
+    SelectFrames(aPresContext, *mStyledRanges.GetAbstractRangeAt(i), false);
   }
   mStyledRanges.Clear();
 
@@ -1537,7 +1544,7 @@ void Selection::Clear(nsPresContext* aPresContext, IsUnlinking aIsUnlinking) {
 bool Selection::StyledRanges::HasEqualRangeBoundariesAt(
     const AbstractRange& aRange, size_t aRangeIndex) const {
   if (aRangeIndex < mRanges.Length()) {
-    const AbstractRange* range = mRanges[aRangeIndex].mRange;
+    const AbstractRange* range = GetAbstractRangeAt(aRangeIndex);
     return range->HasEqualBoundaries(aRange);
   }
   return false;
@@ -1589,7 +1596,7 @@ nsresult Selection::GetAbstractRangesForIntervalArray(
   for (const size_t i : IntegerRange(*maybeStartIndex, *maybeEndIndex)) {
     // XXX(Bug 1631371) Check if this should use a fallible operation as it
     // pretended earlier.
-    aRanges->AppendElement(mStyledRanges.mRanges[i].mRange);
+    aRanges->AppendElement(mStyledRanges.GetAbstractRangeAt(i));
   }
 
   return NS_OK;
@@ -1627,19 +1634,17 @@ void Selection::StyledRanges::ReorderRangesIfNecessary() {
   if (domMutationHasHappened) {
     // After a DOM mutation, invalid static ranges might have become valid and
     // valid static ranges might have become invalid.
-    StyledRangeArray invalidStaticRanges;
-    for (StyledRangeArray::const_iterator iter = mRanges.begin();
-         iter != mRanges.end();) {
-      const AbstractRange* range = iter->mRange;
+    nsTArray<StyledRange> invalidStaticRanges;
+    for (size_t i = 0; i < Length();) {
+      AbstractRange* range = GetAbstractRangeAt(i);
       if (range->IsStaticRange() && !range->AsStaticRange()->IsValid()) {
-        invalidStaticRanges.AppendElement(*iter);
-        iter = mRanges.RemoveElementAt(iter);
+        invalidStaticRanges.AppendElement(mRanges.ExtractElementAt(i));
       } else {
-        ++iter;
+        ++i;
       }
     }
-    for (StyledRangeArray::const_iterator iter = mInvalidStaticRanges.begin();
-         iter != mInvalidStaticRanges.end();) {
+    for (auto iter = mInvalidStaticRanges.cbegin();
+         iter != mInvalidStaticRanges.cend();) {
       MOZ_ASSERT(iter->mRange->IsStaticRange());
       if (iter->mRange->AsStaticRange()->IsValid()) {
         mRanges.AppendElement(*iter);
@@ -1666,20 +1671,17 @@ void Selection::StyledRanges::ReorderRangesIfNecessary() {
     nsContentUtils::NodeIndexCache cache;
     bool rangeOrderHasChanged = false;
     RawRangeBoundary previousStartRef;
-    for (const StyledRange& range : mRanges) {
+    for (const auto& range : mRanges.Ranges()) {
       if (!previousStartRef.IsSet()) {
-        previousStartRef = range.mRange->StartRef().AsRaw();
+        previousStartRef = range->StartRef().AsRaw();
         continue;
       }
       // Calling ComparePoints here saves one call of
       // AbstractRange::StartOffset() per iteration (which is surprisingly
       // expensive).
       const Maybe<int32_t> compareResult =
-          StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()
-              ? nsContentUtils::ComparePoints<TreeKind::Flat>(
-                    range.mRange->StartRef(), previousStartRef, &cache)
-              : nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
-                    range.mRange->StartRef(), previousStartRef, &cache);
+          nsContentUtils::ComparePoints<TreeKind::Flat>(
+              range->StartRef(), previousStartRef, &cache);
       // If the nodes are in different subtrees, the Maybe is empty.
       // Since CompareToRangeStart pretends ranges to be ordered, this aligns
       // to that behavior.
@@ -1687,21 +1689,12 @@ void Selection::StyledRanges::ReorderRangesIfNecessary() {
         rangeOrderHasChanged = true;
         break;
       }
-      previousStartRef = range.mRange->StartRef().AsRaw();
+      previousStartRef = range->StartRef().AsRaw();
     }
     if (rangeOrderHasChanged) {
-      std::function<int32_t(const StyledRange&, const StyledRange&)> compare;
-      if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-        compare = [&cache](const StyledRange& a, const StyledRange& b) {
-          return CompareToRangeStart<TreeKind::Flat>(a.mRange->StartRef(),
-                                                     *b.mRange, &cache);
-        };
-      } else {
-        compare = [&cache](const StyledRange& a, const StyledRange& b) {
-          return CompareToRangeStart<TreeKind::ShadowIncludingDOM>(
-              a.mRange->StartRef(), *b.mRange, &cache);
-        };
-      }
+      const auto compare = [&cache](const auto& a, const auto& b) {
+        return CompareToRangeStart<TreeKind::Flat>(a->StartRef(), *b, &cache);
+      };
       mRanges.Sort(compare);
     }
     mDocumentGeneration = currentDocumentGeneration;
@@ -1735,23 +1728,13 @@ nsresult Selection::StyledRanges::GetIndicesForInterval(
 
   // Ranges that end before the given interval and begin after the given
   // interval can be discarded
-  size_t endsBeforeIndex = [this, &aEndNode, &aEndOffset]() {
-    if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-      return FindInsertionPoint(
-          &mRanges,
-          ConstRawRangeBoundary(aEndNode, aEndOffset,
-                                RangeBoundaryIsMutationObserved::No),
-          &CompareToRangeStart<TreeKind::Flat>);
-    }
-    return FindInsertionPoint(
-        &mRanges,
-        ConstRawRangeBoundary(aEndNode, aEndOffset,
-                              RangeBoundaryIsMutationObserved::No),
-        &CompareToRangeStart<TreeKind::ShadowIncludingDOM>);
-  }();
+  size_t endsBeforeIndex = FindInsertionPoint(
+      mRanges.Ranges(),
+      ConstRawRangeBoundary(aEndNode, aEndOffset, RangeBoundarySetBy::Offset),
+      &CompareToRangeStart<TreeKind::Flat>);
 
   if (endsBeforeIndex == 0) {
-    const AbstractRange* endRange = mRanges[endsBeforeIndex].mRange;
+    const AbstractRange* endRange = GetAbstractRangeAt(endsBeforeIndex);
 
     // If the interval is strictly before the range at index 0, we can optimize
     // by returning now - all ranges start after the given interval
@@ -1769,20 +1752,11 @@ nsresult Selection::StyledRanges::GetIndicesForInterval(
   }
   aEndIndex.emplace(endsBeforeIndex);
 
-  size_t beginsAfterIndex = [this, &aBeginNode, &aBeginOffset]() {
-    if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-      return FindInsertionPoint(
-          &mRanges,
-          ConstRawRangeBoundary(aBeginNode, aBeginOffset,
-                                RangeBoundaryIsMutationObserved::No),
-          &CompareToRangeEnd<TreeKind::Flat>);
-    }
-    return FindInsertionPoint(
-        &mRanges,
-        ConstRawRangeBoundary(aBeginNode, aBeginOffset,
-                              RangeBoundaryIsMutationObserved::No),
-        &CompareToRangeEnd<TreeKind::ShadowIncludingDOM>);
-  }();
+  size_t beginsAfterIndex =
+      FindInsertionPoint(mRanges.Ranges(),
+                         ConstRawRangeBoundary(aBeginNode, aBeginOffset,
+                                               RangeBoundarySetBy::Offset),
+                         &CompareToRangeEnd<TreeKind::Flat>);
 
   if (beginsAfterIndex == mRanges.Length()) {
     return NS_OK;  // optimization: all ranges are strictly before us
@@ -1800,7 +1774,7 @@ nsresult Selection::StyledRanges::GetIndicesForInterval(
     // order). For this final case, we need to increment endsBeforeIndex, until
     // one of the first two possibilities hold
     while (endsBeforeIndex < mRanges.Length()) {
-      const AbstractRange* endRange = mRanges[endsBeforeIndex].mRange;
+      const AbstractRange* endRange = GetAbstractRangeAt(endsBeforeIndex);
       if (!endRange->StartRef().Equals(aEndNode, aEndOffset)) {
         break;
       }
@@ -1818,10 +1792,10 @@ nsresult Selection::StyledRanges::GetIndicesForInterval(
     // order). For this final case, we only need to take action if both those
     // ranges exist, and we are pointing to the collapsed range - we need to
     // point to the adjacent range
-    const AbstractRange* beginRange = mRanges[beginsAfterIndex].mRange;
+    const AbstractRange* beginRange = GetAbstractRangeAt(beginsAfterIndex);
     if (beginsAfterIndex > 0 && beginRange->Collapsed() &&
         beginRange->EndRef().Equals(aBeginNode, aBeginOffset)) {
-      beginRange = mRanges[beginsAfterIndex - 1].mRange;
+      beginRange = GetAbstractRangeAt(beginsAfterIndex - 1);
       if (beginRange->EndRef().Equals(aBeginNode, aBeginOffset)) {
         beginsAfterIndex--;
       }
@@ -1831,7 +1805,7 @@ nsresult Selection::StyledRanges::GetIndicesForInterval(
     // need to take action is when the range at beginsAfterIndex ends on
     // the given interval's start point, but that range isn't collapsed (a
     // collapsed range should be included in the returned results).
-    const AbstractRange* beginRange = mRanges[beginsAfterIndex].mRange;
+    const AbstractRange* beginRange = GetAbstractRangeAt(beginsAfterIndex);
     if (beginRange->MayCrossShadowBoundaryEndRef().Equals(aBeginNode,
                                                           aBeginOffset) &&
         !beginRange->Collapsed()) {
@@ -1843,7 +1817,7 @@ nsresult Selection::StyledRanges::GetIndicesForInterval(
     // represents the point at the end of the interval - this range should be
     // included
     if (endsBeforeIndex < mRanges.Length()) {
-      const AbstractRange* endRange = mRanges[endsBeforeIndex].mRange;
+      const AbstractRange* endRange = GetAbstractRangeAt(endsBeforeIndex);
       if (endRange->MayCrossShadowBoundaryStartRef().Equals(aEndNode,
                                                             aEndOffset) &&
           endRange->Collapsed()) {
@@ -1905,37 +1879,13 @@ void Selection::SelectFramesOf(nsIContent* aContent, bool aSelected) const {
   }
 }
 
-nsresult Selection::SelectFramesOfInclusiveDescendantsOfContent(
-    PostContentIterator& aPostOrderIter, nsIContent* aContent,
-    bool aSelected) const {
-  // If aContent doesn't have children, we should avoid to use the content
-  // iterator for performance reason.
-  if (!aContent->HasChildren()) {
-    SelectFramesOf(aContent, aSelected);
-    return NS_OK;
-  }
-
-  if (NS_WARN_IF(NS_FAILED(aPostOrderIter.Init(aContent)))) {
-    return NS_ERROR_FAILURE;
-  }
-
-  for (; !aPostOrderIter.IsDone(); aPostOrderIter.Next()) {
-    nsINode* node = aPostOrderIter.GetCurrentNode();
-    MOZ_ASSERT(node);
-    nsIContent* innercontent = node->IsContent() ? node->AsContent() : nullptr;
-    SelectFramesOf(innercontent, aSelected);
-  }
-
-  return NS_OK;
-}
-
 void Selection::SelectFramesInAllRanges(nsPresContext* aPresContext) {
   // this method is currently only called in a user-initiated context.
   // therefore it is safe to assume that we are not in a Highlight selection
   // and we only have to deal with nsRanges (no StaticRanges).
   MOZ_ASSERT(mSelectionType != SelectionType::eHighlight);
   for (size_t i = 0; i < mStyledRanges.Length(); ++i) {
-    nsRange* range = mStyledRanges.mRanges[i].mRange->AsDynamicRange();
+    nsRange* range = mStyledRanges.GetAbstractRangeAt(i)->AsDynamicRange();
     MOZ_ASSERT(range->IsInAnySelection());
     SelectFrames(aPresContext, *range, range->IsInAnySelection());
   }
@@ -2051,17 +2001,11 @@ nsresult Selection::SelectFrames(nsPresContext* aPresContext,
       subtreeIter.GetCurrentNode() == startContent) {
     subtreeIter.Next();  // first content has already been handled.
   }
-  PostContentIterator postOrderIter;
   for (; !subtreeIter.IsDone(); subtreeIter.Next()) {
     MOZ_DIAGNOSTIC_ASSERT(subtreeIter.GetCurrentNode());
     if (nsIContent* const content =
             nsIContent::FromNodeOrNull(subtreeIter.GetCurrentNode())) {
-      if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-        SelectFramesOfFlattenedTreeOfContent(content, aSelect);
-      } else {
-        SelectFramesOfInclusiveDescendantsOfContent(postOrderIter, content,
-                                                    aSelect);
-      }
+      SelectFramesOfFlattenedTreeOfContent(content, aSelect);
     }
   }
 
@@ -2083,7 +2027,6 @@ nsresult Selection::SelectFrames(nsPresContext* aPresContext,
 void Selection::SelectFramesOfFlattenedTreeOfContent(nsIContent* aContent,
                                                      bool aSelected) const {
   MOZ_ASSERT(aContent);
-  MOZ_ASSERT(StaticPrefs::dom_shadowdom_selection_across_boundary_enabled());
   TreeIterator<FlattenedChildIterator> iter(*aContent);
   for (; iter.GetCurrent(); iter.GetNext()) {
     SelectFramesOf(iter.GetCurrent(), aSelected);
@@ -2140,9 +2083,10 @@ UniquePtr<SelectionDetails> Selection::LookUpSelection(
       newHead->mEnd = AssertedCast<int32_t>(aContentLength);
       newHead->mSelectionType = aSelectionType;
       newHead->mHighlightData = mHighlightData;
-      StyledRange* rd = mStyledRanges.FindRangeData(GetAbstractRangeAt(0));
-      if (rd) {
-        newHead->mTextRangeStyle = rd->mTextRangeStyle;
+      if (const TextRangeStyle* style =
+              mStyledRanges.GetNonDefaultTextRangeStyle(
+                  GetAbstractRangeAt(0))) {
+        newHead->mTextRangeStyle = *style;
       }
       auto detailsHead = std::move(newHead);
 
@@ -2219,9 +2163,9 @@ UniquePtr<SelectionDetails> Selection::LookUpSelection(
     newHead->mEnd = AssertedCast<int32_t>(*end);
     newHead->mSelectionType = aSelectionType;
     newHead->mHighlightData = mHighlightData;
-    StyledRange* rd = mStyledRanges.FindRangeData(range);
-    if (rd) {
-      newHead->mTextRangeStyle = rd->mTextRangeStyle;
+    if (const TextRangeStyle* style =
+            mStyledRanges.GetNonDefaultTextRangeStyle(range)) {
+      newHead->mTextRangeStyle = *style;
     }
     detailsHead = std::move(newHead);
   }
@@ -2237,9 +2181,9 @@ Selection::Repaint(nsPresContext* aPresContext) {
   int32_t i;
 
   for (i = 0; i < arrCount; i++) {
-    MOZ_ASSERT(mStyledRanges.mRanges[i].mRange);
+    MOZ_ASSERT(mStyledRanges.GetAbstractRangeAt(i));
     nsresult rv =
-        SelectFrames(aPresContext, *mStyledRanges.mRanges[i].mRange, true);
+        SelectFrames(aPresContext, *mStyledRanges.GetAbstractRangeAt(i), true);
 
     if (NS_FAILED(rv)) {
       return rv;
@@ -2301,7 +2245,7 @@ Element* Selection::GetAncestorLimiter() const {
 
 void Selection::SetAncestorLimiter(Element* aLimiter) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aLimiter", aLimiter);
+    LogSelectionAPI(this, __func__, "aLimiter", aLimiter);
     LogStackForSelectionAPI();
   }
 
@@ -2314,17 +2258,16 @@ void Selection::SetAncestorLimiter(Element* aLimiter) {
 }
 
 void Selection::StyledRanges::UnregisterSelection(IsUnlinking aIsUnlinking) {
-  uint32_t count = mRanges.Length();
-  for (uint32_t i = 0; i < count; ++i) {
-    mRanges[i].mRange->UnregisterSelection(mSelection, aIsUnlinking);
+  for (const auto& range : Ranges()) {
+    range->UnregisterSelection(mSelection, aIsUnlinking);
   }
 }
 
 void Selection::StyledRanges::Clear() {
 #ifdef ACCESSIBILITY
-  for (auto& range : mRanges) {
+  for (auto& range : Ranges()) {
     if (!a11y::SelectionManager::SelectionRangeChanged(mSelection.GetType(),
-                                                       *range.mRange)) {
+                                                       *range)) {
       break;
     }
   }
@@ -2333,28 +2276,20 @@ void Selection::StyledRanges::Clear() {
   mInvalidStaticRanges.Clear();
 }
 
-StyledRange* Selection::StyledRanges::FindRangeData(AbstractRange* aRange) {
-  NS_ENSURE_TRUE(aRange, nullptr);
-  for (uint32_t i = 0; i < mRanges.Length(); i++) {
-    if (mRanges[i].mRange == aRange) {
-      return &mRanges[i];
-    }
-  }
-  return nullptr;
+const TextRangeStyle* Selection::StyledRanges::GetNonDefaultTextRangeStyle(
+    const AbstractRange* aRange) {
+  return mRanges.GetTextRangeStyleIfNotDefault(aRange);
 }
 
-Selection::StyledRanges::StyledRangeArray::size_type
-Selection::StyledRanges::Length() const {
-  return mRanges.Length();
-}
+size_t Selection::StyledRanges::Length() const { return mRanges.Length(); }
 
 nsresult Selection::SetTextRangeStyle(nsRange* aRange,
                                       const TextRangeStyle& aTextRangeStyle) {
   NS_ENSURE_ARG_POINTER(aRange);
-  StyledRange* rd = mStyledRanges.FindRangeData(aRange);
-  if (rd) {
-    rd->mTextRangeStyle = aTextRangeStyle;
-  }
+  MOZ_ASSERT(
+      mStyledRanges.Ranges().IndexOf(aRange) != Span<AbstractRange>::npos,
+      "Range is not part of this Selection?");
+  mStyledRanges.mRanges.SetTextRangeStyle(aRange, aTextRangeStyle);
   return NS_OK;
 }
 
@@ -2410,8 +2345,8 @@ nsresult AutoScroller::DoAutoScroll(nsIFrame* aFrame, nsPoint aPoint) {
   bool didScroll;
   while (true) {
     didScroll = presShell->ScrollFrameIntoView(
-        aFrame, Some(nsRect(aPoint, nsSize())), ScrollAxis(), ScrollAxis(),
-        ScrollFlags::None);
+        aFrame, Some(nsRect(aPoint, nsSize())), AxisScrollParams(),
+        AxisScrollParams(), ScrollFlags::None);
     if (!weakFrame || !weakRootFrame) {
       return NS_OK;
     }
@@ -2453,7 +2388,7 @@ nsresult AutoScroller::DoAutoScroll(nsIFrame* aFrame, nsPoint aPoint) {
 
 void Selection::RemoveAllRanges(ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__);
+    LogSelectionAPI(this, __func__);
     LogStackForSelectionAPI();
   }
 
@@ -2509,6 +2444,8 @@ already_AddRefed<StaticRange> Selection::GetComposedRange(
 
   RefPtr<StaticRange> composedRange = StaticRange::Create(
       startNode, startOffset, endNode, endOffset, IgnoreErrors());
+  NS_WARNING(mozilla::ToString(composedRange->StartRef()).c_str());
+  NS_WARNING(mozilla::ToString(composedRange->EndRef()).c_str());
   return composedRange.forget();
 }
 
@@ -2517,14 +2454,13 @@ void Selection::GetComposedRanges(
         aShadowRootOrGetComposedRangesOptions,
     const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots,
     nsTArray<RefPtr<StaticRange>>& aComposedRanges) {
-  aComposedRanges.SetCapacity(mStyledRanges.mRanges.Length());
+  aComposedRanges.SetCapacity(mStyledRanges.Length());
 
   auto GetComposedRangesForAllRanges =
       [this, &aComposedRanges](
           const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots) {
-        for (const auto& range : this->mStyledRanges.mRanges) {
-          aComposedRanges.AppendElement(
-              GetComposedRange(range.mRange, aShadowRoots));
+        for (const auto& range : this->mStyledRanges.Ranges()) {
+          aComposedRanges.AppendElement(GetComposedRange(range, aShadowRoots));
         }
       };
 
@@ -2575,7 +2511,7 @@ void Selection::RemoveAllRangesInternal(ErrorResult& aRv,
 
 void Selection::AddRangeJS(nsRange& aRange, ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aRange", aRange);
+    LogSelectionAPI(this, __func__, "aRange", aRange);
     LogStackForSelectionAPI();
   }
 
@@ -2594,7 +2530,7 @@ void Selection::AddRangeJS(nsRange& aRange, ErrorResult& aRv) {
 void Selection::AddRangeAndSelectFramesAndNotifyListeners(nsRange& aRange,
                                                           ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aRange", aRange);
+    LogSelectionAPI(this, __func__, "aRange", aRange);
     LogStackForSelectionAPI();
   }
 
@@ -2718,7 +2654,7 @@ void Selection::AddHighlightRangeAndSelectFramesAndNotifyListeners(
 void Selection::RemoveRangeAndUnselectFramesAndNotifyListeners(
     AbstractRange& aRange, ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aRange", aRange);
+    LogSelectionAPI(this, __func__, "aRange", aRange);
     LogStackForSelectionAPI();
   }
 
@@ -2791,13 +2727,28 @@ void Selection::RemoveRangeAndUnselectFramesAndNotifyListeners(
   NotifySelectionListeners();
 }
 
+// static
+bool Selection::IsValidNodeAndOffsetForBoundary(const nsINode& aContainer,
+                                                uint32_t aOffset,
+                                                ErrorResult& aRv) {
+  if (MOZ_UNLIKELY(aContainer.NodeType() == nsINode::DOCUMENT_TYPE_NODE)) {
+    aRv.ThrowInvalidNodeTypeError(kNoDocumentTypeNodeError);
+    return false;
+  }
+  if (MOZ_UNLIKELY(aOffset > aContainer.Length())) {
+    aRv.ThrowIndexSizeError(kIndexSizeError);
+    return false;
+  }
+  return true;
+}
+
 /*
  * Collapse sets the whole selection to be one point.
  */
 void Selection::CollapseJS(nsINode* aContainer, uint32_t aOffset,
                            ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aContainer", aContainer, "aOffset",
+    LogSelectionAPI(this, __func__, "aContainer", aContainer, "aOffset",
                     aOffset);
     LogStackForSelectionAPI();
   }
@@ -2808,43 +2759,33 @@ void Selection::CollapseJS(nsINode* aContainer, uint32_t aOffset,
     RemoveAllRangesInternal(aRv);
     return;
   }
+  if (MOZ_UNLIKELY(
+          !IsValidNodeAndOffsetForBoundary(*aContainer, aOffset, aRv))) {
+    return;
+  }
   CollapseInternal(InLimiter::eNo, RawRangeBoundary(aContainer, aOffset), aRv);
 }
 
 void Selection::CollapseInLimiter(const RawRangeBoundary& aPoint,
                                   ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aPoint", aPoint);
+    LogSelectionAPI(this, __func__, "aPoint", aPoint);
     LogStackForSelectionAPI();
   }
-
+  if (!aPoint.IsSetAndValid()) {
+    aRv.Throw(NS_ERROR_INVALID_ARG);
+    return;
+  }
   CollapseInternal(InLimiter::eYes, aPoint, aRv);
 }
 
 void Selection::CollapseInternal(InLimiter aInLimiter,
                                  const RawRangeBoundary& aPoint,
                                  ErrorResult& aRv) {
+  MOZ_ASSERT(aPoint.IsSetAndValid());
+
   if (!mFrameSelection) {
     aRv.Throw(NS_ERROR_NOT_INITIALIZED);  // Can't do selection
-    return;
-  }
-
-  if (!aPoint.IsSet()) {
-    aRv.Throw(NS_ERROR_INVALID_ARG);
-    return;
-  }
-
-  if (aPoint.GetContainer()->NodeType() == nsINode::DOCUMENT_TYPE_NODE) {
-    aRv.ThrowInvalidNodeTypeError(kNoDocumentTypeNodeError);
-    return;
-  }
-
-  // RawRangeBoundary::IsSetAndValid() checks if the point actually refers
-  // a child of the container when IsSet() is true.  If its offset hasn't been
-  // computed yet, this just checks it with its mRef.  So, we can avoid
-  // computing offset here.
-  if (!aPoint.IsSetAndValid()) {
-    aRv.ThrowIndexSizeError("The offset is out of range.");
     return;
   }
 
@@ -2916,7 +2857,7 @@ void Selection::CollapseInternal(InLimiter aInLimiter,
  */
 void Selection::CollapseToStartJS(ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__);
+    LogSelectionAPI(this, __func__);
     LogStackForSelectionAPI();
   }
 
@@ -2927,7 +2868,7 @@ void Selection::CollapseToStartJS(ErrorResult& aRv) {
 
 void Selection::CollapseToStart(ErrorResult& aRv) {
   if (!mCalledByJS && NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__);
+    LogSelectionAPI(this, __func__);
     LogStackForSelectionAPI();
   }
 
@@ -2937,7 +2878,7 @@ void Selection::CollapseToStart(ErrorResult& aRv) {
   }
 
   // Get the first range
-  const AbstractRange* firstRange = mStyledRanges.mRanges[0].mRange;
+  const AbstractRange* firstRange = mStyledRanges.GetAbstractRangeAt(0);
   if (!firstRange) {
     aRv.Throw(NS_ERROR_FAILURE);
     return;
@@ -2952,8 +2893,11 @@ void Selection::CollapseToStart(ErrorResult& aRv) {
     aRv.Throw(NS_ERROR_FAILURE);
     return;
   }
-  CollapseInternal(InLimiter::eNo,
-                   RawRangeBoundary(container, firstRange->StartOffset()), aRv);
+  const uint32_t offset = firstRange->StartOffset();
+  if (MOZ_UNLIKELY(!IsValidNodeAndOffsetForBoundary(*container, offset, aRv))) {
+    return;
+  }
+  CollapseInternal(InLimiter::eNo, RawRangeBoundary(container, offset), aRv);
 }
 
 /*
@@ -2962,7 +2906,7 @@ void Selection::CollapseToStart(ErrorResult& aRv) {
  */
 void Selection::CollapseToEndJS(ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__);
+    LogSelectionAPI(this, __func__);
     LogStackForSelectionAPI();
   }
 
@@ -2973,7 +2917,7 @@ void Selection::CollapseToEndJS(ErrorResult& aRv) {
 
 void Selection::CollapseToEnd(ErrorResult& aRv) {
   if (!mCalledByJS && NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__);
+    LogSelectionAPI(this, __func__);
     LogStackForSelectionAPI();
   }
 
@@ -2984,7 +2928,7 @@ void Selection::CollapseToEnd(ErrorResult& aRv) {
   }
 
   // Get the last range
-  const AbstractRange* lastRange = mStyledRanges.mRanges[cnt - 1].mRange;
+  const AbstractRange* lastRange = mStyledRanges.GetAbstractRangeAt(cnt - 1);
   if (!lastRange) {
     aRv.Throw(NS_ERROR_FAILURE);
     return;
@@ -2999,8 +2943,11 @@ void Selection::CollapseToEnd(ErrorResult& aRv) {
     aRv.Throw(NS_ERROR_FAILURE);
     return;
   }
-  CollapseInternal(InLimiter::eNo,
-                   RawRangeBoundary(container, lastRange->EndOffset()), aRv);
+  const uint32_t offset = lastRange->EndOffset();
+  if (MOZ_UNLIKELY(!IsValidNodeAndOffsetForBoundary(*container, offset, aRv))) {
+    return;
+  }
+  CollapseInternal(InLimiter::eNo, RawRangeBoundary(container, offset), aRv);
 }
 
 void Selection::GetType(nsAString& aOutType) const {
@@ -3024,8 +2971,9 @@ nsRange* Selection::GetRangeAt(uint32_t aIndex, ErrorResult& aRv) {
 }
 
 AbstractRange* Selection::GetAbstractRangeAt(uint32_t aIndex) const {
-  StyledRange empty(nullptr);
-  return mStyledRanges.mRanges.SafeElementAt(aIndex, empty).mRange;
+  return aIndex < mStyledRanges.Length()
+             ? mStyledRanges.GetAbstractRangeAt(aIndex)
+             : nullptr;
 }
 
 // https://www.w3.org/TR/selection-api/#dom-selection-direction
@@ -3133,19 +3081,19 @@ void Selection::AdjustAnchorFocusForMultiRange(nsDirection aDirection) {
 void Selection::ExtendJS(nsINode& aContainer, uint32_t aOffset,
                          ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aContainer", &aContainer, "aOffset",
+    LogSelectionAPI(this, __func__, "aContainer", &aContainer, "aOffset",
                     aOffset);
     LogStackForSelectionAPI();
   }
 
   AutoRestore<bool> calledFromJSRestorer(mCalledByJS);
   mCalledByJS = true;
-  Extend(aContainer, aOffset, aRv);
+  ExtendInternal(aContainer, aOffset, aRv);
 }
 
 nsresult Selection::Extend(nsINode* aContainer, uint32_t aOffset) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aContainer", aContainer, "aOffset",
+    LogSelectionAPI(this, __func__, "aContainer", aContainer, "aOffset",
                     aOffset);
     LogStackForSelectionAPI();
   }
@@ -3155,12 +3103,12 @@ nsresult Selection::Extend(nsINode* aContainer, uint32_t aOffset) {
   }
 
   ErrorResult result;
-  Extend(*aContainer, aOffset, result);
+  ExtendInternal(*aContainer, aOffset, result);
   return result.StealNSResult();
 }
 
-void Selection::Extend(nsINode& aContainer, uint32_t aOffset,
-                       ErrorResult& aRv) {
+void Selection::ExtendInternal(nsINode& aContainer, uint32_t aOffset,
+                               ErrorResult& aRv) {
   /*
     Notes which might come in handy for extend:
 
@@ -3207,12 +3155,10 @@ void Selection::Extend(nsINode& aContainer, uint32_t aOffset,
   if (aContainer.GetFrameSelection() != mFrameSelection) {
     NS_ASSERTION(
         false,
-        nsFmtCString(
-            FMT_STRING("mFrameSelection is {} which is expected as "
-                       "aContainer.GetFrameSelection() ({})"),
-            mozilla::ToString(mFrameSelection).c_str(),
-            mozilla::ToString(RefPtr{aContainer.GetFrameSelection()}).c_str())
-            .get());
+        fmt::format("mFrameSelection is {} which is expected as "
+                    "aContainer.GetFrameSelection() ({})",
+                    mFrameSelection, RefPtr{aContainer.GetFrameSelection()})
+            .c_str());
     aRv.Throw(NS_ERROR_FAILURE);
     return;
   }
@@ -3242,12 +3188,8 @@ void Selection::Extend(nsINode& aContainer, uint32_t aOffset,
 
   auto ComparePoints = [](const nsINode* aNode1, const uint32_t aOffset1,
                           const nsINode* aNode2, const uint32_t aOffset2) {
-    if (StaticPrefs::dom_shadowdom_selection_across_boundary_enabled()) {
-      return nsContentUtils::ComparePointsWithIndices<TreeKind::Flat>(
-          aNode1, aOffset1, aNode2, aOffset2);
-    }
-    return nsContentUtils::ComparePointsWithIndices<
-        TreeKind::ShadowIncludingDOM>(aNode1, aOffset1, aNode2, aOffset2);
+    return nsContentUtils::ComparePointsWithIndices<TreeKind::Flat>(
+        aNode1, aOffset1, aNode2, aOffset2);
   };
   const Maybe<int32_t> anchorOldFocusOrder =
       ComparePoints(anchorNode, anchorOffset, focusNode, focusOffset);
@@ -3503,7 +3445,7 @@ void Selection::Extend(nsINode& aContainer, uint32_t aOffset,
 
 void Selection::SelectAllChildrenJS(nsINode& aNode, ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aNode", &aNode);
+    LogSelectionAPI(this, __func__, "aNode", &aNode);
     LogStackForSelectionAPI();
   }
 
@@ -3520,7 +3462,7 @@ void Selection::SelectAllChildrenJS(nsINode& aNode, ErrorResult& aRv) {
 
 void Selection::SelectAllChildren(nsINode& aNode, ErrorResult& aRv) {
   if (!mCalledByJS && NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aNode", &aNode);
+    LogSelectionAPI(this, __func__, "aNode", &aNode);
     LogStackForSelectionAPI();
   }
 
@@ -3540,8 +3482,11 @@ void Selection::SelectAllChildren(nsINode& aNode, ErrorResult& aRv) {
 
   // Chrome moves focus when aNode is outside of active editing host.
   // So, we don't need to respect the limiter with this method.
-  SetStartAndEndInternal(InLimiter::eNo, RawRangeBoundary(&aNode, 0u),
-                         RawRangeBoundary(&aNode, aNode.GetChildCount()),
+  const RawRangeBoundary startOfNode = RawRangeBoundary::StartOfParent(aNode);
+  SetStartAndEndInternal(InLimiter::eNo, startOfNode,
+                         aNode.IsContainerNode()
+                             ? RawRangeBoundary::EndOfParent(aNode)
+                             : startOfNode,
                          eDirNext, aRv);
 }
 
@@ -3815,10 +3760,9 @@ Selection::ScrollSelectionIntoViewEvent::Run() {
   return NS_OK;
 }
 
-nsresult Selection::PostScrollSelectionIntoViewEvent(SelectionRegion aRegion,
-                                                     ScrollFlags aFlags,
-                                                     ScrollAxis aVertical,
-                                                     ScrollAxis aHorizontal) {
+nsresult Selection::PostScrollSelectionIntoViewEvent(
+    SelectionRegion aRegion, ScrollFlags aFlags, AxisScrollParams aVertical,
+    AxisScrollParams aHorizontal) {
   // If we've already posted an event, revoke it and place a new one at the
   // end of the queue to make sure that any new pending reflow events are
   // processed before we scroll. This will insure that we scroll to the
@@ -3836,7 +3780,8 @@ nsresult Selection::PostScrollSelectionIntoViewEvent(SelectionRegion aRegion,
 }
 
 nsresult Selection::ScrollIntoView(SelectionRegion aRegion,
-                                   ScrollAxis aVertical, ScrollAxis aHorizontal,
+                                   AxisScrollParams aVertical,
+                                   AxisScrollParams aHorizontal,
                                    ScrollFlags aScrollFlags,
                                    SelectionScrollMode aMode) {
   if (!mFrameSelection) {
@@ -3903,8 +3848,7 @@ void Selection::RemoveSelectionListener(
 
 Element* Selection::StyledRanges::GetCommonEditingHost() const {
   Element* editingHost = nullptr;
-  for (const StyledRange& rangeData : mRanges) {
-    const AbstractRange* range = rangeData.mRange;
+  for (const RefPtr<AbstractRange>& range : Ranges()) {
     MOZ_ASSERT(range);
     nsINode* commonAncestorNode = range->GetClosestCommonInclusiveAncestor();
     if (!commonAncestorNode || !commonAncestorNode->IsContent()) {
@@ -3993,8 +3937,9 @@ void Selection::NotifySelectionListeners() {
     return;  // nothing to do
   }
 
-  MOZ_LOG(sSelectionLog, LogLevel::Debug,
-          ("%s: selection=%p", __FUNCTION__, this));
+  MOZ_LOG_FMT(sSelectionLog, LogLevel::Debug, "{}: selection={}", __func__,
+              static_cast<void*>(this));
+  SelectionChangeGuard::DidChange();
 
   mStyledRanges.mRangesMightHaveChanged = true;
 
@@ -4035,6 +3980,11 @@ void Selection::NotifySelectionListeners() {
   if (PresShell* presShell = GetPresShell()) {
     doc = presShell->GetDocument();
     presShell->ScheduleContentRelevancyUpdate(ContentRelevancyReason::Selected);
+    if (mSelectionType == SelectionType::eNormal && RangeCount() && doc) {
+      // Focus navigation should start from the new selection, instead
+      // of the last focused element.
+      doc->SetFocusNavigationStartingPoint(nullptr);
+    }
   }
 
   RefPtr<nsFrameSelection> frameSelection = mFrameSelection;
@@ -4105,7 +4055,7 @@ bool Selection::IsBlockingSelectionChangeEvents() const {
 
 void Selection::DeleteFromDocument(ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__);
+    LogSelectionAPI(this, __func__);
     LogStackForSelectionAPI();
   }
 
@@ -4119,14 +4069,11 @@ void Selection::DeleteFromDocument(ErrorResult& aRv) {
   }
 
   // nsRange::DeleteContents() may run script, let's store all ranges first.
-  AutoTArray<RefPtr<nsRange>, 1> ranges;
-  MOZ_ASSERT(RangeCount() == mStyledRanges.mRanges.Length());
-  ranges.SetCapacity(RangeCount());
-  for (uint32_t index : IntegerRange(RangeCount())) {
-    ranges.AppendElement(mStyledRanges.mRanges[index].mRange->AsDynamicRange());
-  }
+  nsTArray<RefPtr<AbstractRange>> ranges{mStyledRanges.Ranges()};
   for (const auto& range : ranges) {
-    MOZ_KnownLive(range)->DeleteContents(aRv);
+    // This runs only for normal selections, therefore all ranges are guaranteed
+    // to be dynamic.
+    MOZ_KnownLive(range)->AsDynamicRange()->DeleteContents(aRv);
     if (aRv.Failed()) {
       return;
     }
@@ -4149,8 +4096,8 @@ void Selection::DeleteFromDocument(ErrorResult& aRv) {
 void Selection::Modify(const nsAString& aAlter, const nsAString& aDirection,
                        const nsAString& aGranularity) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aAlter", aAlter, "aDirection",
-                    aDirection, "aGranularity", aGranularity);
+    LogSelectionAPI(this, __func__, "aAlter", aAlter, "aDirection", aDirection,
+                    "aGranularity", aGranularity);
     LogStackForSelectionAPI();
   }
 
@@ -4208,7 +4155,7 @@ void Selection::Modify(const nsAString& aAlter, const nsAString& aDirection,
       AutoTArray<nsString, 1> params;
       params.AppendElement(aGranularity);
       nsContentUtils::ReportToConsole(nsIScriptError::warningFlag, "DOM"_ns,
-                                      document, nsContentUtils::eDOM_PROPERTIES,
+                                      document, PropertiesFile::DOM_PROPERTIES,
                                       "SelectionModifyGranualirtyUnsupported",
                                       params);
     }
@@ -4278,15 +4225,23 @@ void Selection::SetBaseAndExtentJS(nsINode& aAnchorNode, uint32_t aAnchorOffset,
                                    nsINode& aFocusNode, uint32_t aFocusOffset,
                                    ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aAnchorNode", aAnchorNode,
-                    "aAnchorOffset", aAnchorOffset, "aFocusNode", aFocusNode,
-                    "aFocusOffset", aFocusOffset);
+    LogSelectionAPI(this, __func__, "aAnchorNode", aAnchorNode, "aAnchorOffset",
+                    aAnchorOffset, "aFocusNode", aFocusNode, "aFocusOffset",
+                    aFocusOffset);
     LogStackForSelectionAPI();
+  }
+
+  if (MOZ_UNLIKELY(
+          !IsValidNodeAndOffsetForBoundary(aAnchorNode, aAnchorOffset, aRv) ||
+          !IsValidNodeAndOffsetForBoundary(aFocusNode, aFocusOffset, aRv))) {
+    return;
   }
 
   AutoRestore<bool> calledFromJSRestorer(mCalledByJS);
   mCalledByJS = true;
-  SetBaseAndExtent(aAnchorNode, aAnchorOffset, aFocusNode, aFocusOffset, aRv);
+  SetBaseAndExtentInternal(InLimiter::eNo,
+                           RawRangeBoundary(&aAnchorNode, aAnchorOffset),
+                           RawRangeBoundary(&aFocusNode, aFocusOffset), aRv);
   if (StaticPrefs::dom_selection_mimic_chrome_tostring_enabled() &&
       !aRv.Failed()) {
     if (auto* presShell = GetPresShell()) {
@@ -4298,28 +4253,30 @@ void Selection::SetBaseAndExtentJS(nsINode& aAnchorNode, uint32_t aAnchorOffset,
 void Selection::SetBaseAndExtent(nsINode& aAnchorNode, uint32_t aAnchorOffset,
                                  nsINode& aFocusNode, uint32_t aFocusOffset,
                                  ErrorResult& aRv) {
-  if (aAnchorOffset > aAnchorNode.Length()) {
-    aRv.ThrowIndexSizeError(nsPrintfCString(
-        "The anchor offset value %u is out of range", aAnchorOffset));
-    return;
-  }
-  if (aFocusOffset > aFocusNode.Length()) {
-    aRv.ThrowIndexSizeError(nsPrintfCString(
-        "The focus offset value %u is out of range", aFocusOffset));
+  if (MOZ_UNLIKELY(
+          !IsValidNodeAndOffsetForBoundary(aAnchorNode, aAnchorOffset, aRv) ||
+          !IsValidNodeAndOffsetForBoundary(aFocusNode, aFocusOffset, aRv))) {
     return;
   }
 
-  SetBaseAndExtent(RawRangeBoundary{&aAnchorNode, aAnchorOffset},
-                   RawRangeBoundary{&aFocusNode, aFocusOffset}, aRv);
+  SetBaseAndExtentInternal(InLimiter::eNo,
+                           RawRangeBoundary(&aAnchorNode, aAnchorOffset),
+                           RawRangeBoundary(&aFocusNode, aFocusOffset), aRv);
 }
 
 void Selection::SetBaseAndExtent(const RawRangeBoundary& aAnchorRef,
                                  const RawRangeBoundary& aFocusRef,
                                  ErrorResult& aRv) {
   if (!mCalledByJS && NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aAnchorRef", aAnchorRef, "aFocusRef",
+    LogSelectionAPI(this, __func__, "aAnchorRef", aAnchorRef, "aFocusRef",
                     aFocusRef);
     LogStackForSelectionAPI();
+  }
+
+  if (NS_WARN_IF(!aAnchorRef.IsSetAndValid()) ||
+      NS_WARN_IF(!aFocusRef.IsSetAndValid())) {
+    aRv.Throw(NS_ERROR_INVALID_ARG);
+    return;
   }
 
   SetBaseAndExtentInternal(InLimiter::eNo, aAnchorRef, aFocusRef, aRv);
@@ -4329,9 +4286,15 @@ void Selection::SetBaseAndExtentInLimiter(const RawRangeBoundary& aAnchorRef,
                                           const RawRangeBoundary& aFocusRef,
                                           ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aAnchorRef", aAnchorRef, "aFocusRef",
+    LogSelectionAPI(this, __func__, "aAnchorRef", aAnchorRef, "aFocusRef",
                     aFocusRef);
     LogStackForSelectionAPI();
+  }
+
+  if (NS_WARN_IF(!aAnchorRef.IsSetAndValid()) ||
+      NS_WARN_IF(!aFocusRef.IsSetAndValid())) {
+    aRv.Throw(NS_ERROR_INVALID_ARG);
+    return;
   }
 
   SetBaseAndExtentInternal(InLimiter::eYes, aAnchorRef, aFocusRef, aRv);
@@ -4341,13 +4304,11 @@ void Selection::SetBaseAndExtentInternal(InLimiter aInLimiter,
                                          const RawRangeBoundary& aAnchorRef,
                                          const RawRangeBoundary& aFocusRef,
                                          ErrorResult& aRv) {
+  MOZ_ASSERT(aAnchorRef.IsSetAndValid());
+  MOZ_ASSERT(aFocusRef.IsSetAndValid());
+
   if (!mFrameSelection) {
     aRv.Throw(NS_ERROR_NOT_INITIALIZED);
-    return;
-  }
-
-  if (NS_WARN_IF(!aAnchorRef.IsSet()) || NS_WARN_IF(!aFocusRef.IsSet())) {
-    aRv.Throw(NS_ERROR_INVALID_ARG);
     return;
   }
 
@@ -4363,11 +4324,11 @@ void Selection::SetBaseAndExtentInternal(InLimiter aInLimiter,
   //     new nsRange instance?
   SelectionBatcher batch(this, __FUNCTION__);
   const Maybe<int32_t> order =
-      StaticPrefs::dom_shadowdom_selection_across_boundary_enabled() &&
-              !IsEditorSelection()
-          ? nsContentUtils::ComparePoints<TreeKind::Flat>(aAnchorRef, aFocusRef)
-          : nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
-                aAnchorRef, aFocusRef);
+      IsEditorSelection()
+          ? nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
+                aAnchorRef, aFocusRef)
+          : nsContentUtils::ComparePoints<TreeKind::Flat>(aAnchorRef,
+                                                          aFocusRef);
   if (order && (*order <= 0)) {
     SetStartAndEndInternal(aInLimiter, aAnchorRef, aFocusRef, eDirNext, aRv);
     return;
@@ -4382,9 +4343,14 @@ void Selection::SetStartAndEndInLimiter(const RawRangeBoundary& aStartRef,
                                         const RawRangeBoundary& aEndRef,
                                         ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aStartRef", aStartRef, "aEndRef",
-                    aEndRef);
+    LogSelectionAPI(this, __func__, "aStartRef", aStartRef, "aEndRef", aEndRef);
     LogStackForSelectionAPI();
+  }
+
+  if (NS_WARN_IF(!aStartRef.IsSetAndValid()) ||
+      NS_WARN_IF(!aEndRef.IsSetAndValid())) {
+    aRv.Throw(NS_ERROR_INVALID_ARG);
+    return;
   }
 
   SetStartAndEndInternal(InLimiter::eYes, aStartRef, aEndRef, eDirNext, aRv);
@@ -4395,7 +4361,7 @@ Result<Ok, nsresult> Selection::SetStartAndEndInLimiter(
     uint32_t aEndOffset, nsDirection aDirection, int16_t aReason) {
   MOZ_ASSERT(aDirection == eDirPrevious || aDirection == eDirNext);
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aStartContainer", aStartContainer,
+    LogSelectionAPI(this, __func__, "aStartContainer", aStartContainer,
                     "aStartOffset", aStartOffset, "aEndContainer",
                     aEndContainer, "aEndOffset", aEndOffset, "nsDirection",
                     aDirection, "aReason", aReason);
@@ -4407,6 +4373,13 @@ Result<Ok, nsresult> Selection::SetStartAndEndInLimiter(
   }
 
   ErrorResult error;
+  if (MOZ_UNLIKELY(
+          !IsValidNodeAndOffsetForBoundary(aStartContainer, aStartOffset,
+                                           error) ||
+          !IsValidNodeAndOffsetForBoundary(aEndContainer, aEndOffset, error))) {
+    return Err(error.StealNSResult());
+  }
+
   SetStartAndEndInternal(
       InLimiter::eYes, RawRangeBoundary(&aStartContainer, aStartOffset),
       RawRangeBoundary(&aEndContainer, aEndOffset), aDirection, error);
@@ -4418,9 +4391,14 @@ void Selection::SetStartAndEnd(const RawRangeBoundary& aStartRef,
                                const RawRangeBoundary& aEndRef,
                                ErrorResult& aRv) {
   if (NeedsToLogSelectionAPI(*this)) {
-    LogSelectionAPI(this, __FUNCTION__, "aStartRef", aStartRef, "aEndRef",
-                    aEndRef);
+    LogSelectionAPI(this, __func__, "aStartRef", aStartRef, "aEndRef", aEndRef);
     LogStackForSelectionAPI();
+  }
+
+  if (NS_WARN_IF(!aStartRef.IsSetAndValid()) ||
+      NS_WARN_IF(!aEndRef.IsSetAndValid())) {
+    aRv.Throw(NS_ERROR_INVALID_ARG);
+    return;
   }
 
   SetStartAndEndInternal(InLimiter::eNo, aStartRef, aEndRef, eDirNext, aRv);
@@ -4431,10 +4409,8 @@ void Selection::SetStartAndEndInternal(InLimiter aInLimiter,
                                        const RawRangeBoundary& aEndRef,
                                        nsDirection aDirection,
                                        ErrorResult& aRv) {
-  if (NS_WARN_IF(!aStartRef.IsSet()) || NS_WARN_IF(!aEndRef.IsSet())) {
-    aRv.Throw(NS_ERROR_INVALID_ARG);
-    return;
-  }
+  MOZ_ASSERT(aStartRef.IsSetAndValid());
+  MOZ_ASSERT(aEndRef.IsSetAndValid());
 
   // Don't fire "selectionchange" event until everything done.
   SelectionBatcher batch(this, __FUNCTION__);
@@ -4454,10 +4430,8 @@ void Selection::SetStartAndEndInternal(InLimiter aInLimiter,
 
   RefPtr<nsRange> newRange = nsRange::Create(
       aStartRef, aEndRef, aRv,
-      StaticPrefs::dom_shadowdom_selection_across_boundary_enabled() &&
-              aInLimiter == InLimiter::eNo
-          ? AllowRangeCrossShadowBoundary::Yes
-          : AllowRangeCrossShadowBoundary::No);
+      aInLimiter == InLimiter::eNo ? AllowRangeCrossShadowBoundary::Yes
+                                   : AllowRangeCrossShadowBoundary::No);
   if (aRv.Failed()) {
     return;
   }
@@ -4658,7 +4632,7 @@ AutoHideSelectionChanges::AutoHideSelectionChanges(
     const nsFrameSelection* aFrame)
     : AutoHideSelectionChanges(aFrame ? &aFrame->NormalSelection() : nullptr) {}
 
-bool Selection::HasSameRootOrSameComposedDoc(const nsINode& aNode) {
+bool Selection::HasSameRootOrSameComposedDoc(const nsINode& aNode) const {
   nsINode* root = aNode.SubtreeRoot();
   Document* doc = GetDocument();
   return doc == root || (root && doc == root->GetComposedDoc());

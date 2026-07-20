@@ -293,7 +293,7 @@ def show_taskgraph(options):
         # as best we can after we're done. In all known cases, using
         # branch or bookmark (which are both available on the VCS object)
         # as `branch` is preferable to a specific revision.
-        cur_ref = repo.branch or repo.head_ref[:12]
+        cur_ref = repo.branch or repo.head_rev[:12]
         cur_ref_file = cur_ref.replace("/", "_")
 
         diffdir = tempfile.mkdtemp()
@@ -323,13 +323,11 @@ def show_taskgraph(options):
     for param in parameters[:]:
         if isinstance(param, str) and os.path.isdir(param):
             parameters.remove(param)
-            parameters.extend(
-                [
-                    p.as_posix()
-                    for p in Path(param).iterdir()
-                    if p.suffix in (".yml", ".json")
-                ]
-            )
+            parameters.extend([
+                p.as_posix()
+                for p in Path(param).iterdir()
+                if p.suffix in (".yml", ".json")
+            ])
 
     logdir = None
     if len(parameters) > 1:
@@ -358,7 +356,7 @@ def show_taskgraph(options):
             ].endswith(("taskgraph", "mozbuild")):
                 del sys.modules[mod]
 
-        # Ensure gecko_taskgraph is ahead of taskcluster_taskgraph in sys.path.
+        # Ensure gecko_taskgraph is ahead of upstream Taskgraph in sys.path.
         # Without this, we may end up validating some things against the wrong
         # schema.
         import gecko_taskgraph  # noqa
@@ -371,7 +369,7 @@ def show_taskgraph(options):
         base_ref_file = base_ref.replace("/", "_")
         try:
             repo.update(base_ref)
-            base_ref = repo.head_ref[:12]
+            base_ref = repo.head_rev[:12]
             options["output_file"] = os.path.join(
                 diffdir, f"{options['graph_attr']}_{base_ref_file}"
             )
@@ -588,16 +586,23 @@ def image_digest(args):
 )
 @argument("--try-task-config-file", help="path to try task configuration file")
 @argument(
+    "--allow-parameter-override",
+    default=False,
+    action="store_true",
+    help="Allow user to override computed decision task parameters.",
+)
+@argument(
     "--no-verify",
     dest="verify",
     default=True,
     action="store_false",
     help="Skip graph verifications.",
 )
-def decision(options):
+def decision(options, parameters):
+
     from gecko_taskgraph.decision import taskgraph_decision
 
-    taskgraph_decision(options)
+    taskgraph_decision(options, parameters)
 
 
 @command("action-callback", description="Run action callback used by action tasks")

@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -7,7 +5,6 @@
 #ifndef IPC_GLUE_PROTOCOLMESSAGEUTILS_H
 #define IPC_GLUE_PROTOCOLMESSAGEUTILS_H
 
-#include <stdint.h>
 #include "base/string_util.h"
 #include "chrome/common/ipc_channel.h"
 #include "chrome/common/ipc_message_utils.h"
@@ -92,7 +89,8 @@ struct ParamTraits<mozilla::ipc::ManagedEndpoint<PFooSide>> {
 
   static bool Read(IPC::MessageReader* aReader, paramType* aResult) {
     return ParamTraits<mozilla::ipc::UntypedManagedEndpoint>::Read(aReader,
-                                                                   aResult);
+                                                                   aResult) &&
+           aResult->IsForProtocol(PFooSide::kProtocolId);
   }
 };
 

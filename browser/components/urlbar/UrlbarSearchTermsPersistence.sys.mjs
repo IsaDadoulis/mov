@@ -7,7 +7,11 @@ const lazy = {};
 import { UrlbarUtils } from "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs";
 
 ChromeUtils.defineESModuleGetters(lazy, {
+  BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
+  ConfigSearchEngine:
+    "moz-src:///toolkit/components/search/ConfigSearchEngine.sys.mjs",
   RemoteSettings: "resource://services-settings/remote-settings.sys.mjs",
+  SearchService: "moz-src:///toolkit/components/search/SearchService.sys.mjs",
 });
 
 /**
@@ -66,6 +70,11 @@ class _UrlbarSearchTermsPersistence {
       return;
     }
 
+    this.QueryInterface = ChromeUtils.generateQI([
+      "nsIObserver",
+      "nsISupportsWeakReference",
+    ]);
+
     this.#urlbarSearchTermsPersistenceSettings = lazy.RemoteSettings(
       URLBAR_PERSISTENCE_SETTINGS_KEY
     );
@@ -85,6 +94,8 @@ class _UrlbarSearchTermsPersistence {
 
     this.#originalProviderInfo = rawProviderInfo;
     this.#setSearchProviderInfo(rawProviderInfo);
+
+    Services.obs.addObserver(this, "urlbar-searchmodechanged", true);
 
     this.#initialized = true;
   }
@@ -108,7 +119,18 @@ class _UrlbarSearchTermsPersistence {
     this.#urlbarSearchTermsPersistenceSettings = null;
     this.#urlbarSearchTermsPersistenceSettingsSync = null;
 
+    Services.obs.removeObserver(this, "urlbar-searchmodechanged");
+
     this.#initialized = false;
+  }
+
+  observe(_subject, topic, _data) {
+    switch (topic) {
+      case "urlbar-searchmodechanged": {
+        this.onSearchModeChanged();
+        break;
+      }
+    }
   }
 
   getSearchProviderInfo() {
@@ -141,7 +163,7 @@ class _UrlbarSearchTermsPersistence {
    *   or the default engine hasn't been initialized.
    */
   getSearchTerm(uri) {
-    if (!Services.search.hasSuccessfullyInitialized || !uri?.spec) {
+    if (!lazy.SearchService.hasSuccessfullyInitialized || !uri?.spec) {
       return "";
     }
 
@@ -156,17 +178,17 @@ class _UrlbarSearchTermsPersistence {
     // understand changes to params.
     let provider = this.#getProviderInfoForURL(uri.spec);
     if (provider) {
-      let result = Services.search.parseSubmissionURL(uri.spec);
+      let result = lazy.SearchService.parseSubmissionURL(uri.spec);
       if (
-        !result.engine?.isConfigEngine ||
+        !(result.engine instanceof lazy.ConfigSearchEngine) ||
         !this.isDefaultPage(uri, provider)
       ) {
         return "";
       }
       searchTerm = result.terms;
     } else {
-      let result = Services.search.parseSubmissionURL(uri.spec);
-      if (!result.engine?.isConfigEngine) {
+      let result = lazy.SearchService.parseSubmissionURL(uri.spec);
+      if (!(result.engine instanceof lazy.ConfigSearchEngine)) {
         return "";
       }
       searchTerm = result.engine.searchTermFromResult(uri);
@@ -356,7 +378,8 @@ class _UrlbarSearchTermsPersistence {
     return false;
   }
 
-  onSearchModeChanged(window) {
+  onSearchModeChanged() {
+    let window = lazy.BrowserWindowTracker.getTopWindow();
     let urlbar = window.gURLBar;
     if (!urlbar) {
       return;
@@ -398,16 +421,16 @@ class _UrlbarSearchTermsPersistence {
    */
   #searchModeForUrl(url) {
     // If there's no default engine, no engines are available.
-    if (!Services.search.defaultEngine) {
+    if (!lazy.SearchService.defaultEngine) {
       return null;
     }
-    let result = Services.search.parseSubmissionURL(url);
-    if (!result.engine?.isConfigEngine) {
+    let result = lazy.SearchService.parseSubmissionURL(url);
+    if (!(result.engine instanceof lazy.ConfigSearchEngine)) {
       return null;
     }
     return {
       engineName: result.engine.name,
-      isDefaultEngine: result.engine === Services.search.defaultEngine,
+      isDefaultEngine: result.engine === lazy.SearchService.defaultEngine,
     };
   }
 

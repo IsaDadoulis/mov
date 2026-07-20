@@ -11,17 +11,18 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.fragment.compose.content
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
-import androidx.navigation.fragment.findNavController
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import kotlinx.coroutines.launch
-import mozilla.components.lib.state.ext.observeAsState
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.fragmentStore
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.storeProvider
-import org.mozilla.fenix.R
+import org.mozilla.fenix.components.ReviewPromptAttemptResult.Error
+import org.mozilla.fenix.components.ReviewPromptAttemptResult.NotDisplayed
+import org.mozilla.fenix.ext.openInNewTab
 import org.mozilla.fenix.ext.requireComponents
 import org.mozilla.fenix.reviewprompt.CustomReviewPromptAction.LeaveFeedbackButtonClicked
 import org.mozilla.fenix.reviewprompt.CustomReviewPromptAction.NegativePrePromptButtonClicked
@@ -31,7 +32,9 @@ import org.mozilla.fenix.reviewprompt.ui.CustomReviewPrompt
 import org.mozilla.fenix.theme.FirefoxTheme
 import com.google.android.material.R as materialR
 
-/** A bottom sheet fragment for displaying [CustomReviewPrompt]. */
+/**
+ * A bottom sheet fragment for displaying [CustomReviewPrompt].
+ */
 class CustomReviewPromptBottomSheetFragment : BottomSheetDialogFragment() {
     private val store by fragmentStore(CustomReviewPromptState.PrePrompt) {
         CustomReviewPromptStore(
@@ -57,7 +60,8 @@ class CustomReviewPromptBottomSheetFragment : BottomSheetDialogFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ) = content {
-        val state by store.observeAsState(CustomReviewPromptState.PrePrompt) { it }
+        val state by store.stateFlow
+            .collectAsState(initial = CustomReviewPromptState.PrePrompt)
 
         LaunchedEffect(Unit) {
             store.dispatch(CustomReviewPromptAction.Displayed)
@@ -85,18 +89,15 @@ class CustomReviewPromptBottomSheetFragment : BottomSheetDialogFragment() {
                     CustomReviewPromptNavigationEvent.OpenPlayStoreReviewPrompt -> {
                         val activity = activity ?: return@collect
                         with(requireComponents.playStoreReviewPromptController) {
-                            tryPromptReview(
-                                activity = activity,
-                                onNotDisplayed = { tryLaunchPlayStoreReview(activity) },
-                                onError = { tryLaunchPlayStoreReview(activity) },
-                            )
+                            val result = tryPromptReview(activity)
+                            when (result) {
+                                NotDisplayed, is Error -> tryLaunchPlayStoreReview(activity, ::openInNewTab)
+                                else -> {}
+                            }
                         }
                     }
 
-                    is CustomReviewPromptNavigationEvent.OpenNewTab -> {
-                        requireComponents.useCases.tabsUseCases.addTab(event.url)
-                        findNavController().navigate(R.id.browserFragment)
-                    }
+                    is CustomReviewPromptNavigationEvent.OpenInNewTab -> openInNewTab(event.url)
                 }
             }
         }

@@ -60,6 +60,7 @@ import org.mozilla.fenix.helpers.MatcherHelper.itemWithResId
 import org.mozilla.fenix.helpers.MatcherHelper.itemWithResIdContainingText
 import org.mozilla.fenix.helpers.NetworkConnectionStatusHelper.checkActiveNetworkState
 import org.mozilla.fenix.helpers.TestAssetHelper.waitingTime
+import org.mozilla.fenix.helpers.TestAssetHelper.waitingTimeLong
 import org.mozilla.fenix.helpers.TestAssetHelper.waitingTimeShort
 import org.mozilla.fenix.helpers.TestHelper.appContext
 import org.mozilla.fenix.helpers.TestHelper.mDevice
@@ -447,7 +448,7 @@ object AppAndSystemHelper {
             TAG,
             "isExternalAppBrowserActivityInCurrentTask: Trying to verify that the latest activity of the application is used for custom tabs or PWAs",
         )
-        return activityManager.appTasks[0].taskInfo.topActivity!!.className == ExternalAppBrowserActivity::class.java.name
+        return activityManager.appTasks[0].taskInfo?.topActivity?.className == ExternalAppBrowserActivity::class.java.name
     }
 
     /**
@@ -510,6 +511,15 @@ object AppAndSystemHelper {
         Log.i(TAG, "denyPermission: Clicked the negative camera system permission button.")
     }
 
+    fun denyPermissionAndDontAskAgainButton() {
+        Log.i(TAG, "denyPermissionAndDontAskAgainButton: Waiting $waitingTime ms for the negative camera system permission button to exist.")
+        itemWithResId("com.android.permissioncontroller:id/permission_deny_and_dont_ask_again_button").waitForExists(waitingTime)
+        Log.i(TAG, "denyPermissionAndDontAskAgainButton: Waited for $waitingTime ms for the negative camera system permission button to exist.")
+        Log.i(TAG, "denyPermissionAndDontAskAgainButton: Trying to click the negative camera system permission button.")
+        itemWithResId("com.android.permissioncontroller:id/permission_deny_and_dont_ask_again_button").click()
+        Log.i(TAG, "denyPermissionAndDontAskAgainButton: Clicked the negative camera system permission button.")
+    }
+
     fun verifySystemPhotoAndVideoPickerExists() {
         assertUIObjectExists(itemWithResId("com.google.android.providers.media.module:id/bottom_sheet"))
     }
@@ -521,9 +531,10 @@ object AppAndSystemHelper {
     }
 
     fun clickSystemHomeScreenShortcutAddButton() {
-        when (Build.VERSION.SDK_INT) {
-            in Build.VERSION_CODES.O..Build.VERSION_CODES.R -> clickAddAutomaticallyButton()
-            in Build.VERSION_CODES.S..Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> clickAddToHomeScreenButton()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            clickAddToHomeScreenButton()
+        } else {
+            clickAddAutomaticallyButton()
         }
     }
 
@@ -544,12 +555,16 @@ object AppAndSystemHelper {
     }
 
     fun clickAddToHomeScreenButton() {
-        Log.i(TAG, "clickAddToHomeScreenButton: Waiting for $waitingTime ms for the \"Add to home screen\" system dialog button to exist")
-        itemContainingText("Add to home screen").waitForExists(waitingTime)
-        Log.i(TAG, "clickAddToHomeScreenButton: Waited for $waitingTime ms for the \"Add to home screen\" system dialog button to exist")
+        Log.i(TAG, "clickAddToHomeScreenButton: Waiting for $waitingTimeLong ms for the \"Add to home screen\" system dialog button to appear")
+        val button = mDevice.wait(
+            Until.findObject(By.textContains("Add to home screen")),
+            waitingTimeLong,
+        ) ?: throw AssertionError(
+            "clickAddToHomeScreenButton: \"Add to home screen\" system dialog button did not appear after $waitingTimeLong ms",
+        )
         Log.i(TAG, "clickAddToHomeScreenButton: Trying to click the \"Add to home screen\" system dialog button and wait for $waitingTimeShort ms for a new window")
-        itemContainingText("Add to home screen").clickAndWaitForNewWindow(waitingTimeShort)
-        Log.i(TAG, "clickAddToHomeScreenButton: Clicked the \"Add to home screen\" system dialog button and wait for $waitingTimeShort ms for a new window")
+        button.clickAndWait(Until.newWindow(), waitingTimeShort)
+        Log.i(TAG, "clickAddToHomeScreenButton: Clicked the \"Add to home screen\" system dialog button")
     }
 
     fun isTestLab(): Boolean {
@@ -665,24 +680,46 @@ object AppAndSystemHelper {
         Log.i(TAG, "verifyKeyboardVisibility: Verified the keyboard is visible.")
     }
 
-    fun openAppFromExternalLink(url: String) {
-        val context = InstrumentationRegistry.getInstrumentation().getTargetContext()
-        val intent = Intent().apply {
-            action = Intent.ACTION_VIEW
-            data = url.toUri()
+    fun openAppFromExternalLink(
+        composeTestRule: AndroidComposeTestRule<HomeActivityIntentTestRule, HomeActivity>,
+        url: String,
+    ) {
+        val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
             `package` = TestHelper.packageName
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
+
         try {
-            Log.i(TAG, "openAppFromExternalLink: Trying to start the activity from an external intent.")
-            context.startActivity(intent)
-            Log.i(TAG, "openAppFromExternalLink: Activity started from an external intent.")
-        } catch (ex: ActivityNotFoundException) {
-            Log.i(TAG, "openAppFromExternalLink: Exception caught. Trying to start the activity from a null intent.")
-            intent.setPackage(null)
-            context.startActivity(intent)
-            Log.i(TAG, "openAppFromExternalLink: Started the activity from a null intent.")
+            // Case 1: The app is already running and Compose has a host activity.
+            // Launch the external intent from the existing activity so the
+            // ComposeTestRule can properly track the Compose hierarchy.
+            Log.i(TAG, "openAppFromExternalLink: Host activity exists, launching external intent from activity.")
+            composeTestRule.activity.startActivity(intent)
+        } catch (e: IllegalStateException) {
+            // Case 2: The host activity was finished (cold start scenario).
+            // ComposeTestRule no longer has an activity, so we fall back to
+            // launching the intent from the instrumentation context.
+            Log.i(TAG, "openAppFromExternalLink: No host activity found. Launching external intent from instrumentation context.")
+
+            val context = InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+
+            try {
+                context.startActivity(intent)
+                Log.i(TAG, "openAppFromExternalLink: Activity started from instrumentation context.")
+            } catch (ex: ActivityNotFoundException) {
+                // Fallback in case the explicit package cannot handle the intent.
+                Log.i(TAG, "openAppFromExternalLink: ActivityNotFoundException caught. Retrying with null package.")
+                intent.`package` = null
+                context.startActivity(intent)
+                Log.i(TAG, "openAppFromExternalLink: Activity started with null package.")
+            }
         }
+
+        // Ensure Compose has fully settled before any UI assertions or robot actions.
+        composeTestRule.waitForIdle()
+        Log.i(TAG, "openAppFromExternalLink: Compose is idle and ready for assertions.")
     }
 
     /**
@@ -703,7 +740,7 @@ object AppAndSystemHelper {
      * Wrapper to launch the app using the launcher intent.
      */
     fun runWithLauncherIntent(
-        activityTestRule: AndroidComposeTestRule<HomeActivityIntentTestRule, HomeActivity>,
+        activityTestRule: HomeActivityIntentTestRule,
         testBlock: () -> Unit,
     ) {
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -711,7 +748,7 @@ object AppAndSystemHelper {
         }
 
         Log.i(TAG, "runWithLauncherIntent: Trying to launch the activity from an intent: $launcherIntent.")
-        activityTestRule.activityRule.withIntent(launcherIntent).launchActivity(launcherIntent)
+        activityTestRule.withIntent(launcherIntent).launchActivity(launcherIntent)
         Log.i(TAG, "runWithLauncherIntent: Launched the activity from an intent: $launcherIntent.")
         try {
             Log.i(TAG, "runWithLauncherIntent: Trying run the test block.")
@@ -738,11 +775,11 @@ object AppAndSystemHelper {
         if (allowToReadClipboard) {
             Log.i(TAG, "allowOrPreventSystemUIFromReadingTheClipboard: Trying to allow the System UI from reading the clipboard content")
             mDevice.executeShellCommand("appops set com.android.systemui READ_CLIPBOARD allow")
-            Log.i(TAG, "TestSetup: Successfully allowed the System UI from reading the clipboard content")
+            Log.i(TAG, "TestSetupRule: Successfully allowed the System UI from reading the clipboard content")
         } else {
             Log.i(TAG, "allowOrPreventSystemUIFromReadingTheClipboard: Trying to prevent the System UI from reading the clipboard content")
             mDevice.executeShellCommand("appops set com.android.systemui READ_CLIPBOARD deny")
-            Log.i(TAG, "TestSetup: Successfully prevented the System UI from reading the clipboard content")
+            Log.i(TAG, "TestSetupRule: Successfully prevented the System UI from reading the clipboard content")
         }
     }
 
@@ -782,5 +819,20 @@ object AppAndSystemHelper {
 
     suspend fun disableDebugDrawer() = withContext(Dispatchers.IO) {
         DefaultDebugSettingsRepository(context = appContext, writeScope = this).setDebugDrawerEnabled(false)
+    }
+
+    fun setScreenOrientation(
+        composeTestRule: AndroidComposeTestRule<HomeActivityIntentTestRule, HomeActivity>,
+        orientation: Int,
+    ) {
+        Log.i(TAG, "setScreenOrientation: Setting orientation to $orientation.")
+        composeTestRule.activity.requestedOrientation = orientation
+        Log.i(TAG, "setScreenOrientation: Waiting for device to be idle for $waitingTime ms")
+        mDevice.waitForIdle(waitingTime)
+        Log.i(TAG, "setScreenOrientation: Waited for device to be idle for $waitingTime ms")
+        Log.i(TAG, "setScreenOrientation: Waiting for the compose test rule to be idle.")
+        composeTestRule.waitForIdle()
+        Log.i(TAG, "setScreenOrientation: Waited for the compose test rule to be idle.")
+        Log.i(TAG, "setScreenOrientation: Orientation set to $orientation.")
     }
 }

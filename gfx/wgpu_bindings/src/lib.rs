@@ -9,6 +9,7 @@ pub mod client;
 pub mod command;
 pub mod error;
 pub mod server;
+pub mod telemetry;
 
 pub use wgc::command::ffi::Command as CommandEncoderAction;
 
@@ -127,6 +128,8 @@ pub struct AdapterInformation<S> {
     backend: wgt::Backend,
     support_use_shared_texture_in_swap_chain: bool,
     transient_saves_memory: bool,
+    subgroup_min_size: u32,
+    subgroup_max_size: u32,
 }
 
 #[repr(C)]
@@ -139,6 +142,7 @@ pub struct TextureViewDescriptor<'a> {
     mip_level_count: Option<&'a u32>,
     base_array_layer: u32,
     array_layer_count: Option<&'a u32>,
+    usage: wgt::TextureUsages,
 }
 
 // Declare an ID type for referring to external texture sources, and allow
@@ -274,14 +278,19 @@ enum Message<'a> {
         Cow<'a, [id::TextureId]>,
         Cow<'a, [crate::ExternalTextureSourceId]>,
     ),
-    QueueOnSubmittedWorkDone(id::QueueId),
-
+    QueueOnSubmittedWorkDone {
+        device_id: id::DeviceId,
+        queue_id: id::QueueId,
+    },
     CreateSwapChain {
         device_id: id::DeviceId,
         queue_id: id::QueueId,
         width: i32,
         height: i32,
         format: SurfaceFormat,
+        texture_format: wgt::TextureFormat,
+        usage: wgt::TextureUsages,
+        view_formats: Vec<wgt::TextureFormat>,
         buffer_ids: [id::BufferId; MAX_SWAPCHAIN_BUFFER_COUNT],
         remote_texture_owner_id: RemoteTextureOwnerId,
         use_shared_texture_in_swap_chain: bool,
@@ -350,6 +359,7 @@ enum DeviceAction<'a> {
         id::BindGroupLayoutId,
         wgc::binding_model::BindGroupLayoutDescriptor<'a>,
     ),
+    CreateBindGroupLayoutError(id::BindGroupLayoutId, wgc::Label<'a>),
     RenderPipelineGetBindGroupLayout(id::RenderPipelineId, u32, id::BindGroupLayoutId),
     ComputePipelineGetBindGroupLayout(id::ComputePipelineId, u32, id::BindGroupLayoutId),
     CreatePipelineLayout(
@@ -475,5 +485,5 @@ impl<'a> TexelCopyBufferLayout<'a> {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SwapChainId(pub u64);

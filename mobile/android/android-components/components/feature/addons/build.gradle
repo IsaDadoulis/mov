@@ -4,6 +4,10 @@
 
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
+plugins {
+    alias(libs.plugins.dependency.analysis)
+}
+
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 apply plugin: 'kotlin-parcelize'
@@ -48,6 +52,7 @@ dependencies {
     implementation libs.androidx.appcompat
     implementation libs.androidx.cardview
     implementation libs.androidx.core.ktx
+    implementation libs.androidx.lifecycle.runtime
     implementation libs.androidx.recyclerview
     implementation libs.androidx.room.runtime
     implementation libs.google.material
@@ -63,6 +68,7 @@ dependencies {
     testImplementation libs.androidx.test.core
     testImplementation libs.androidx.test.junit
     testImplementation libs.androidx.work.testing
+    testImplementation libs.kotlin.test
     testImplementation libs.kotlinx.coroutines.test
     testImplementation libs.robolectric
 }

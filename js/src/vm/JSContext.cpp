@@ -1,6 +1,4 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*-
- * vim: set ts=8 sts=2 et sw=2 tw=80:
- * This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -19,14 +17,12 @@
 #include <string.h>
 #ifdef ANDROID
 #  include <android/log.h>
-#  include <fstream>
 #endif  // ANDROID
 #ifdef XP_WIN
 #  include <processthreadsapi.h>
 #endif  // XP_WIN
 
 #include "jsapi.h"  // JS_SetNativeStackQuota
-#include "jsexn.h"
 #include "jstypes.h"
 
 #include "builtin/RegExp.h"  // js::RegExpSearcherLastLimitSentinel
@@ -56,7 +52,9 @@
 #include "util/NativeStack.h"
 #include "util/Text.h"
 #include "util/WindowsWrapper.h"
-#include "vm/BytecodeUtil.h"  // JSDVG_IGNORE_STACK
+#include "js/friend/DumpFunctions.h"  // for stack trace utilities
+#include "js/Printer.h"               // for FixedBufferPrinter
+#include "vm/BytecodeUtil.h"          // JSDVG_IGNORE_STACK
 #include "vm/ErrorObject.h"
 #include "vm/ErrorReporting.h"
 #include "vm/FrameIter.h"
@@ -68,6 +66,7 @@
 #include "vm/ToSource.h"    // js::ValueToSource
 
 #include "vm/Compartment-inl.h"
+#include "vm/JSObject-inl.h"
 #include "vm/Stack-inl.h"
 
 using namespace js;
@@ -278,6 +277,8 @@ void JSContext::onOutOfMemory() {
   runtime()->hadOutOfMemory = true;
   gc::AutoSuppressGC suppressGC(this);
 
+  requestInterrupt(js::InterruptReason::OOMStackTrace);
+
   /* Report the oom. */
   if (JS::OutOfMemoryCallback oomCallback = runtime()->oomCallback) {
     oomCallback(this, runtime()->oomCallbackData);
@@ -328,6 +329,8 @@ static void MaybeReportOverRecursedForDifferentialTesting() {
 }
 
 void JSContext::onOverRecursed() {
+  AutoSuppressAllocationMetadataBuilder suppressMetadata(this);
+
   // Try to construct an over-recursed error and then update the exception
   // status to `OverRecursed`. Creating the error can fail, so check there
   // is a reasonable looking exception pending before updating status.
@@ -384,7 +387,7 @@ void js::ReportAllocationOverflow(JSContext* cx) {
     return;
   }
 
-  cx->reportAllocationOverflow();
+  cx->reportAllocOverflow();
 }
 
 void js::ReportAllocationOverflow(FrontendContext* fc) {
@@ -514,7 +517,7 @@ static void PrintSingleError(FILE* file, JS::ConstUTF8CharsZ toStringResult,
 
   /* embedded newlines -- argh! */
   const char* ctmp;
-  while ((ctmp = strchr(message, '\n')) != 0) {
+  while ((ctmp = strchr(message, '\n')) != nullptr) {
     ctmp++;
     if (prefix) {
       fputs(prefix.get(), file);
@@ -735,7 +738,7 @@ void JSContext::recoverFromOutOfMemory() {
   }
 }
 
-void JSContext::reportAllocationOverflow() {
+void JSContext::reportAllocOverflow() {
   gc::AutoSuppressGC suppressGC(this);
   JS_ReportErrorNumberASCII(this, GetErrorMessage, nullptr,
                             JSMSG_ALLOC_OVERFLOW);
@@ -778,48 +781,35 @@ JSObject* InternalJobQueue::copyJobs(JSContext* cx) {
     return nullptr;
   }
 
-  if (JS::Prefs::use_js_microtask_queue()) {
-    auto& queues = cx->microTaskQueues;
-    auto addToArray = [&](auto& queue) -> bool {
-      for (const auto& e : queue) {
-        JS::JSMicroTask* task = JS::ToUnwrappedJSMicroTask(e);
-        if (task) {
-          // All any test cares about is the global of the job so let's do it.
-          RootedObject global(cx, JS::GetExecutionGlobalFromJSMicroTask(task));
-          if (!global) {
-            JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
-                                      JSMSG_DEAD_OBJECT);
-            return false;
-          }
-          if (!cx->compartment()->wrap(cx, &global)) {
-            return false;
-          }
-          if (!NewbornArrayPush(cx, jobs, ObjectValue(*global))) {
-            return false;
-          }
+  auto& queues = cx->microTaskQueues;
+  auto addToArray = [&](auto& queue) -> bool {
+    for (const auto& e : queue) {
+      JS::JSMicroTask* task = JS::ToUnwrappedJSMicroTask(e);
+      if (task) {
+        // All any test cares about is the global of the job so let's do it.
+        RootedObject global(cx, JS::GetExecutionGlobalFromJSMicroTask(task));
+        if (!global) {
+          JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                    JSMSG_DEAD_OBJECT);
+          return false;
+        }
+        if (!cx->compartment()->wrap(cx, &global)) {
+          return false;
+        }
+        if (!NewbornArrayPush(cx, jobs, ObjectValue(*global))) {
+          return false;
         }
       }
-
-      return true;
-    };
-
-    if (!addToArray(queues->debugMicroTaskQueue)) {
-      return nullptr;
     }
-    if (!addToArray(queues->microTaskQueue)) {
-      return nullptr;
-    }
-  } else {
-    for (const JSObject* unwrappedJob : queue.get()) {
-      RootedObject job(cx, const_cast<JSObject*>(unwrappedJob));
-      if (!cx->compartment()->wrap(cx, &job)) {
-        return nullptr;
-      }
 
-      if (!NewbornArrayPush(cx, jobs, ObjectValue(*job))) {
-        return nullptr;
-      }
-    }
+    return true;
+  };
+
+  if (!addToArray(queues->debugMicroTaskQueue)) {
+    return nullptr;
+  }
+  if (!addToArray(queues->microTaskQueue)) {
+    return nullptr;
   }
 
   return jobs;
@@ -854,23 +844,10 @@ bool InternalJobQueue::getHostDefinedGlobal(
 }
 
 bool InternalJobQueue::getHostDefinedData(
-    JSContext* cx, JS::MutableHandle<JSObject*> data) const {
-  data.set(nullptr);
-  return true;
-}
-
-bool InternalJobQueue::enqueuePromiseJob(JSContext* cx,
-                                         JS::HandleObject promise,
-                                         JS::HandleObject job,
-                                         JS::HandleObject allocationSite,
-                                         JS::HandleObject hostDefinedData) {
-  MOZ_ASSERT(job);
-  if (!queue.pushBack(job)) {
-    ReportOutOfMemory(cx);
-    return false;
-  }
-
-  JS::JobQueueMayNotBeEmpty(cx);
+    JSContext* cx, JS::MutableHandle<JSObject*> incumbentGlobal,
+    JS::MutableHandle<JSObject*> optionalHostDefinedData) const {
+  incumbentGlobal.set(nullptr);
+  optionalHostDefinedData.set(nullptr);
   return true;
 }
 
@@ -888,96 +865,49 @@ void InternalJobQueue::runJobs(JSContext* cx) {
     // so we simply ignore nested calls of drainJobQueue.
     draining_ = true;
 
-    if (JS::Prefs::use_js_microtask_queue()) {
-      // Execute jobs in a loop until we've reached the end of the queue.
-      JS::Rooted<JS::JSMicroTask*> job(cx);
-      JS::Rooted<JS::GenericMicroTask> dequeueJob(cx);
-      while (JS::HasAnyMicroTasks(cx)) {
-        MOZ_ASSERT(queue.empty());
-        // A previous job might have set this flag. E.g., the js shell
-        // sets it if the `quit` builtin function is called.
-        if (interrupted_) {
-          break;
-        }
-
-        cx->runtime()->offThreadPromiseState.ref().internalDrain(cx);
-
-        dequeueJob = JS::DequeueNextMicroTask(cx);
-        MOZ_ASSERT(!dequeueJob.isNull());
-        job = JS::ToMaybeWrappedJSMicroTask(dequeueJob);
-        MOZ_ASSERT(job);
-
-        // If the next job is the last job in the job queue, allow
-        // skipping the standard job queuing behavior.
-        if (!JS::HasAnyMicroTasks(cx)) {
-          JS::JobQueueIsEmpty(cx);
-        }
-
-        if (!JS::GetExecutionGlobalFromJSMicroTask(job)) {
-          continue;
-        }
-        AutoRealm ar(cx, JS::GetExecutionGlobalFromJSMicroTask(job));
-        {
-          if (!JS::RunJSMicroTask(cx, job)) {
-            // Nothing we can do about uncatchable exceptions.
-            if (!cx->isExceptionPending()) {
-              continue;
-            }
-
-            // Always clear the exception, because
-            // PrepareScriptEnvironmentAndInvoke will assert that we don't have
-            // one.
-            RootedValue exn(cx);
-            bool success = cx->getPendingException(&exn);
-            cx->clearPendingException();
-            if (success) {
-              js::ReportExceptionClosure reportExn(exn);
-              PrepareScriptEnvironmentAndInvoke(cx, cx->global(), reportExn);
-            }
-          }
-        }
+    // Execute jobs in a loop until we've reached the end of the queue.
+    JS::Rooted<JS::JSMicroTask*> job(cx);
+    JS::Rooted<JS::GenericMicroTask> dequeueJob(cx);
+    while (JS::HasAnyMicroTasks(cx)) {
+      // A previous job might have set this flag. E.g., the js shell
+      // sets it if the `quit` builtin function is called.
+      if (interrupted_) {
+        break;
       }
-    } else {
-      RootedObject job(cx);
-      JS::HandleValueArray args(JS::HandleValueArray::empty());
-      RootedValue rval(cx);
-      // Execute jobs in a loop until we've reached the end of the queue.
-      while (!queue.empty()) {
-        // A previous job might have set this flag. E.g., the js shell
-        // sets it if the `quit` builtin function is called.
-        if (interrupted_) {
-          break;
-        }
 
-        cx->runtime()->offThreadPromiseState.ref().internalDrain(cx);
+      cx->runtime()->offThreadPromiseState.ref().internalDrain(cx);
 
-        job = queue.front();
-        queue.popFront();
+      dequeueJob = JS::DequeueNextMicroTask(cx);
+      MOZ_ASSERT(!dequeueJob.isNull());
+      job = JS::ToMaybeWrappedJSMicroTask(dequeueJob);
+      MOZ_ASSERT(job);
 
-        // If the next job is the last job in the job queue, allow
-        // skipping the standard job queuing behavior.
-        if (queue.empty()) {
-          JS::JobQueueIsEmpty(cx);
-        }
+      // If the next job is the last job in the job queue, allow
+      // skipping the standard job queuing behavior.
+      if (!JS::HasAnyMicroTasks(cx)) {
+        JS::JobQueueIsEmpty(cx);
+      }
 
-        AutoRealm ar(cx, &job->as<JSFunction>());
-        {
-          if (!JS::Call(cx, UndefinedHandleValue, job, args, &rval)) {
-            // Nothing we can do about uncatchable exceptions.
-            if (!cx->isExceptionPending()) {
-              continue;
-            }
+      if (!JS::GetExecutionGlobalFromJSMicroTask(job)) {
+        continue;
+      }
+      AutoRealm ar(cx, JS::GetExecutionGlobalFromJSMicroTask(job));
+      {
+        if (!JS::RunJSMicroTask(cx, job)) {
+          // Nothing we can do about uncatchable exceptions.
+          if (!cx->isExceptionPending()) {
+            continue;
+          }
 
-            // Always clear the exception, because
-            // PrepareScriptEnvironmentAndInvoke will assert that we don't have
-            // one.
-            RootedValue exn(cx);
-            bool success = cx->getPendingException(&exn);
-            cx->clearPendingException();
-            if (success) {
-              js::ReportExceptionClosure reportExn(exn);
-              PrepareScriptEnvironmentAndInvoke(cx, cx->global(), reportExn);
-            }
+          // Always clear the exception, because
+          // PrepareScriptEnvironmentAndInvoke will assert that we don't have
+          // one.
+          RootedValue exn(cx);
+          bool success = cx->getPendingException(&exn);
+          cx->clearPendingException();
+          if (success) {
+            js::ReportExceptionClosure reportExn(exn);
+            PrepareScriptEnvironmentAndInvoke(cx, cx->global(), reportExn);
           }
         }
       }
@@ -989,12 +919,8 @@ void InternalJobQueue::runJobs(JSContext* cx) {
       break;
     }
 
-    if (JS::Prefs::use_js_microtask_queue()) {
-      // MG:XXX: Should use public API here.
-      cx->microTaskQueues->clear();
-    } else {
-      queue.clear();
-    }
+    // MG:XXX: Should use public API here.
+    cx->microTaskQueues->clear();
 
     // It's possible a job added a new off-thread promise task.
     if (!cx->runtime()->offThreadPromiseState.ref().internalHasPending()) {
@@ -1003,59 +929,34 @@ void InternalJobQueue::runJobs(JSContext* cx) {
   }
 }
 
-bool InternalJobQueue::empty() const { return queue.empty(); }
-
-JSObject* InternalJobQueue::maybeFront() const {
-  if (queue.empty()) {
-    return nullptr;
-  }
-
-  return queue.get().front();
-}
-
 class js::InternalJobQueue::SavedQueue : public JobQueue::SavedJobQueue {
  public:
-  SavedQueue(JSContext* cx, Queue&& saved, MicroTaskQueueSet&& queueSet,
-             bool draining)
-      : cx(cx),
-        saved(cx, std::move(saved)),
-        savedQueues(cx, std::move(queueSet)),
-        draining_(draining) {
+  SavedQueue(JSContext* cx, MicroTaskQueueSet&& queueSet, bool draining)
+      : cx(cx), savedQueues(cx, std::move(queueSet)), draining_(draining) {
     MOZ_ASSERT(cx->internalJobQueue.ref());
-    if (JS::Prefs::use_js_microtask_queue()) {
-      MOZ_ASSERT(saved.empty());
-    } else {
-      MOZ_ASSERT(queueSet.empty());
-    }
   }
 
   ~SavedQueue() {
     MOZ_ASSERT(cx->internalJobQueue.ref());
-    cx->internalJobQueue->queue = std::move(saved.get());
     cx->internalJobQueue->draining_ = draining_;
     *cx->microTaskQueues.get() = std::move(savedQueues.get());
   }
 
  private:
   JSContext* cx;
-  PersistentRooted<Queue> saved;
   PersistentRooted<MicroTaskQueueSet> savedQueues;
   bool draining_;
 };
 
 js::UniquePtr<JS::JobQueue::SavedJobQueue> InternalJobQueue::saveJobQueue(
     JSContext* cx) {
-  auto saved = js::MakeUnique<SavedQueue>(
-      cx, std::move(queue.get()), std::move(*cx->microTaskQueues), draining_);
+  auto saved = js::MakeUnique<SavedQueue>(cx, std::move(*cx->microTaskQueues),
+                                          draining_);
   if (!saved) {
-    // When MakeUnique's allocation fails, the SavedQueue constructor is never
-    // called, so this->queue is still initialized. (The move doesn't occur
-    // until the constructor gets called.)
     ReportOutOfMemory(cx);
     return nullptr;
   }
 
-  queue = Queue(SystemAllocPolicy());
   draining_ = false;
   return saved;
 }
@@ -1094,6 +995,18 @@ JS::GenericMicroTask js::MicroTaskQueueSet::popFront() {
     JS::Value p = microTaskQueue.front();
     microTaskQueue.popFront();
     return p;
+  }
+
+  return JS::NullValue();
+}
+
+JS::GenericMicroTask js::MicroTaskQueueSet::peekFront() {
+  JS_LOG(mtq, Info, "JS Peek Queue");
+  if (!debugMicroTaskQueue.empty()) {
+    return debugMicroTaskQueue.front();
+  }
+  if (!microTaskQueue.empty()) {
+    return microTaskQueue.front();
   }
 
   return JS::NullValue();
@@ -1147,6 +1060,10 @@ JS_PUBLIC_API JS::GenericMicroTask JS::DequeueNextMicroTask(JSContext* cx) {
 JS_PUBLIC_API JS::GenericMicroTask JS::DequeueNextDebuggerMicroTask(
     JSContext* cx) {
   return cx->microTaskQueues->popDebugFront();
+}
+
+JS_PUBLIC_API JS::GenericMicroTask JS::PeekNextMicroTask(JSContext* cx) {
+  return cx->microTaskQueues->peekFront();
 }
 
 JS_PUBLIC_API bool JS::HasAnyMicroTasks(JSContext* cx) {
@@ -1288,13 +1205,23 @@ JSContext::JSContext(JSRuntime* runtime, const JS::ContextOptions& options)
       jobQueue(this, nullptr),
       internalJobQueue(this),
       canSkipEnqueuingJobs(this, false),
+      asyncResumeDepth(this, 0),
       promiseRejectionTrackerCallback(this, nullptr),
       promiseRejectionTrackerCallbackData(this, nullptr),
+      oomStackTraceBuffer_(this, nullptr),
+      oomStackTraceBufferValid_(this, false),
       bypassCSPForDebugger(this, false),
+      hasDebuggerForcedLexicalInit(this, false),
       insideExclusiveDebuggerOnEval(this, nullptr),
       microTaskQueues(this) {
   MOZ_ASSERT(static_cast<JS::RootingContext*>(this) ==
              JS::RootingContext::get(this));
+
+  if (JS::Prefs::experimental_capture_oom_stack_trace()) {
+    // Allocate pre-allocated buffer for OOM stack traces
+    oomStackTraceBuffer_ =
+        static_cast<char*>(js_calloc(OOMStackTraceBufferSize));
+  }
 }
 
 JSContext::~JSContext() {
@@ -1324,7 +1251,39 @@ JSContext::~JSContext() {
     irregexp::DestroyIsolate(isolate.ref());
   }
 
+  // Free the pre-allocated OOM stack trace buffer
+  if (oomStackTraceBuffer_) {
+    js_free(oomStackTraceBuffer_);
+  }
+
   TlsContext.set(nullptr);
+}
+
+void JSContext::unsetOOMStackTrace() { oomStackTraceBufferValid_ = false; }
+
+const char* JSContext::getOOMStackTrace() const {
+  if (!oomStackTraceBufferValid_ || !oomStackTraceBuffer_) {
+    return nullptr;
+  }
+  return oomStackTraceBuffer_;
+}
+
+bool JSContext::hasOOMStackTrace() const { return oomStackTraceBufferValid_; }
+
+void JSContext::captureOOMStackTrace() {
+  // Clear any existing stack trace
+  oomStackTraceBufferValid_ = false;
+
+  if (!oomStackTraceBuffer_) {
+    return;  // Buffer not available
+  }
+
+  // Write directly to pre-allocated buffer to avoid any memory allocation
+  FixedBufferPrinter fbp(oomStackTraceBuffer_, OOMStackTraceBufferSize);
+  js::DumpBacktrace(this, fbp);
+  MOZ_ASSERT(strlen(oomStackTraceBuffer_) < OOMStackTraceBufferSize);
+
+  oomStackTraceBufferValid_ = true;
 }
 
 void JSContext::setRuntime(JSRuntime* rt) {
@@ -1392,7 +1351,7 @@ void JSContext::setPendingException(HandleValue value,
   if (captureStack == ShouldCaptureStack::Always ||
       realm()->shouldCaptureStackForThrow()) {
     RootedObject stack(this);
-    if (!CaptureStack(this, &stack)) {
+    if (!CaptureStack(this, &stack, js::MAX_REPORTED_STACK_DEPTH)) {
       clearPendingException();
     }
     if (stack) {
@@ -1535,9 +1494,6 @@ void JSContext::trace(JSTracer* trc) {
   if (isolate) {
     irregexp::TraceIsolate(trc, isolate.ref());
   }
-#ifdef ENABLE_WASM_JSPI
-  wasm().trace(trc);
-#endif
 }
 
 JS::NativeStackLimit JSContext::stackLimitForJitCode(JS::StackKind kind) {
@@ -1546,6 +1502,10 @@ JS::NativeStackLimit JSContext::stackLimitForJitCode(JS::StackKind kind) {
 #else
   return stackLimit(kind);
 #endif
+}
+
+bool JSContext::stackContainsAddress(uintptr_t address, JS::StackKind kind) {
+  return address <= nativeStackBase() && address > stackLimit(kind);
 }
 
 void JSContext::resetJitStackLimit() {
@@ -1716,9 +1676,6 @@ AutoUnsafeCallWithABI::AutoUnsafeCallWithABI(UnsafeABIStrictness strictness)
       break;
     case UnsafeABIStrictness::AllowPendingExceptions:
       checkForPendingException_ = !JS_IsExceptionPending(cx_);
-      break;
-    case UnsafeABIStrictness::AllowThrownExceptions:
-      checkForPendingException_ = false;
       break;
   }
 

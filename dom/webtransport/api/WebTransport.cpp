@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -28,6 +26,7 @@
 #include "mozilla/ipc/PBackgroundChild.h"
 #include "nsIURL.h"
 #include "nsIWebTransportStream.h"
+#include "nsPIDOMWindowInlines.h"
 #include "nsUTF8Utils.h"
 
 using namespace mozilla::ipc;
@@ -264,6 +263,12 @@ void WebTransport::Init(const GlobalObject& aGlobal, const nsAString& aURL,
     return;
   }
 
+  // TODO: Fix the shared and service worker use cases
+  WorkerPrivate* workerPrivate = GetCurrentThreadWorkerPrivate();
+  mService = workerPrivate && (workerPrivate->IsSharedWorker() ||
+                               workerPrivate->IsServiceWorker())
+                 ? nullptr
+                 : net::WebTransportEventService::GetOrCreate();
   // XXX TODO
 
   // Step 15 Let transport be a newly constructed WebTransport object, with:
@@ -282,11 +287,17 @@ void WebTransport::Init(const GlobalObject& aGlobal, const nsAString& aURL,
     return;
   }
 
-  nsCOMPtr<nsIPrincipal> principal = mGlobal->PrincipalOrNull();
-  mozilla::Maybe<IPCClientInfo> ipcClientInfo;
+  if (mGlobal->GetClientInfo().isNothing()) {
+    aError.Throw(NS_ERROR_DOM_INVALID_STATE_ERR);
+    return;
+  }
+  IPCClientInfo ipcClientInfo = mGlobal->GetClientInfo().ref().ToIPC();
 
-  if (mGlobal->GetClientInfo().isSome()) {
-    ipcClientInfo = mozilla::Some(mGlobal->GetClientInfo().ref().ToIPC());
+  nsCOMPtr<nsIPrincipal> principal = mGlobal->PrincipalOrNull();
+
+  nsPIDOMWindowInner* window = mGlobal->GetAsInnerWindow();
+  if (window) {
+    mBrowsingContextID = window->GetBrowsingContext()->Id();
   }
   // Create a new IPC connection
   Endpoint<PWebTransportParent> parentEndpoint;
@@ -366,9 +377,9 @@ void WebTransport::Init(const GlobalObject& aGlobal, const nsAString& aURL,
   mChild = child;
   backgroundChild
       ->SendCreateWebTransportParent(
-          aURL, principal, ipcClientInfo, dedicated, requireUnreliable,
-          (uint32_t)congestionControl, std::move(aServerCertHashes),
-          std::move(parentEndpoint))
+          aURL, principal, mBrowsingContextID, ipcClientInfo, dedicated,
+          requireUnreliable, (uint32_t)congestionControl,
+          std::move(aServerCertHashes), std::move(parentEndpoint))
       ->Then(GetCurrentSerialEventTarget(), __func__,
              [self = RefPtr{this}](
                  PBackgroundChild::CreateWebTransportParentPromise::
@@ -414,6 +425,17 @@ void WebTransport::ResolveWaitingConnection(
   // Step 17.3: Set transport.[[Session]] to session.
   // Step 17.4: Set transport’s [[Reliability]] to "supports-unreliable".
   mReliability = aReliability;
+  if (NS_IsMainThread()) {
+    nsPIDOMWindowInner* innerWindow = GetParentObject()->GetAsInnerWindow();
+    if (innerWindow) {
+      mInnerWindowID = innerWindow->WindowID();
+    }
+  } else {
+    WorkerPrivate* workerPrivate = GetCurrentThreadWorkerPrivate();
+    if (workerPrivate->IsDedicatedWorker()) {
+      mInnerWindowID = workerPrivate->WindowID();
+    }
+  }
 
   mChild->SendGetMaxDatagramSize()->Then(
       GetCurrentSerialEventTarget(), __func__,
@@ -432,6 +454,21 @@ void WebTransport::ResolveWaitingConnection(
 
   // We can now release any queued datagrams
   mDatagrams->SetChild(mChild);
+
+  if (mInnerWindowID != 0) {
+    // Get the http chanel created for the web transport session;
+    mChild->SendGetHttpChannelID()->Then(
+        GetCurrentSerialEventTarget(), __func__,
+        [self = RefPtr{this}](uint64_t&& aHttpChannelId) {
+          MOZ_ASSERT(self->mService);
+          self->mHttpChannelID = aHttpChannelId;
+          self->mService->WebTransportSessionCreated(self->mInnerWindowID,
+                                                     aHttpChannelId);
+        },
+        [](const mozilla::ipc::ResponseRejectReason& aReason) {
+          LOG(("WebTransport fetching the channel information failed "));
+        });
+  }
 }
 
 void WebTransport::RejectWaitingConnection(nsresult aRv) {
@@ -838,6 +875,13 @@ void WebTransport::Cleanup(WebTransportError* aError,
   // Step 9: If closeInfo is given, then set transport.[[State]] to "closed".
   // Otherwise, set transport.[[State]] to "failed".
   mState = aCloseInfo ? WebTransportState::CLOSED : WebTransportState::FAILED;
+
+  // Notify all the listeners of the closed session
+  if (aCloseInfo && mInnerWindowID != 0) {
+    mService->WebTransportSessionClosed(
+        mInnerWindowID, mHttpChannelID, aCloseInfo->mCloseCode,
+        NS_ConvertUTF8toUTF16(aCloseInfo->mReason));
+  }
 
   // Step 10: For each sendStream in sendStreams, error sendStream with error.
   AutoJSAPI jsapi;

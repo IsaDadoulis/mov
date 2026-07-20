@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -30,9 +28,13 @@ using media::TimeUnit;
 
 extern LazyLogModule gMediaDecoderLog;
 
-#define LOG_DS(type, fmt, ...)    \
-  MOZ_LOG(gMediaDecoderLog, type, \
-          ("DecodedStream=%p " fmt, this, ##__VA_ARGS__))
+#define LOG_DS(type, format, ...)                                 \
+  MOZ_LOG_FMT(gMediaDecoderLog, type, "DecodedStream={} " format, \
+              fmt::ptr(this), ##__VA_ARGS__)
+
+#define LOG_DSD(type, format, ...)                                    \
+  MOZ_LOG_FMT(gMediaDecoderLog, type, "DecodedStreamData={} " format, \
+              fmt::ptr(this), ##__VA_ARGS__)
 
 #define PLAYBACK_PROFILER_MARKER(markerString) \
   PROFILER_MARKER_TEXT(FUNCTION_SIGNATURE, MEDIA_PLAYBACK, {}, markerString)
@@ -101,11 +103,9 @@ class DecodedStreamGraphListener {
   void RegisterListeners() {
     if (mAudioTrack) {
       mOnAudioOutput = mAudioTrack->OnOutput().Connect(
-          mDecoderThread, [self = RefPtr<DecodedStreamGraphListener>(this)](
-                              TrackTime aTime, TimeStamp aSystemTime,
-                              AwakeTimeStamp aAwakeSystemTime) {
-            self->NotifyOutput(MediaSegment::AUDIO, aTime, aSystemTime,
-                               aAwakeSystemTime);
+          mDecoderThread,
+          [self = RefPtr<DecodedStreamGraphListener>(this)](TrackTime aTime) {
+            self->NotifyOutput(MediaSegment::AUDIO, aTime);
           });
       mOnAudioEnd = mAudioTrack->OnEnd().Connect(
           mDecoderThread, [self = RefPtr<DecodedStreamGraphListener>(this)]() {
@@ -146,8 +146,7 @@ class DecodedStreamGraphListener {
     mOnAudioEnd.DisconnectIfExists();
   }
 
-  void NotifyOutput(MediaSegment::Type aType, TrackTime aCurrentTrackTime,
-                    TimeStamp aSystemTime, AwakeTimeStamp aAwakeSystemTime) {
+  void NotifyOutput(MediaSegment::Type aType, TrackTime aCurrentTrackTime) {
     AssertOnDecoderThread();
     if (aType == MediaSegment::AUDIO) {
       mAudioOutputFrames = aCurrentTrackTime;
@@ -181,8 +180,7 @@ class DecodedStreamGraphListener {
     const MediaTrack* track = aType == MediaSegment::VIDEO
                                   ? static_cast<MediaTrack*>(mVideoTrack)
                                   : static_cast<MediaTrack*>(mAudioTrack);
-    mOnOutput.Notify(track->TrackTimeToMicroseconds(aCurrentTrackTime),
-                     aSystemTime, aAwakeSystemTime);
+    mOnOutput.Notify(track->TrackTimeToMicroseconds(aCurrentTrackTime));
   }
 
   void NotifyEnded(MediaSegment::Type aType) {
@@ -238,9 +236,7 @@ class DecodedStreamGraphListener {
     return mAudioOutputFrames;
   }
 
-  MediaEventSource<int64_t, TimeStamp, AwakeTimeStamp>& OnOutput() {
-    return mOnOutput;
-  }
+  MediaEventSource<int64_t>& OnOutput() { return mOnOutput; }
 
  private:
   ~DecodedStreamGraphListener() {
@@ -255,7 +251,7 @@ class DecodedStreamGraphListener {
   const RefPtr<nsISerialEventTarget> mDecoderThread;
 
   // Accessible on any thread, but only notify on the decoder thread.
-  MediaEventProducer<int64_t, TimeStamp, AwakeTimeStamp> mOnOutput;
+  MediaEventProducer<int64_t> mOnOutput;
 
   RefPtr<SourceVideoTrackListener> mVideoTrackListener;
 
@@ -302,12 +298,9 @@ void SourceVideoTrackListener::NotifyOutput(MediaTrackGraph* aGraph,
   mLastVideoOutputTime = aCurrentTrackTime;
   mDecoderThread->Dispatch(NS_NewRunnableFunction(
       "SourceVideoTrackListener::NotifyOutput",
-      [self = RefPtr<SourceVideoTrackListener>(this), aCurrentTrackTime,
-       systemTime = TimeStamp::Now(),
-       awakeSystemTime = AwakeTimeStamp::Now()]() {
+      [self = RefPtr<SourceVideoTrackListener>(this), aCurrentTrackTime]() {
         self->mGraphListener->NotifyOutput(MediaSegment::VIDEO,
-                                           aCurrentTrackTime, systemTime,
-                                           awakeSystemTime);
+                                           aCurrentTrackTime);
       }));
 }
 
@@ -337,9 +330,10 @@ class DecodedStreamData final {
       MozPromiseHolder<DecodedStream::EndedPromise>&& aAudioEndedPromise,
       MozPromiseHolder<DecodedStream::EndedPromise>&& aVideoEndedPromise,
       float aPlaybackRate, float aVolume, bool aPreservesPitch,
+      void* aAudioOutputKey, AudioDeviceInfo* aDevice,
       nsISerialEventTarget* aDecoderThread);
   ~DecodedStreamData();
-  MediaEventSource<int64_t, TimeStamp, AwakeTimeStamp>& OnOutput();
+  MediaEventSource<int64_t>& OnOutput();
   // This is used to mark track as closed and should be called before Forget().
   // Decoder thread only.
   void Close();
@@ -354,6 +348,7 @@ class DecodedStreamData final {
                            const TimeStamp& aTimeStamp, VideoSegment* aOutput,
                            const PrincipalHandle& aPrincipalHandle,
                            double aPlaybackRate);
+  void SetVolume(float aVolume);
 
   /* The following group of fields are protected by the decoder's monitor
    * and can be read or written on any thread.
@@ -383,6 +378,10 @@ class DecodedStreamData final {
   gfx::IntSize mLastVideoImageDisplaySize;
   bool mHaveSentFinishAudio;
   bool mHaveSentFinishVideo;
+  // These are used for audio output. mDevice will only be used when
+  // mAudioOutputKey is not null.
+  void* const mAudioOutputKey;
+  const RefPtr<AudioDeviceInfo> mDevice;
 
   const RefPtr<AudioDecoderInputTrack> mAudioTrack;
   const RefPtr<SourceMediaTrack> mVideoTrack;
@@ -402,16 +401,19 @@ DecodedStreamData::DecodedStreamData(
     MozPromiseHolder<DecodedStream::EndedPromise>&& aAudioEndedPromise,
     MozPromiseHolder<DecodedStream::EndedPromise>&& aVideoEndedPromise,
     float aPlaybackRate, float aVolume, bool aPreservesPitch,
+    void* aAudioOutputKey, AudioDeviceInfo* aDevice,
     nsISerialEventTarget* aDecoderThread)
     : mAudioFramesWritten(0),
       mVideoTrackWritten(0),
       mNextAudioTime(aInit.mStartTime),
       mHaveSentFinishAudio(false),
       mHaveSentFinishVideo(false),
+      mAudioOutputKey(aAudioOutputKey),
+      mDevice(aDevice),
       mAudioTrack(aInit.mInfo.HasAudio()
                       ? AudioDecoderInputTrack::Create(
                             aGraph, aDecoderThread, aInit.mInfo.mAudio,
-                            aPlaybackRate, aVolume, aPreservesPitch)
+                            aPlaybackRate, aPreservesPitch)
                       : nullptr),
       mVideoTrack(aInit.mInfo.HasVideo()
                       ? aGraph->CreateSourceTrack(MediaSegment::VIDEO)
@@ -449,8 +451,7 @@ DecodedStreamData::~DecodedStreamData() {
   }
 }
 
-MediaEventSource<int64_t, TimeStamp, AwakeTimeStamp>&
-DecodedStreamData::OnOutput() {
+MediaEventSource<int64_t>& DecodedStreamData::OnOutput() {
   return mListener->OnOutput();
 }
 
@@ -473,16 +474,25 @@ void DecodedStreamData::GetDebugInfo(dom::DecodedStreamDataDebugInfo& aInfo) {
   aInfo.mHaveSentFinishVideo = mHaveSentFinishVideo;
 }
 
+void DecodedStreamData::SetVolume(float aVolume) {
+  MOZ_ASSERT(NS_IsMainThread());
+  if (!mAudioTrack || !mAudioOutputKey || !mAudioOutputTrack) {
+    return;
+  }
+  LOG_DSD(LogLevel::Debug, "Setting volume {} on output track", aVolume);
+  mAudioOutputTrack->SetAudioOutputVolume(mAudioOutputKey, aVolume);
+}
+
 DecodedStream::DecodedStream(
     AbstractThread* aOwnerThread,
     nsMainThreadPtrHandle<SharedDummyTrack> aDummyTrack,
     CopyableTArray<RefPtr<ProcessedMediaTrack>> aOutputTracks,
     AbstractCanonical<PrincipalHandle>* aCanonicalOutputPrincipal,
     double aVolume, double aPlaybackRate, bool aPreservesPitch,
+    bool aShouldConfigAudioOutput, AudioDeviceInfo* aDevice,
     MediaQueue<AudioData>& aAudioQueue, MediaQueue<VideoData>& aVideoQueue)
     : mOwnerThread(aOwnerThread),
       mDummyTrack(std::move(aDummyTrack)),
-
       mWatchManager(this, mOwnerThread),
       mPlaying(false, "DecodedStream::mPlaying"),
       mPrincipalHandle(aOwnerThread, PRINCIPAL_HANDLE_NONE,
@@ -492,6 +502,9 @@ DecodedStream::DecodedStream(
       mVolume(aVolume),
       mPlaybackRate(aPlaybackRate),
       mPreservesPitch(aPreservesPitch),
+      mShouldConfigAudioOutput(aShouldConfigAudioOutput),
+      mDevice(aDevice),
+      mPlaybackRateFallbackForwarder(aOwnerThread),
       mAudioQueue(aAudioQueue),
       mVideoQueue(aVideoQueue) {}
 
@@ -516,7 +529,6 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
                               const MediaInfo& aInfo) {
   AssertOwnerThread();
   MOZ_ASSERT(mStartTime.isNothing(), "playback already started.");
-  MOZ_ASSERT(mLastReportedPosition.isNothing());
 
   AUTO_PROFILER_LABEL(FUNCTION_SIGNATURE, MEDIA_PLAYBACK);
   if (profiler_thread_is_being_profiled_for_markers()) {
@@ -524,12 +536,11 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
                                  aStartTime.ToMicroseconds());
     PLAYBACK_PROFILER_MARKER(markerString);
   }
-  LOG_DS(LogLevel::Debug, "Start() mStartTime=%" PRId64,
-         aStartTime.ToMicroseconds());
+  LOG_DS(LogLevel::Debug, "Start() mStartTime={}, audioOutputConfig={}",
+         aStartTime.ToMicroseconds(), mShouldConfigAudioOutput);
 
   mStartTime.emplace(aStartTime);
   mLastOutputTime = TimeUnit::Zero();
-  mLastOutputSystemTime = Nothing();
   mInfo = aInfo;
   mPlaying = true;
   mPrincipalHandle.Connect(mCanonicalOutputPrincipal);
@@ -547,6 +558,7 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
       MozPromiseHolder<MediaSink::EndedPromise>&& aAudioEndedPromise,
       MozPromiseHolder<MediaSink::EndedPromise>&& aVideoEndedPromise,
       float aPlaybackRate, float aVolume, bool aPreservesPitch,
+      void* aAudioOutputKey, AudioDeviceInfo* aDevice,
       nsISerialEventTarget* aDecoderThread)
         : Runnable("CreateDecodedStreamData"),
           mInit(std::move(aInit)),
@@ -557,6 +569,8 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
           mPlaybackRate(aPlaybackRate),
           mVolume(aVolume),
           mPreservesPitch(aPreservesPitch),
+          mAudioOutputKey(aAudioOutputKey),
+          mDevice(aDevice),
           mDecoderThread(aDecoderThread) {}
     NS_IMETHOD Run() override {
       MOZ_ASSERT(NS_IsMainThread());
@@ -595,10 +609,18 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
           std::move(mInit), mDummyTrack->mTrack->Graph(),
           std::move(audioOutputTrack), std::move(videoOutputTrack),
           std::move(mAudioEndedPromise), std::move(mVideoEndedPromise),
-          mPlaybackRate, mVolume, mPreservesPitch, mDecoderThread);
+          mPlaybackRate, mVolume, mPreservesPitch, mAudioOutputKey, mDevice,
+          mDecoderThread);
+      if (mAudioOutputKey && mData->mAudioOutputTrack) {
+        mData->mAudioOutputTrack->AddAudioOutput(mAudioOutputKey, mDevice);
+        mData->mAudioOutputTrack->SetAudioOutputVolume(mAudioOutputKey,
+                                                       mVolume);
+        mDidRegisterAudio = true;
+      }
       return NS_OK;
     }
     UniquePtr<DecodedStreamData> ReleaseData() { return std::move(mData); }
+    bool mDidRegisterAudio = false;
 
    private:
     PlaybackInfoInit mInit;
@@ -610,6 +632,8 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
     const float mPlaybackRate;
     const float mVolume;
     const bool mPreservesPitch;
+    void* const mAudioOutputKey;
+    const RefPtr<AudioDeviceInfo> mDevice;
     const RefPtr<nsISerialEventTarget> mDecoderThread;
   };
 
@@ -620,8 +644,16 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
       new R(std::move(init), mDummyTrack, mOutputTracks.Clone(),
             std::move(audioEndedHolder), std::move(videoEndedHolder),
             static_cast<float>(mPlaybackRate), static_cast<float>(mVolume),
-            mPreservesPitch, mOwnerThread);
+            mPreservesPitch, mShouldConfigAudioOutput ? this : nullptr, mDevice,
+            mOwnerThread);
   SyncRunnable::DispatchToThread(GetMainThreadSerialEventTarget(), r);
+  if (static_cast<R*>(r.get())->mDidRegisterAudio) {
+    NS_DispatchToMainThread(NS_NewRunnableFunction(
+        "DecodedStream::Start", [self = RefPtr<DecodedStream>(this), this]() {
+          AssertIsOnMainThread();
+          mAudioOutputRegistered = true;
+        }));
+  }
   mData = static_cast<R*>(r.get())->ReleaseData();
 
   if (mData) {
@@ -629,6 +661,10 @@ nsresult DecodedStream::Start(const TimeUnit& aStartTime,
     mVideoEndedPromise = mData->mVideoEndedPromise;
     mOutputListener = mData->OnOutput().Connect(mOwnerThread, this,
                                                 &DecodedStream::NotifyOutput);
+    if (mData->mAudioTrack) {
+      mPlaybackRateFallbackForwarder.Forward(
+          mData->mAudioTrack->OnPlaybackRateFallback());
+    }
     SendData();
   }
   return NS_OK;
@@ -645,7 +681,6 @@ void DecodedStream::Stop() {
   ResetVideo(mPrincipalHandle);
   ResetAudio();
   mStartTime.reset();
-  mLastReportedPosition = Nothing();
   mAudioEndedPromise = nullptr;
   mVideoEndedPromise = nullptr;
 
@@ -683,11 +718,28 @@ void DecodedStream::DestroyData(UniquePtr<DecodedStreamData>&& aData) {
 
   TRACE("DecodedStream::DestroyData");
   mOutputListener.Disconnect();
+  mPlaybackRateFallbackForwarder.DisconnectAll();
 
   aData->Close();
-  NS_DispatchToMainThread(
-      NS_NewRunnableFunction("DecodedStream::DestroyData",
-                             [data = std::move(aData)]() { data->Forget(); }));
+  NS_DispatchToMainThread(NS_NewRunnableFunction(
+      "DecodedStream::DestroyData",
+      [self = RefPtr<DecodedStream>(this), this, data = std::move(aData)]() {
+        AssertIsOnMainThread();
+        if (mAudioOutputRegistered) {
+          RefPtr<ProcessedMediaTrack> audioOutputTrack;
+          for (const auto& track : mOutputTracks) {
+            if (track->mType == MediaSegment::AUDIO) {
+              audioOutputTrack = track;
+              break;
+            }
+          }
+          if (audioOutputTrack) {
+            audioOutputTrack->RemoveAudioOutput(this);
+          }
+          mAudioOutputRegistered = false;
+        }
+        data->Forget();
+      }));
 }
 
 void DecodedStream::SetPlaying(bool aPlaying) {
@@ -702,7 +754,7 @@ void DecodedStream::SetPlaying(bool aPlaying) {
     nsPrintfCString markerString("Playing=%s", aPlaying ? "true" : "false");
     PLAYBACK_PROFILER_MARKER(markerString);
   }
-  LOG_DS(LogLevel::Debug, "playing (%d) -> (%d)", mPlaying.Ref(), aPlaying);
+  LOG_DS(LogLevel::Debug, "playing ({}) -> ({})", mPlaying.Ref(), aPlaying);
   mPlaying = aPlaying;
 }
 
@@ -716,8 +768,14 @@ void DecodedStream::SetVolume(double aVolume) {
     return;
   }
   mVolume = aVolume;
-  if (mData && mData->mAudioTrack) {
-    mData->mAudioTrack->SetVolume(static_cast<float>(aVolume));
+  if (mData) {
+    NS_DispatchToMainThread(NS_NewRunnableFunction(
+        "DecodedStream::SetVolume",
+        [self = RefPtr<DecodedStream>(this), this, aVolume]() {
+          if (mData) {
+            mData->SetVolume(static_cast<float>(aVolume));
+          }
+        }));
   }
 }
 
@@ -754,8 +812,39 @@ void DecodedStream::SetPreservesPitch(bool aPreservesPitch) {
 
 RefPtr<GenericPromise> DecodedStream::SetAudioDevice(
     RefPtr<AudioDeviceInfo> aDevice) {
-  // All audio is captured, so nothing is actually played out, so nothing to do.
-  return GenericPromise::CreateAndResolve(true, __func__);
+  AssertOwnerThread();
+  if (!mShouldConfigAudioOutput || !mInfo.HasAudio()) {
+    LOG_DS(LogLevel::Debug,
+           "SetAudioDevice() called when no audio configuration is needed ("
+           "captured through WebAudio or no audio)");
+    return GenericPromise::CreateAndResolve(true, __func__);
+  }
+  LOG_DS(LogLevel::Debug, "SetAudioDevice() device={}",
+         fmt::ptr(aDevice.get()));
+  mDevice = aDevice;
+  return InvokeAsync(
+      GetMainThreadSerialEventTarget(), __func__,
+      [self = RefPtr<DecodedStream>(this), this,
+       aDevice]() -> RefPtr<GenericPromise> {
+        AssertIsOnMainThread();
+        RefPtr<ProcessedMediaTrack> audioOutputTrack;
+        for (const auto& track : mOutputTracks) {
+          if (track->mType == MediaSegment::AUDIO) {
+            audioOutputTrack = track;
+            break;
+          }
+        }
+        if (!audioOutputTrack) {
+          return GenericPromise::CreateAndResolve(true, __func__);
+        }
+        if (mAudioOutputRegistered) {
+          audioOutputTrack->RemoveAudioOutput(this);
+        }
+        audioOutputTrack->AddAudioOutput(this, aDevice);
+        mAudioOutputRegistered = true;
+        return audioOutputTrack->Graph()->NotifyWhenDeviceStarted(
+            aDevice ? aDevice->DeviceID() : nullptr);
+      });
 }
 
 double DecodedStream::PlaybackRate() const {
@@ -785,7 +874,7 @@ void DecodedStream::SendAudio(const PrincipalHandle& aPrincipalHandle) {
   // sync.
   RefPtr<AudioData> nextAudio = audio.IsEmpty() ? nullptr : audio[0];
   if (RefPtr<AudioData> silence = CreateSilenceDataIfGapExists(nextAudio)) {
-    LOG_DS(LogLevel::Verbose, "Detect a gap in audio, insert silence=%u",
+    LOG_DS(LogLevel::Verbose, "Detect a gap in audio, insert silence={}",
            silence->Frames());
     audio.InsertElementAt(0, silence);
   }
@@ -815,12 +904,12 @@ already_AddRefed<AudioData> DecodedStream::CreateSilenceDataIfGapExists(
       TimeUnitToFrames(*mStartTime, aNextAudio->mRate);
   CheckedInt64 frameOffset =
       TimeUnitToFrames(aNextAudio->mTime, aNextAudio->mRate);
-  if (audioWrittenOffset.value() >= frameOffset.value()) {
+  CheckedInt64 missingFrames = frameOffset - audioWrittenOffset;
+  if (!missingFrames.isValid() || missingFrames.value() <= 0) {
     return nullptr;
   }
   // We've written less audio than our frame offset, return a silence data so we
   // have enough audio to be at the correct offset for our current frames.
-  CheckedInt64 missingFrames = frameOffset - audioWrittenOffset;
   AlignedAudioBuffer silenceBuffer(missingFrames.value() *
                                    aNextAudio->mChannels);
   if (!silenceBuffer) {
@@ -994,10 +1083,9 @@ void DecodedStream::SendVideo(const PrincipalHandle& aPrincipalHandle) {
       // video frame). E.g. if we have a video frame that is 30 sec long
       // and capture happens at 15 sec, we'll have to append a black frame
       // that is 15 sec long.
-      TimeStamp t = std::max(mData->mLastVideoTimeStamp,
-                             currentTime + (lastEnd - currentPosition)
-                                               .ToTimeDuration()
-                                               .MultDouble(1 / mPlaybackRate));
+      TimeStamp t =
+          std::max(mData->mLastVideoTimeStamp,
+                   currentTime + (lastEnd - currentPosition).ToTimeDuration());
       mData->WriteVideoToSegment(mData->mLastVideoImage, lastEnd, v->mTime,
                                  mData->mLastVideoImageDisplaySize, t, &output,
                                  aPrincipalHandle, mPlaybackRate);
@@ -1009,10 +1097,9 @@ void DecodedStream::SendVideo(const PrincipalHandle& aPrincipalHandle) {
       // before the last frame's end time for some videos. This only matters for
       // the track's lifetime in the MTG, as rendering is based on timestamps,
       // aka frame start times.
-      TimeStamp t = std::max(mData->mLastVideoTimeStamp,
-                             currentTime + (lastEnd - currentPosition)
-                                               .ToTimeDuration()
-                                               .MultDouble(1 / mPlaybackRate));
+      TimeStamp t =
+          std::max(mData->mLastVideoTimeStamp,
+                   currentTime + (lastEnd - currentPosition).ToTimeDuration());
       TimeUnit end = std::max(
           v->GetEndTime(),
           lastEnd + TimeUnit::FromMicroseconds(
@@ -1062,8 +1149,8 @@ void DecodedStream::SendVideo(const PrincipalHandle& aPrincipalHandle) {
       // dropped.
       endSegment.ExtendLastFrameBy(1);
       LOG_DS(LogLevel::Debug,
-             "compensateEOS: start %s, duration %" PRId64
-             ", mPlaybackRate %lf, sample rate %" PRId32,
+             "compensateEOS: start {}, duration {}, mPlaybackRate {}, sample "
+             "rate {}",
              start.ToString().get(), endSegment.GetDuration(), mPlaybackRate,
              mData->mVideoTrack->mSampleRate);
       MOZ_ASSERT(endSegment.GetDuration() > 0);
@@ -1113,47 +1200,16 @@ TimeUnit DecodedStream::GetEndTime(TrackType aType) const {
 TimeUnit DecodedStream::GetPosition(TimeStamp* aTimeStamp) {
   AssertOwnerThread();
   TRACE("DecodedStream::GetPosition");
-  return GetPositionImpl(TimeStamp::Now(), AwakeTimeStamp::Now(), aTimeStamp);
-}
-
-TimeUnit DecodedStream::GetPositionImpl(TimeStamp aNow,
-                                        AwakeTimeStamp aAwakeNow,
-                                        TimeStamp* aTimeStamp) {
-  AssertOwnerThread();
   // This is only called after MDSM starts playback. So mStartTime is
   // guaranteed to be something.
   MOZ_ASSERT(mStartTime.isSome());
   if (aTimeStamp) {
-    *aTimeStamp = aNow;
+    *aTimeStamp = TimeStamp::Now();
   }
-  AwakeTimeDuration timeSinceLastOutput;
-  if (mLastOutputSystemTime) {
-    MOZ_ASSERT(aAwakeNow >= *mLastOutputSystemTime);
-    timeSinceLastOutput = aAwakeNow - *mLastOutputSystemTime;
-  }
-  TimeUnit position = mStartTime.ref() + mLastOutputTime +
-                      TimeUnit::FromSeconds(timeSinceLastOutput.ToSeconds());
-  if (mLastReportedPosition && position < *mLastReportedPosition) {
-    // There's a theoretical risk of time going backwards because of the
-    // interpolation based on mLastOutputSystemTime. Prevent that here.
-    position = *mLastReportedPosition;
-  }
-  mLastReportedPosition = Some(position);
-  return position;
+  return mStartTime.ref() + mLastOutputTime;
 }
 
-AwakeTimeStamp DecodedStream::LastOutputSystemTime() const {
-  AssertOwnerThread();
-  return *mLastOutputSystemTime;
-}
-
-TimeStamp DecodedStream::LastVideoTimeStamp() const {
-  AssertOwnerThread();
-  return mData->mLastVideoTimeStamp;
-}
-
-void DecodedStream::NotifyOutput(int64_t aTime, TimeStamp aSystemTime,
-                                 AwakeTimeStamp aAwakeSystemTime) {
+void DecodedStream::NotifyOutput(int64_t aTime) {
   AssertOwnerThread();
   TimeUnit time = TimeUnit::FromMicroseconds(aTime);
   if (time == mLastOutputTime) {
@@ -1161,24 +1217,20 @@ void DecodedStream::NotifyOutput(int64_t aTime, TimeStamp aSystemTime,
   }
   MOZ_ASSERT(mLastOutputTime < time);
   mLastOutputTime = time;
-  MOZ_ASSERT_IF(mLastOutputSystemTime,
-                *mLastOutputSystemTime < aAwakeSystemTime);
-  mLastOutputSystemTime = Some(aAwakeSystemTime);
-  auto currentTime = GetPositionImpl(aSystemTime, aAwakeSystemTime);
+  auto currentTime = GetPosition();
 
   if (profiler_thread_is_being_profiled_for_markers()) {
     nsPrintfCString markerString("OutputTime=%" PRId64,
                                  currentTime.ToMicroseconds());
     PLAYBACK_PROFILER_MARKER(markerString);
   }
-  LOG_DS(LogLevel::Verbose, "time is now %" PRId64,
-         currentTime.ToMicroseconds());
+  LOG_DS(LogLevel::Verbose, "time is now {}", currentTime.ToMicroseconds());
 
   // Remove audio samples that have been played by MTG from the queue.
   RefPtr<AudioData> a = mAudioQueue.PeekFront();
   for (; a && a->GetEndTime() <= currentTime;) {
-    LOG_DS(LogLevel::Debug, "Dropping audio [%" PRId64 ",%" PRId64 "]",
-           a->mTime.ToMicroseconds(), a->GetEndTime().ToMicroseconds());
+    LOG_DS(LogLevel::Debug, "Dropping audio [{},{}]", a->mTime.ToMicroseconds(),
+           a->GetEndTime().ToMicroseconds());
     RefPtr<AudioData> releaseMe = mAudioQueue.PopFront();
     a = mAudioQueue.PeekFront();
   }
@@ -1226,10 +1278,6 @@ void DecodedStream::GetDebugInfo(dom::MediaSinkDebugInfo& aInfo) {
       NS_ConvertUTF8toUTF16(nsPrintfCString("%p", this));
   aInfo.mDecodedStream.mStartTime = startTime;
   aInfo.mDecodedStream.mLastOutputTime = mLastOutputTime.ToMicroseconds();
-  aInfo.mDecodedStream.mLastReportedPosition =
-      mLastReportedPosition
-          .map([](const auto& aT) { return aT.ToMicroseconds(); })
-          .valueOr(0);
   aInfo.mDecodedStream.mPlaying = mPlaying.Ref();
   auto lastAudio = mAudioQueue.PeekBack();
   aInfo.mDecodedStream.mLastAudio =
@@ -1243,5 +1291,6 @@ void DecodedStream::GetDebugInfo(dom::MediaSinkDebugInfo& aInfo) {
 }
 
 #undef LOG_DS
+#undef LOG_DSD
 
 }  // namespace mozilla

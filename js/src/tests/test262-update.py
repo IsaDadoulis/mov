@@ -14,39 +14,46 @@ from itertools import chain
 from operator import itemgetter
 
 # Skip all tests which use features not supported in SpiderMonkey.
-UNSUPPORTED_FEATURES = set(
-    [
-        "tail-call-optimization",
-        "Intl.Locale-info",  # Bug 1693576
-        "legacy-regexp",  # Bug 1306461
-        "source-phase-imports",
-        "source-phase-imports-module-source",
-        "import-defer",
-        "nonextensible-applies-to-private",  # Bug 1991478
-    ]
-)
+UNSUPPORTED_FEATURES = set([
+    "tail-call-optimization",
+    "import-defer",
+    "nonextensible-applies-to-private",  # Bug 1991478
+    "ShadowRealm",
+])
 FEATURE_CHECK_NEEDED = {
     "Atomics": "!this.hasOwnProperty('Atomics')",
     "SharedArrayBuffer": "!this.hasOwnProperty('SharedArrayBuffer')",
     "Temporal": "!this.hasOwnProperty('Temporal')",
     "decorators": "!(this.hasOwnProperty('getBuildConfiguration')&&getBuildConfiguration('decorators'))",  # Bug 1435869
-    "uint8array-base64": "!Uint8Array.fromBase64",  # Bug 1985120
     "explicit-resource-management": "!(this.hasOwnProperty('getBuildConfiguration')&&getBuildConfiguration('explicit-resource-management'))",  # Bug 1569081
     "Atomics.pause": "!this.hasOwnProperty('Atomics')||!Atomics.pause",  # Bug 1918717
     "Error.isError": "!Error.isError",  # Bug 1923733
     "iterator-sequencing": "!Iterator.concat",  # Bug 1923732
-    "Math.sumPrecise": "!Math.sumPrecise",  # Bug 1985121
-    "upsert": "!Map.prototype.getOrInsertComputed",  # Bug 1986668
+    "iterator-includes": "!Iterator.prototype.includes",  # Bug 2025779
+    "Iterator.prototype.join": "!Iterator.prototype.join",  # Bug 2003341
     "immutable-arraybuffer": "!ArrayBuffer.prototype.sliceToImmutable",  # Bug 1952253
+    "await-dictionary": "!Promise.allKeyed",
+    "source-phase-imports": "!(this.hasOwnProperty('getBuildConfiguration')&&getBuildConfiguration('source-phase-imports'))",
+    "source-phase-imports-module-source": "!(this.hasOwnProperty('wasmIsSupported')&&wasmIsSupported())",
+    "Intl.Locale-info": "!this.hasOwnProperty('Intl')||!this.Intl.Locale.prototype.hasOwnProperty('firstDayOfWeek')",
 }
-RELEASE_OR_BETA = set()
+RELEASE_OR_BETA = set([
+    "legacy-regexp",
+    "import-bytes",
+])
 SHELL_OPTIONS = {
-    "ShadowRealm": "--enable-shadow-realms",
     "symbols-as-weakmap-keys": "--enable-symbols-as-weakmap-keys",
     "explicit-resource-management": "--enable-explicit-resource-management",
     "iterator-sequencing": "--enable-iterator-sequencing",
+    "iterator-includes": "--enable-iterator-includes",
+    "Iterator.prototype.join": "--enable-iterator-join",
     "Atomics.waitAsync": "--setpref=atomics_wait_async",
     "immutable-arraybuffer": "--enable-arraybuffer-immutable",
+    "import-bytes": "--enable-import-bytes",
+    "await-dictionary": "--enable-promise-allkeyed",
+    "source-phase-imports": "--enable-source-phase-imports",
+    "source-phase-imports-module-source": "--enable-source-phase-imports-test262-module-source",
+    "Intl.Locale-info": "--enable-intl-locale-info",
 }
 
 INCLUDE_FEATURE_DETECTED_OPTIONAL_SHELL_OPTIONS = {}
@@ -319,7 +326,7 @@ def convertTestFile(test262parser, testSource, testName, includeSet, strictTests
         or isAsync
         or isNegative
         or testName.split(os.path.sep)[0] == "harness"
-    ), ("Missing async attribute in: %s" % testName)
+    ), "Missing async attribute in: %s" % testName
 
     # When the "module" attribute is set, the source code is module code.
     isModule = "module" in testRec
@@ -342,38 +349,29 @@ def convertTestFile(test262parser, testSource, testName, includeSet, strictTests
         else:
             releaseOrBeta = [f for f in testRec["features"] if f in RELEASE_OR_BETA]
             if releaseOrBeta:
-                refTestSkipIf.append(
-                    (
-                        "release_or_beta",
-                        "%s is not released yet" % ",".join(releaseOrBeta),
-                    )
-                )
+                refTestSkipIf.append((
+                    "release_or_beta",
+                    "%s is not released yet" % ",".join(releaseOrBeta),
+                ))
 
             featureCheckNeeded = [
                 f for f in testRec["features"] if f in FEATURE_CHECK_NEEDED
             ]
             if featureCheckNeeded:
-                refTestSkipIf.append(
-                    (
-                        "||".join(
-                            [FEATURE_CHECK_NEEDED[f] for f in featureCheckNeeded]
-                        ),
-                        "%s is not enabled unconditionally"
-                        % ",".join(featureCheckNeeded),
-                    )
-                )
+                refTestSkipIf.append((
+                    "||".join([FEATURE_CHECK_NEEDED[f] for f in featureCheckNeeded]),
+                    "%s is not enabled unconditionally" % ",".join(featureCheckNeeded),
+                ))
 
             if (
                 "Atomics" in testRec["features"]
                 and "SharedArrayBuffer" in testRec["features"]
             ):
-                refTestSkipIf.append(
-                    (
-                        "(this.hasOwnProperty('getBuildConfiguration')"
-                        "&&getBuildConfiguration('arm64-simulator'))",
-                        "ARM64 Simulator cannot emulate atomics",
-                    )
-                )
+                refTestSkipIf.append((
+                    "(this.hasOwnProperty('getBuildConfiguration')"
+                    "&&getBuildConfiguration('arm64-simulator'))",
+                    "ARM64 Simulator cannot emulate atomics",
+                ))
 
             shellOptions = {
                 SHELL_OPTIONS[f] for f in testRec["features"] if f in SHELL_OPTIONS
@@ -462,10 +460,9 @@ def convertFixtureFile(fixtureSource, fixtureName):
     (terms, comments) = createRefTestEntry(
         refTestOptions, refTestSkip, refTestSkipIf, errorType, isModule, isAsync
     )
-    refTest = createRefTestLine(terms, comments)
 
-    source = createSource(fixtureSource, refTest, "", "")
-    externRefTest = None
+    source = createSource(fixtureSource, "", "", "")
+    externRefTest = (terms, comments)
     yield (fixtureName, source, externRefTest)
 
 
@@ -578,12 +575,10 @@ def process_test262(test262Dir, test262OutDir, strictTests, externManifests):
                 writeTestFile(test262OutDir, newFileName, newSource)
 
                 if externRefTest is not None:
-                    externManifests.append(
-                        {
-                            "name": newFileName,
-                            "reftest": externRefTest,
-                        }
-                    )
+                    externManifests.append({
+                        "name": newFileName,
+                        "reftest": externRefTest,
+                    })
 
         # Remove "sm/non262.js" because it overwrites our test harness with stub
         # functions.
@@ -874,13 +869,23 @@ def update_test262(args):
             return fetch_local_changes(inDir, outDir, srcDir, strictTests)
 
         if revision == "HEAD":
-            subprocess.check_call(
-                ["git", "clone", "--depth=1", "--branch=%s" % branch, url, inDir]
-            )
+            subprocess.check_call([
+                "git",
+                "clone",
+                "--depth=1",
+                "--branch=%s" % branch,
+                url,
+                inDir,
+            ])
         else:
-            subprocess.check_call(
-                ["git", "clone", "--single-branch", "--branch=%s" % branch, url, inDir]
-            )
+            subprocess.check_call([
+                "git",
+                "clone",
+                "--single-branch",
+                "--branch=%s" % branch,
+                url,
+                inDir,
+            ])
             subprocess.check_call(["git", "-C", inDir, "reset", "--hard", revision])
 
         # If a PR number is provided, fetches only the new and modified files

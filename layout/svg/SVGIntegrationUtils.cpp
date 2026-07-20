@@ -1,5 +1,3 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
-/* vim: set ts=8 sts=2 et sw=2 tw=80: */
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -20,7 +18,6 @@
 #include "mozilla/StaticPrefs_layers.h"
 #include "mozilla/dom/SVGElement.h"
 #include "mozilla/gfx/Point.h"
-#include "nsCSSAnonBoxes.h"
 #include "nsCSSRendering.h"
 #include "nsDisplayList.h"
 #include "nsLayoutUtils.h"
@@ -341,13 +338,13 @@ nsRect SVGIntegrationUtils::ComputePostEffectsInkOverflowRect(
 
   nsIFrame* firstFrame =
       nsLayoutUtils::FirstContinuationOrIBSplitSibling(aFrame);
-  // Note: we do not return here for eHasNoRefs since we must still handle any
+  // Note: we do not return here for HasNoRefs since we must still handle any
   // CSS filter functions.
-  // TODO: we should really return an empty rect for eHasRefsSomeInvalid since
+  // TODO: we should really return an empty rect for HasRefsSomeInvalid since
   // in that case we disable painting of the element.
   nsTArray<SVGFilterFrame*> filterFrames;
   if (SVGObserverUtils::GetAndObserveFilters(firstFrame, &filterFrames) ==
-      SVGObserverUtils::eHasRefsSomeInvalid) {
+      SVGObserverUtils::ReferenceState::HasRefsSomeInvalid) {
     return aPreEffectsOverflowRect;
   }
 
@@ -385,7 +382,7 @@ nsRect SVGIntegrationUtils::GetRequiredSourceForInvalidArea(
   nsTArray<SVGFilterFrame*> filterFrames;
   if (!aFrame->StyleEffects()->HasFilters() ||
       SVGObserverUtils::GetFiltersIfObserving(firstFrame, &filterFrames) ==
-          SVGObserverUtils::eHasRefsSomeInvalid) {
+          SVGObserverUtils::ReferenceState::HasRefsSomeInvalid) {
     return aDirtyRect;
   }
 
@@ -922,14 +919,14 @@ void SVGIntegrationUtils::PaintFilter(const PaintFramesParams& aParams,
   // sure all applicable ones are set again.
   nsIFrame* firstFrame =
       nsLayoutUtils::FirstContinuationOrIBSplitSibling(frame);
-  // Note: we do not return here for eHasNoRefs since we must still handle any
+  // Note: we do not return here for HasNoRefs since we must still handle any
   // CSS filter functions.
-  // XXX: Do we need to check for eHasRefsSomeInvalid here given that
-  // nsDisplayFilter::BuildLayer returns nullptr for eHasRefsSomeInvalid?
-  // Or can we just assert !eHasRefsSomeInvalid?
+  // XXX: Do we need to check for HasRefsSomeInvalid here given that
+  // nsDisplayFilter::BuildLayer returns nullptr for HasRefsSomeInvalid?
+  // Or can we just assert !HasRefsSomeInvalid?
   nsTArray<SVGFilterFrame*> filterFrames;
   if (SVGObserverUtils::GetAndObserveFilters(firstFrame, &filterFrames) ==
-      SVGObserverUtils::eHasRefsSomeInvalid) {
+      SVGObserverUtils::ReferenceState::HasRefsSomeInvalid) {
     aCallback(aParams.ctx, aParams.imgParams, nullptr, nullptr);
     return;
   }
@@ -1079,7 +1076,8 @@ bool SVGIntegrationUtils::UsesSVGEffectsNotSupportedInCompositor(
 class PaintFrameCallback : public gfxDrawingCallback {
  public:
   PaintFrameCallback(nsIFrame* aFrame, const nsSize aPaintServerSize,
-                     const IntSize aRenderSize, uint32_t aFlags)
+                     const IntSize aRenderSize,
+                     SVGIntegrationUtils::DecodeFlags aFlags)
       : mFrame(aFrame),
         mPaintServerSize(aPaintServerSize),
         mRenderSize(aRenderSize),
@@ -1092,7 +1090,7 @@ class PaintFrameCallback : public gfxDrawingCallback {
   nsIFrame* mFrame;
   nsSize mPaintServerSize;
   IntSize mRenderSize;
-  uint32_t mFlags;
+  SVGIntegrationUtils::DecodeFlags mFlags;
 };
 
 bool PaintFrameCallback::operator()(gfxContext* aContext,
@@ -1140,7 +1138,7 @@ bool PaintFrameCallback::operator()(gfxContext* aContext,
 
   using PaintFrameFlags = nsLayoutUtils::PaintFrameFlags;
   PaintFrameFlags flags = PaintFrameFlags::InTransform;
-  if (mFlags & SVGIntegrationUtils::FLAG_SYNC_DECODE_IMAGES) {
+  if (mFlags.contains(SVGIntegrationUtils::DecodeFlag::SyncDecodeImages)) {
     flags |= PaintFrameFlags::SyncDecodeImages;
   }
   nsLayoutUtils::PaintFrame(aContext, mFrame, dirty, NS_RGBA(0, 0, 0, 0),
@@ -1172,7 +1170,7 @@ bool PaintFrameCallback::operator()(gfxContext* aContext,
 already_AddRefed<gfxDrawable> SVGIntegrationUtils::DrawableFromPaintServer(
     nsIFrame* aFrame, nsIFrame* aTarget, const nsSize& aPaintServerSize,
     const IntSize& aRenderSize, const DrawTarget* aDrawTarget,
-    const gfxMatrix& aContextMatrix, uint32_t aFlags) {
+    const gfxMatrix& aContextMatrix, DecodeFlags aFlags) {
   // aPaintServerSize is the size that would be filled when using
   // background-repeat:no-repeat and background-size:auto. For normal background
   // images, this would be the intrinsic size of the image; for gradients and
@@ -1187,7 +1185,7 @@ already_AddRefed<gfxDrawable> SVGIntegrationUtils::DrawableFromPaintServer(
                            aPaintServerSize.height);
     overrideBounds.Scale(1.0 / aFrame->PresContext()->AppUnitsPerDevPixel());
     uint32_t imgFlags = imgIContainer::FLAG_ASYNC_NOTIFY;
-    if (aFlags & SVGIntegrationUtils::FLAG_SYNC_DECODE_IMAGES) {
+    if (aFlags.contains(DecodeFlag::SyncDecodeImages)) {
       imgFlags |= imgIContainer::FLAG_SYNC_DECODE;
     }
     imgDrawingParams imgParams(imgFlags);
@@ -1208,7 +1206,7 @@ already_AddRefed<gfxDrawable> SVGIntegrationUtils::DrawableFromPaintServer(
     gfxFloat scaleY = overrideBounds.Height() / aRenderSize.height;
     gfxMatrix scaleMatrix = gfxMatrix::Scaling(scaleX, scaleY);
     pattern->SetMatrix(scaleMatrix * pattern->GetMatrix());
-    return do_AddRef(new gfxPatternDrawable(pattern, aRenderSize));
+    return MakeAndAddRef<gfxPatternDrawable>(pattern, aRenderSize);
   }
 
   if (aFrame->IsSVGFrame() &&
@@ -1221,9 +1219,9 @@ already_AddRefed<gfxDrawable> SVGIntegrationUtils::DrawableFromPaintServer(
 
   // We don't want to paint into a surface as long as we don't need to, so we
   // set up a drawing callback.
-  RefPtr<gfxDrawingCallback> cb =
-      new PaintFrameCallback(aFrame, aPaintServerSize, aRenderSize, aFlags);
-  return do_AddRef(new gfxCallbackDrawable(cb, aRenderSize));
+  auto cb = MakeRefPtr<PaintFrameCallback>(aFrame, aPaintServerSize,
+                                           aRenderSize, aFlags);
+  return MakeAndAddRef<gfxCallbackDrawable>(cb, aRenderSize);
 }
 
 }  // namespace mozilla

@@ -43,6 +43,8 @@ loader.lazyRequireGetter(
 ChromeUtils.defineESModuleGetters(lazy, {
   FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
   NetUtil: "resource://gre/modules/NetUtil.sys.mjs",
+  LocalModeMappings:
+    "resource://devtools/client/framework/LocalModeMappings.sys.mjs",
 });
 loader.lazyRequireGetter(
   lazy,
@@ -175,11 +177,11 @@ export class StyleEditorUI extends EventEmitter {
   /**
    * Initiates the style editor ui creation, and start to track TargetCommand updates.
    *
-   * @params {object} options
-   * @params {object} options.stylesheetToSelect
-   * @params {StyleSheetResource} options.stylesheetToSelect.stylesheet
-   * @params {Integer} options.stylesheetToSelect.line
-   * @params {Integer} options.stylesheetToSelect.column
+   * @param {object} options
+   * @param {object} options.stylesheetToSelect
+   * @param {StyleSheetResource} options.stylesheetToSelect.stylesheet
+   * @param {Integer} options.stylesheetToSelect.line
+   * @param {Integer} options.stylesheetToSelect.column
    */
   async initialize(options = {}) {
     this.createUI();
@@ -472,8 +474,8 @@ export class StyleEditorUI extends EventEmitter {
   /**
    * Opens the Options Popup Menu
    *
-   * @params {number} screenX
-   * @params {number} screenY
+   * @param {number} screenX
+   * @param {number} screenY
    *   Both obtained from the event object, used to position the popup
    */
   #onOptionsButtonClick = ({ screenX, screenY }) => {
@@ -851,11 +853,11 @@ export class StyleEditorUI extends EventEmitter {
     this.#copyUrlItem.hidden = !this.#contextMenuStyleSheet;
 
     if (this.#contextMenuStyleSheet) {
-      this.#openLinkNewTabItem.setAttribute(
+      this.#openLinkNewTabItem.toggleAttribute(
         "disabled",
         !this.#contextMenuStyleSheet.href
       );
-      this.#copyUrlItem.setAttribute(
+      this.#copyUrlItem.toggleAttribute(
         "disabled",
         !this.#contextMenuStyleSheet.href
       );
@@ -1632,6 +1634,14 @@ export class StyleEditorUI extends EventEmitter {
           file = savedFile;
         }
       }
+      // Check if this file relates to a Local Mode mapping
+      // so that we can save directly to the local file
+      if (!file && resource.href) {
+        const path = lazy.LocalModeMappings.getLocalFileForURL(resource.href);
+        if (path) {
+          file = new lazy.FileUtils.File(path);
+        }
+      }
       resource.file = file;
 
       await this.#addStyleSheet(resource);
@@ -1921,10 +1931,6 @@ export class StyleEditorUI extends EventEmitter {
     }
 
     if (this.#prefObserver) {
-      this.#prefObserver.off(
-        PREF_AT_RULES_SIDEBAR,
-        this.#onAtRulesSidebarPrefChanged
-      );
       this.#prefObserver.destroy();
       this.#prefObserver = null;
     }

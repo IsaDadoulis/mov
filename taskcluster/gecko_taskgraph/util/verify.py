@@ -272,35 +272,6 @@ def verify_dependency_tiers(task, taskgraph, scratch_pad, graph_config, paramete
 
 
 @verifications.add("full_task_graph")
-def verify_required_signoffs(task, taskgraph, scratch_pad, graph_config, parameters):
-    """
-    Task with required signoffs can't be dependencies of tasks with less
-    required signoffs.
-    """
-    all_required_signoffs = scratch_pad
-    if task is not None:
-        all_required_signoffs[task.label] = set(
-            task.attributes.get("required_signoffs", [])
-        )
-    else:
-
-        def printable_signoff(signoffs):
-            if len(signoffs) == 1:
-                return "required signoff {}".format(*signoffs)
-            if signoffs:
-                return "required signoffs {}".format(", ".join(signoffs))
-            return "no required signoffs"
-
-        for current_task in taskgraph.tasks.values():
-            required_signoffs = all_required_signoffs[current_task.label]
-            for d in current_task.dependencies.values():
-                if required_signoffs < all_required_signoffs[d]:
-                    raise Exception(
-                        f"{current_task.label} ({printable_signoff(required_signoffs)}) cannot depend on {d} ({printable_signoff(all_required_signoffs[d])})"
-                    )
-
-
-@verifications.add("full_task_graph")
 def verify_toolchain_resources_in_sparse_profile(
     task, taskgraph, scratch_pad, graph_config, parameters
 ):
@@ -397,14 +368,12 @@ def verify_test_packaging(task, taskgraph, scratch_pad, graph_config, parameters
     if task is None:
         # In certain cases there are valid reasons for tests to be missing,
         # don't error out when that happens.
-        missing_tests_allowed = any(
-            (
-                # user specified `--target-kind`
-                bool(parameters.get("target-kinds")),
-                # manifest scheduling is enabled
-                parameters["test_manifest_loader"] != "default",
-            )
-        )
+        missing_tests_allowed = any((
+            # user specified `--target-kind`
+            bool(parameters.get("target-kinds")),
+            # manifest scheduling is enabled
+            parameters["test_manifest_loader"] != "default",
+        ))
 
         test_env = parameters["try_task_config"].get("env", {})
         if test_env.get("MOZHARNESS_TEST_PATHS", "") or test_env.get(

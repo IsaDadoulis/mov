@@ -65,6 +65,8 @@ GECKO_PROFILER_APPS = (FIREFOX, GECKOVIEW, REFBROW, FENIX)
 
 TRACE_APPS = (CHROME, CHROMIUM_RELEASE)
 
+SIMPLEPERF_APPS = (FENIX, GECKOVIEW)
+
 APP_BINARIES = {
     "fenix": "org.mozilla.fenix",
     "focus": "org.mozilla.focus",
@@ -101,7 +103,7 @@ def create_parser(mach_interface=False):
         required=True,
         dest="test",
         help="Name of Raptor test to run (can be a top-level suite name i.e. "
-        "'--test raptor-speedometer','--test raptor-tp6-1', or for page-load "
+        "'--test speedometer3','--test raptor-tp6-1', or for page-load "
         "tests a suite sub-test i.e. '--test raptor-tp6-google-firefox')",
     )
     add_arg(
@@ -232,6 +234,12 @@ def create_parser(mach_interface=False):
         help="Run the tests again with profiler enabled after the main run.",
     )
     add_arg(
+        "--simpleperf",
+        action="store_true",
+        dest="simpleperf",
+        help="Enable Simpleperf profiling (Android only).",
+    )
+    add_arg(
         "--symbolsPath",
         dest="symbols_path",
         help="Path to the symbols for the build we are testing",
@@ -256,20 +264,24 @@ def create_parser(mach_interface=False):
         default=None,
         help="How long to wait (ms) after browser start-up before starting the tests",
     )
-    add_arg(
-        "--browser-cycles",
-        dest="browser_cycles",
-        type=int,
-        help="The number of times a cold load test is repeated (for cold load tests only, "
-        "where the browser is shutdown and restarted between test iterations)",
-    ),
-    add_arg(
-        "--project",
-        dest="project",
-        type=str,
-        default="mozilla-central",
-        help="Project name (try, mozilla-central, etc.)",
-    ),
+    (
+        add_arg(
+            "--browser-cycles",
+            dest="browser_cycles",
+            type=int,
+            help="The number of times a cold load test is repeated (for cold load tests only, "
+            "where the browser is shutdown and restarted between test iterations)",
+        ),
+    )
+    (
+        add_arg(
+            "--project",
+            dest="project",
+            type=str,
+            default="mozilla-central",
+            help="Project name (try, mozilla-central, etc.)",
+        ),
+    )
     add_arg(
         "--test-url-params",
         dest="test_url_params",
@@ -634,6 +646,12 @@ def verify_options(parser, args):
     if args.post_startup_delay:
         if args.post_startup_delay < 0:
             parser.error("--post-startup-delay must be a positive integer (in ms).")
+
+    if args.simpleperf and args.app not in SIMPLEPERF_APPS:
+        parser.error(f"--simpleperf is only available in: {', '.join(SIMPLEPERF_APPS)}")
+
+    if args.simpleperf and args.gecko_profile:
+        parser.error("--simpleperf cannot be used with --gecko-profile.")
 
 
 def parse_args(argv=None):

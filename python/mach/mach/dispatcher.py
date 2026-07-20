@@ -145,9 +145,10 @@ class CommandAction(argparse.Action):
         # If there are sub-commands, parse the intent out immediately.
         if handler.subcommand_handlers and args:
             # mach <command> help <subcommand>
-            if set(args[: args.index("--")] if "--" in args else args).intersection(
-                ("help", "--help")
-            ):
+            if set(args[: args.index("--")] if "--" in args else args).intersection((
+                "help",
+                "--help",
+            )):
                 self._handle_subcommand_help(parser, handler, args)
                 sys.exit(0)
             # mach <command> <subcommand> ...
@@ -238,7 +239,11 @@ class CommandAction(argparse.Action):
 
             if extra:
                 setattr(command_namespace, name, extra)
-            else:
+            # A custom parser's parse_known_args may have already
+            # populated the REMAINDER dest (e.g. MozlintParser stashes
+            # unknown args into extra_args). Preserve that value instead
+            # of clobbering it with the default.
+            elif not getattr(command_namespace, name, None):
                 setattr(command_namespace, name, options.get("default", []))
         elif extra:
             raise UnrecognizedArgumentError(command, extra)

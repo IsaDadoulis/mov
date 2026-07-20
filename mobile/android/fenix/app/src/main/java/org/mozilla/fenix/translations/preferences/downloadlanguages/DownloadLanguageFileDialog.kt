@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,7 +26,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import mozilla.components.compose.base.button.FilledButton
@@ -36,6 +35,7 @@ import mozilla.components.feature.downloads.DefaultFileSizeFormatter
 import mozilla.components.feature.downloads.FileSizeFormatter
 import org.mozilla.fenix.R
 import org.mozilla.fenix.theme.FirefoxTheme
+import org.mozilla.fenix.theme.PreviewThemeProvider
 import org.mozilla.fenix.theme.Theme
 
 /**
@@ -65,7 +65,7 @@ fun DownloadLanguageFileDialog(
             modifier = Modifier
                 .background(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                 )
                 .padding(16.dp),
         ) {
@@ -196,10 +196,12 @@ sealed class DownloadLanguageFileDialogType {
     data object TranslationRequest : DownloadLanguageFileDialogType()
 }
 
+@Preview
 @Composable
-@PreviewLightDark
-private fun PrefDownloadLanguageFileDialogPreviewAllLanguages() {
-    FirefoxTheme {
+private fun PrefDownloadLanguageFileDialogPreviewAllLanguages(
+    @PreviewParameter(PreviewThemeProvider::class) theme: Theme,
+) {
+    FirefoxTheme(theme) {
         DownloadLanguageFileDialog(
             downloadLanguageDialogType = DownloadLanguageFileDialogType.AllLanguages,
             fileSizeFormatter = DefaultFileSizeFormatter(LocalContext.current),
@@ -212,42 +214,12 @@ private fun PrefDownloadLanguageFileDialogPreviewAllLanguages() {
     }
 }
 
-@Composable
 @Preview
-private fun PrefDownloadLanguageFileDialogPrivatePreviewAllLanguages() {
-    FirefoxTheme(theme = Theme.Private) {
-        DownloadLanguageFileDialog(
-            downloadLanguageDialogType = DownloadLanguageFileDialogType.AllLanguages,
-            fileSizeFormatter = DefaultFileSizeFormatter(LocalContext.current),
-            fileSize = 4000L,
-            isCheckBoxEnabled = true,
-            onSavingModeStateChange = {},
-            onConfirmDownload = {},
-            onCancel = {},
-        )
-    }
-}
-
 @Composable
-@PreviewLightDark
-private fun PrefDownloadLanguageFileDialogPreview() {
-    FirefoxTheme {
-        DownloadLanguageFileDialog(
-            downloadLanguageDialogType = DownloadLanguageFileDialogType.Default,
-            fileSizeFormatter = DefaultFileSizeFormatter(LocalContext.current),
-            fileSize = 4000L,
-            isCheckBoxEnabled = false,
-            onSavingModeStateChange = {},
-            onConfirmDownload = {},
-            onCancel = {},
-        )
-    }
-}
-
-@Composable
-@Preview
-private fun PrefDownloadLanguageFileDialogPrivatePreview() {
-    FirefoxTheme(theme = Theme.Private) {
+private fun PrefDownloadLanguageFileDialogPreview(
+    @PreviewParameter(PreviewThemeProvider::class) theme: Theme,
+) {
+    FirefoxTheme(theme) {
         DownloadLanguageFileDialog(
             downloadLanguageDialogType = DownloadLanguageFileDialogType.Default,
             fileSizeFormatter = DefaultFileSizeFormatter(LocalContext.current),

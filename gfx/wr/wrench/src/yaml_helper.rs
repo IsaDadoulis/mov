@@ -333,6 +333,9 @@ impl YamlHelper for Yaml {
                     let (function, ref args, reminder) = parse_function(slice);
                     slice = reminder;
                     let mx = match function {
+                        "identity" => {
+                            LayoutTransform::identity()
+                        }
                         "translate" if args.len() >= 2 => {
                             let z = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(0.);
                             LayoutTransform::translation(
@@ -476,6 +479,10 @@ impl YamlHelper for Yaml {
                     top_right,
                     bottom_left,
                     bottom_right,
+                    shape_top_left: 1.0,
+                    shape_top_right: 1.0,
+                    shape_bottom_left: 1.0,
+                    shape_bottom_right: 1.0,
                 })
             }
             Yaml::Hash(_) => {
@@ -488,6 +495,10 @@ impl YamlHelper for Yaml {
                     top_right,
                     bottom_left,
                     bottom_right,
+                    shape_top_left: 1.0,
+                    shape_top_right: 1.0,
+                    shape_bottom_left: 1.0,
+                    shape_bottom_right: 1.0,
                 })
             }
             _ => {

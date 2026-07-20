@@ -1,6 +1,4 @@
-/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*-
- * vim: set ts=8 sts=2 et sw=2 tw=80:
- * This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -752,6 +750,11 @@ struct MOZ_STACK_CLASS BytecodeEmitter {
   [[nodiscard]] bool emitPropLHS(PropertyAccess* prop);
   [[nodiscard]] bool emitPropIncDec(UnaryNode* incDec, ValueUsage valueUsage);
 
+  // Emit an ArgumentsLength node, leaving the value of |arguments.length| on
+  // the stack. Uses the JSOp::ArgumentsLength fast path when the optimization
+  // is still eligible, otherwise falls back to reading the |arguments| binding.
+  [[nodiscard]] bool emitArgumentsLength();
+
   [[nodiscard]] bool emitComputedPropertyName(UnaryNode* computedPropName);
 
   // Emit bytecode to put operands for a JSOp::GetElem/CallElem/SetElem/DelElem
@@ -1029,11 +1032,6 @@ struct MOZ_STACK_CLASS BytecodeEmitter {
       TaggedParserAtomIndex nameForAnonymousClass =
           TaggedParserAtomIndex::null());
 
-  [[nodiscard]] bool emitSuperElemOperands(
-      PropertyByValue* elem, EmitElemOption opts = EmitElemOption::Get);
-  [[nodiscard]] bool emitSuperGetElem(PropertyByValue* elem,
-                                      bool isCall = false);
-
   [[nodiscard]] bool emitCalleeAndThis(ParseNode* callee, CallNode* maybeCall,
                                        CallOrNewEmitter& cone);
 
@@ -1054,9 +1052,6 @@ struct MOZ_STACK_CLASS BytecodeEmitter {
 
   [[nodiscard]] bool emitNewPrivateName(TaggedParserAtomIndex bindingName,
                                         TaggedParserAtomIndex symbolName);
-
-  template <class ClassMemberType>
-  [[nodiscard]] bool emitNewPrivateNames(ListNode* classMembers);
 
   [[nodiscard]] bool emitNewPrivateNames(TaggedParserAtomIndex privateBrandName,
                                          ListNode* classMembers);

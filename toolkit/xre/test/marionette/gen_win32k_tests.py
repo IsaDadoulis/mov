@@ -29,9 +29,7 @@ def set_default(d):
     output.write(
         """
         if self.default_is is not {}:
-            return\n""".format(
-            "True" if d == "T" else "False"
-        )
+            return\n""".format("True" if d == "T" else "False")
     )
 
 
@@ -72,15 +70,6 @@ def set_header(enable):
         )
 
 
-def set_bad_requirements(enabled):
-    output.write(
-        """
-        self.marionette.set_pref(Prefs.WEBGL, {})\n""".format(
-            "False" if enabled else "True"
-        )
-    )
-
-
 def restart():
     output.write("\n        self.restart()\n")
 
@@ -96,9 +85,7 @@ def print_assertion(assertion):
             experimentStatus=ExperimentStatus.{},
             pref={},
             enrollmentStatusPref=ExperimentStatus.{},
-        )\n""".format(
-            *assertion
-        )
+        )\n""".format(*assertion)
     )
 
 
@@ -183,8 +170,6 @@ for line in TESTS:
             set_header(True)
         elif start == "Header-Off":
             set_header(False)
-        elif start == "Bad Requirements":
-            set_bad_requirements(True)
         elif start == "Restart":
             restart()
         elif start == "On":

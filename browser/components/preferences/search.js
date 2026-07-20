@@ -5,390 +5,38 @@
 /* import-globals-from extensionControlled.js */
 /* import-globals-from preferences.js */
 
-const lazy = {};
+ChromeUtils.importESModule(
+  "chrome://browser/content/preferences/config/search.mjs",
+  { global: "current" }
+);
 
-ChromeUtils.defineESModuleGetters(lazy, {
+const lazy = XPCOMUtils.declareLazy({
   AddonSearchEngine:
     "moz-src:///toolkit/components/search/AddonSearchEngine.sys.mjs",
-  CustomizableUI:
-    "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
+  AppProvidedConfigEngine:
+    "moz-src:///toolkit/components/search/ConfigSearchEngine.sys.mjs",
+  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
+  SearchService: "moz-src:///toolkit/components/search/SearchService.sys.mjs",
   SearchUIUtils: "moz-src:///browser/components/search/SearchUIUtils.sys.mjs",
-  SearchUtils: "moz-src:///toolkit/components/search/SearchUtils.sys.mjs",
+  separatePrivateDefaultEnabledPrefValue: {
+    pref: "browser.search.separatePrivateDefault.ui.enabled",
+    default: false,
+    onUpdate: () => window.gSearchPane._engineStore.notifyRebuildViews(),
+  },
+  separatePrivateDefaultPrefValue: {
+    pref: "browser.search.separatePrivateDefault",
+    default: false,
+    onUpdate: () => window.gSearchPane._engineStore.notifyRebuildViews(),
+  },
+  UrlbarPrefs: "moz-src:///browser/components/urlbar/UrlbarPrefs.sys.mjs",
+  UrlbarUtils: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
   UserSearchEngine:
     "moz-src:///toolkit/components/search/UserSearchEngine.sys.mjs",
 });
 
-Preferences.addAll([
-  { id: "browser.search.suggest.enabled", type: "bool" },
-  { id: "browser.urlbar.suggest.searches", type: "bool" },
-  { id: "browser.search.suggest.enabled.private", type: "bool" },
-  { id: "browser.urlbar.showSearchSuggestionsFirst", type: "bool" },
-  { id: "browser.urlbar.showSearchTerms.enabled", type: "bool" },
-  { id: "browser.urlbar.showSearchTerms.featureGate", type: "bool" },
-  { id: "browser.search.separatePrivateDefault", type: "bool" },
-  { id: "browser.search.separatePrivateDefault.ui.enabled", type: "bool" },
-  { id: "browser.urlbar.suggest.trending", type: "bool" },
-  { id: "browser.urlbar.trending.featureGate", type: "bool" },
-  { id: "browser.urlbar.recentsearches.featureGate", type: "bool" },
-  { id: "browser.urlbar.suggest.recentsearches", type: "bool" },
-  { id: "browser.urlbar.scotchBonnet.enableOverride", type: "bool" },
-
-  // Suggest Section.
-  { id: "browser.urlbar.suggest.bookmark", type: "bool" },
-  { id: "browser.urlbar.suggest.clipboard", type: "bool" },
-  { id: "browser.urlbar.suggest.history", type: "bool" },
-  { id: "browser.urlbar.suggest.openpage", type: "bool" },
-  { id: "browser.urlbar.suggest.topsites", type: "bool" },
-  { id: "browser.urlbar.suggest.engines", type: "bool" },
-  { id: "browser.urlbar.suggest.quicksuggest.all", type: "bool" },
-  { id: "browser.urlbar.suggest.quicksuggest.sponsored", type: "bool" },
-  { id: "browser.urlbar.quicksuggest.online.enabled", type: "bool" },
-]);
-
 /**
- * Generates the config needed to populate the dropdowns for the user's
- * default search engine and separate private default search engine.
- *
- * @param {object} options
- *   Options for creating the config.
- * @param {string} options.settingId
- *   The id for the particular setting.
- * @param {() => Promise<nsISearchEngine>} options.getEngine
- *   The method used to get the engine from the Search Service.
- * @param {(id: string) => Promise<void>} options.setEngine
- *   The method used to set a new engine.
- * @returns {PreferencesSettingsConfig}
+ * @import { SearchEngine } from "moz-src:///toolkit/components/search/SearchEngine.sys.mjs"
  */
-function createSearchEngineConfig({ settingId, getEngine, setEngine }) {
-  return class extends Preferences.AsyncSetting {
-    static id = settingId;
-    ENGINE_MODIFIED = "browser-search-engine-modified";
-    iconMap = new Map();
-
-    /** @type {{options: PreferencesSettingsConfig[]}} */
-    defaultGetControlConfig = { options: [] };
-
-    async get() {
-      let engine = await getEngine();
-      return engine.id;
-    }
-
-    async set(id) {
-      await setEngine(id);
-    }
-
-    async getControlConfig() {
-      let engines = await Services.search.getEngines();
-      await Promise.allSettled(engines.map(e => this.loadEngineIcon(e)));
-      return {
-        options: engines.map(engine => ({
-          value: engine.id,
-          iconSrc: this.getEngineIcon(engine),
-          controlAttrs: {
-            label: engine.name,
-          },
-        })),
-      };
-    }
-
-    getEngineIcon(engine) {
-      return this.iconMap.get(engine.id);
-    }
-
-    getPlaceholderIcon() {
-      return window.devicePixelRatio > 1
-        ? "chrome://browser/skin/search-engine-placeholder@2x.png"
-        : "chrome://browser/skin/search-engine-placeholder.png";
-    }
-
-    async loadEngineIcon(engine) {
-      try {
-        let iconURL = await engine.getIconURL();
-        let url = iconURL ?? this.getPlaceholderIcon();
-        this.iconMap.set(engine.id, url);
-        return url;
-      } catch (error) {
-        console.warn(`Failed to load icon for engine ${engine.name}:`, error);
-        let placeholderIcon = this.getPlaceholderIcon();
-        this.iconMap.set(engine.id, placeholderIcon);
-        return placeholderIcon;
-      }
-    }
-
-    setup() {
-      Services.obs.addObserver(this, this.ENGINE_MODIFIED);
-      return () => Services.obs.removeObserver(this, this.ENGINE_MODIFIED);
-    }
-
-    observe(subject, topic, data) {
-      if (topic == this.ENGINE_MODIFIED) {
-        let engine = subject.QueryInterface(Ci.nsISearchEngine);
-
-        // Clean up cache for removed engines.
-        if (data == "engine-removed") {
-          this.iconMap.delete(engine.id);
-        }
-
-        // Always emit change for any change that could affect the engine list
-        // or default.
-        this.emitChange();
-      }
-    }
-  };
-}
-
-Preferences.addSetting(
-  createSearchEngineConfig({
-    settingId: "defaultEngineNormal",
-    getEngine: () => Services.search.getDefault(),
-    setEngine: id =>
-      Services.search.setDefault(
-        Services.search.getEngineById(id),
-        Ci.nsISearchService.CHANGE_REASON_USER
-      ),
-  })
-);
-
-Preferences.addSetting({
-  id: "scotchBonnetEnabled",
-  pref: "browser.urlbar.scotchBonnet.enableOverride",
-});
-
-Preferences.addSetting({
-  id: "showSearchTermsFeatureGate",
-  pref: "browser.urlbar.showSearchTerms.featureGate",
-});
-
-Preferences.addSetting({
-  id: "searchShowSearchTermCheckbox",
-  pref: "browser.urlbar.showSearchTerms.enabled",
-  deps: ["scotchBonnetEnabled", "showSearchTermsFeatureGate"],
-  visible: ({ scotchBonnetEnabled, showSearchTermsFeatureGate }) => {
-    if (lazy.CustomizableUI.getPlacementOfWidget("search-container")) {
-      return false;
-    }
-    return showSearchTermsFeatureGate.value || scotchBonnetEnabled.value;
-  },
-  setup: onChange => {
-    // Add observer of CustomizableUI as showSearchTerms checkbox should be
-    // hidden while searchbar is enabled.
-    let customizableUIListener = {
-      onWidgetAfterDOMChange: node => {
-        if (node.id == "search-container") {
-          onChange();
-        }
-      },
-    };
-    lazy.CustomizableUI.addListener(customizableUIListener);
-    return () => lazy.CustomizableUI.removeListener(customizableUIListener);
-  },
-});
-
-Preferences.addSetting({
-  id: "separatePrivateDefaultUI",
-  pref: "browser.search.separatePrivateDefault.ui.enabled",
-  onUserChange: () => {
-    gSearchPane._engineStore.notifyRebuildViews();
-  },
-});
-
-Preferences.addSetting({
-  id: "browserSeparateDefaultEngine",
-  pref: "browser.search.separatePrivateDefault",
-  deps: ["separatePrivateDefaultUI"],
-  visible: ({ separatePrivateDefaultUI }) => {
-    return separatePrivateDefaultUI.value;
-  },
-  onUserChange: () => {
-    gSearchPane._engineStore.notifyRebuildViews();
-  },
-});
-
-Preferences.addSetting(
-  createSearchEngineConfig({
-    settingId: "defaultPrivateEngine",
-    getEngine: () => Services.search.getDefaultPrivate(),
-    setEngine: id =>
-      Services.search.setDefaultPrivate(
-        Services.search.getEngineById(id),
-        Ci.nsISearchService.CHANGE_REASON_USER
-      ),
-  })
-);
-
-Preferences.addSetting({
-  id: "searchSuggestionsEnabledPref",
-  pref: "browser.search.suggest.enabled",
-});
-
-Preferences.addSetting({
-  id: "permanentPBEnabledPref",
-  pref: "browser.privatebrowsing.autostart",
-});
-
-Preferences.addSetting({
-  id: "urlbarSuggestionsEnabledPref",
-  pref: "browser.urlbar.suggest.searches",
-});
-
-Preferences.addSetting({
-  id: "trendingFeaturegatePref",
-  pref: "browser.urlbar.trending.featureGate",
-});
-
-// The show search suggestion box behaves differently depending on whether the
-// separate search bar is shown. When the separate search bar is shown, it
-// controls just the search suggestion preference, and the
-// `urlBarSuggestionCheckbox` handles the urlbar suggestions. When the separate
-// search bar is not shown, this checkbox toggles both preferences to ensure
-// that the urlbar suggestion preference is set correctly, since that will be
-// the only bar visible.
-Preferences.addSetting({
-  id: "suggestionsInSearchFieldsCheckbox",
-  deps: ["searchSuggestionsEnabledPref", "urlbarSuggestionsEnabledPref"],
-  get(_, deps) {
-    let searchBarVisible =
-      !!lazy.CustomizableUI.getPlacementOfWidget("search-container");
-    return (
-      deps.searchSuggestionsEnabledPref.value &&
-      (searchBarVisible || deps.urlbarSuggestionsEnabledPref.value)
-    );
-  },
-  set(newCheckedValue, deps) {
-    let searchBarVisible =
-      !!lazy.CustomizableUI.getPlacementOfWidget("search-container");
-    if (!searchBarVisible) {
-      deps.urlbarSuggestionsEnabledPref.value = newCheckedValue;
-    }
-    deps.searchSuggestionsEnabledPref.value = newCheckedValue;
-    return newCheckedValue;
-  },
-});
-
-Preferences.addSetting({
-  id: "urlBarSuggestionCheckbox",
-  deps: [
-    "urlbarSuggestionsEnabledPref",
-    "suggestionsInSearchFieldsCheckbox",
-    "searchSuggestionsEnabledPref",
-    "permanentPBEnabledPref",
-  ],
-  get: (_, deps) => {
-    let searchBarVisible =
-      !!lazy.CustomizableUI.getPlacementOfWidget("search-container");
-    if (
-      deps.suggestionsInSearchFieldsCheckbox.value &&
-      searchBarVisible &&
-      deps.urlbarSuggestionsEnabledPref.value
-    ) {
-      return true;
-    }
-    return false;
-  },
-  set: (newCheckedValue, deps, setting) => {
-    if (setting.disabled) {
-      deps.urlbarSuggestionsEnabledPref.value = false;
-      return false;
-    }
-
-    let searchBarVisible =
-      !!lazy.CustomizableUI.getPlacementOfWidget("search-container");
-    if (deps.suggestionsInSearchFieldsCheckbox.value && searchBarVisible) {
-      deps.urlbarSuggestionsEnabledPref.value = newCheckedValue;
-    }
-    return newCheckedValue;
-  },
-  setup: onChange => {
-    // Add observer of CustomizableUI as checkbox should be hidden while
-    // searchbar is enabled.
-    let customizableUIListener = {
-      onWidgetAfterDOMChange: node => {
-        if (node.id == "search-container") {
-          onChange();
-        }
-      },
-    };
-    lazy.CustomizableUI.addListener(customizableUIListener);
-    return () => lazy.CustomizableUI.removeListener(customizableUIListener);
-  },
-  disabled: deps => {
-    return (
-      !deps.searchSuggestionsEnabledPref.value ||
-      deps.permanentPBEnabledPref.value
-    );
-  },
-  visible: () => {
-    let searchBarVisible =
-      !!lazy.CustomizableUI.getPlacementOfWidget("search-container");
-    return searchBarVisible;
-  },
-});
-
-Preferences.addSetting({
-  id: "showSearchSuggestionsFirstCheckbox",
-  pref: "browser.urlbar.showSearchSuggestionsFirst",
-  deps: [
-    "suggestionsInSearchFieldsCheckbox",
-    "urlbarSuggestionsEnabledPref",
-    "searchSuggestionsEnabledPref",
-    "permanentPBEnabledPref",
-  ],
-  get: (newCheckedValue, deps) => {
-    if (!deps.searchSuggestionsEnabledPref.value) {
-      return false;
-    }
-    return deps.urlbarSuggestionsEnabledPref.value ? newCheckedValue : false;
-  },
-  disabled: deps => {
-    return (
-      !deps.suggestionsInSearchFieldsCheckbox.value ||
-      !deps.urlbarSuggestionsEnabledPref.value ||
-      deps.permanentPBEnabledPref.value
-    );
-  },
-});
-
-Preferences.addSetting({
-  id: "showSearchSuggestionsPrivateWindowsCheckbox",
-  pref: "browser.search.suggest.enabled.private",
-  deps: ["searchSuggestionsEnabledPref"],
-  disabled: deps => {
-    return !deps.searchSuggestionsEnabledPref.value;
-  },
-});
-
-Preferences.addSetting({
-  id: "showTrendingSuggestionsCheckbox",
-  pref: "browser.urlbar.suggest.trending",
-  deps: [
-    "searchSuggestionsEnabledPref",
-    "permanentPBEnabledPref",
-    // Required to dynamically update the disabled state when the default engine is changed.
-    "defaultEngineNormal",
-    "trendingFeaturegatePref",
-  ],
-  visible: deps => deps.trendingFeaturegatePref.value,
-  disabled: deps => {
-    let trendingSupported = Services.search.defaultEngine.supportsResponseType(
-      lazy.SearchUtils.URL_TYPE.TRENDING_JSON
-    );
-    return (
-      !deps.searchSuggestionsEnabledPref.value ||
-      deps.permanentPBEnabledPref.value ||
-      !trendingSupported
-    );
-  },
-});
-
-Preferences.addSetting({
-  id: "urlBarSuggestionPermanentPBMessage",
-  deps: ["urlBarSuggestionCheckbox", "permanentPBEnabledPref"],
-  visible: deps => {
-    return (
-      deps.urlBarSuggestionCheckbox.visible && deps.permanentPBEnabledPref.value
-    );
-  },
-});
 
 const ENGINE_FLAVOR = "text/x-moz-search-engine";
 const SEARCH_TYPE = "default_search";
@@ -402,6 +50,7 @@ var gSearchPane = {
   init() {
     initSettingGroup("defaultEngine");
     initSettingGroup("searchSuggestions");
+    initSettingGroup("firefoxSuggest");
     this._engineStore = new EngineStore();
     gEngineView = new EngineView(this._engineStore);
 
@@ -421,153 +70,17 @@ var gSearchPane = {
 
     Services.obs.addObserver(this, "browser-search-engine-modified");
     Services.obs.addObserver(this, "intl:app-locales-changed");
-    Services.obs.addObserver(this, "quicksuggest-dismissals-changed");
     window.addEventListener("unload", () => {
       Services.obs.removeObserver(this, "browser-search-engine-modified");
       Services.obs.removeObserver(this, "intl:app-locales-changed");
-      Services.obs.removeObserver(this, "quicksuggest-dismissals-changed");
     });
 
-    Preferences.addSyncFromPrefListener(
-      document.getElementById("firefoxSuggestAll"),
-      this._onFirefoxSuggestAllChange.bind(this)
-    );
-
-    this._initRecentSeachesCheckbox();
-    this._initAddressBar();
-  },
-
-  _onFirefoxSuggestAllChange() {
-    var prefValue = Preferences.get(
-      "browser.urlbar.suggest.quicksuggest.all"
-    ).value;
-    document.getElementById("firefoxSuggestSponsored").disabled = !prefValue;
-    document.getElementById("firefoxSuggestOnlineEnabledToggle").disabled =
-      !prefValue;
-    // Don't override pref value in the UI.
-    return undefined;
-  },
-
-  _initRecentSeachesCheckbox() {
-    this._recentSearchesEnabledPref = Preferences.get(
-      "browser.urlbar.recentsearches.featureGate"
-    );
-    let recentSearchesCheckBox = document.getElementById(
-      "enableRecentSearches"
-    );
-    const listener = () => {
-      recentSearchesCheckBox.hidden = !this._recentSearchesEnabledPref.value;
-    };
-
-    this._recentSearchesEnabledPref.on("change", listener);
-    listener();
+    // Access the lazy preferences so that updates will be observed.
+    lazy.separatePrivateDefaultEnabledPrefValue;
+    lazy.separatePrivateDefaultPrefValue;
   },
 
   // ADDRESS BAR
-
-  /**
-   * Initializes the address bar section.
-   */
-  _initAddressBar() {
-    // Update the Firefox Suggest section when its Nimbus config changes.
-    let onNimbus = () => this._updateFirefoxSuggestSection();
-    NimbusFeatures.urlbar.onUpdate(onNimbus);
-    window.addEventListener("unload", () => {
-      NimbusFeatures.urlbar.offUpdate(onNimbus);
-    });
-
-    document.getElementById("clipboardSuggestion").hidden = !UrlbarPrefs.get(
-      "clipboard.featureGate"
-    );
-
-    this._updateFirefoxSuggestSection(true);
-    this._initQuickActionsSection();
-  },
-
-  /**
-   * Updates the Firefox Suggest section (in the address bar section) depending
-   * on whether the user is enrolled in a Firefox Suggest rollout.
-   *
-   * @param {boolean} [onInit]
-   *   Pass true when calling this when initializing the pane.
-   */
-  _updateFirefoxSuggestSection(onInit = false) {
-    let container = document.getElementById("firefoxSuggestContainer");
-
-    if (
-      UrlbarPrefs.get("quickSuggestEnabled") &&
-      UrlbarPrefs.get("quickSuggestSettingsUi") != QuickSuggest.SETTINGS_UI.NONE
-    ) {
-      // Update the l10n IDs of text elements.
-      let l10nIdByElementId = {
-        locationBarGroupHeader: "addressbar-header-firefox-suggest-1",
-        locationBarSuggestionLabel: "addressbar-suggest-firefox-suggest-1",
-      };
-      for (let [elementId, l10nId] of Object.entries(l10nIdByElementId)) {
-        let element = document.getElementById(elementId);
-        element.dataset.l10nIdOriginal ??= element.dataset.l10nId;
-        element.dataset.l10nId = l10nId;
-      }
-
-      // Update the learn more link in the section's description.
-      document
-        .getElementById("locationBarSuggestionLabel")
-        .classList.add("tail-with-learn-more");
-      document.getElementById("firefoxSuggestLearnMore").hidden = false;
-
-      document.getElementById("firefoxSuggestOnlineBox").hidden =
-        UrlbarPrefs.get("quickSuggestSettingsUi") !=
-        QuickSuggest.SETTINGS_UI.FULL;
-
-      this._updateDismissedSuggestionsStatus();
-      setEventListener("restoreDismissedSuggestions", "command", () =>
-        QuickSuggest.clearDismissedSuggestions()
-      );
-
-      container.hidden = false;
-    } else if (!onInit) {
-      // Firefox Suggest is not enabled. This is the default, so to avoid
-      // accidentally messing anything up, only modify the doc if we're being
-      // called due to a change in the rollout-enabled status (!onInit).
-      document
-        .getElementById("locationBarSuggestionLabel")
-        .classList.remove("tail-with-learn-more");
-      document.getElementById("firefoxSuggestLearnMore").hidden = true;
-      container.hidden = true;
-      let elementIds = ["locationBarGroupHeader", "locationBarSuggestionLabel"];
-      for (let id of elementIds) {
-        let element = document.getElementById(id);
-        if (element.dataset.l10nIdOriginal) {
-          document.l10n.setAttributes(element, element.dataset.l10nIdOriginal);
-          delete element.dataset.l10nIdOriginal;
-        }
-      }
-    }
-  },
-
-  _initQuickActionsSection() {
-    let showPref = Preferences.get("browser.urlbar.quickactions.showPrefs");
-    let scotchBonnet = Preferences.get(
-      "browser.urlbar.scotchBonnet.enableOverride"
-    );
-    let showQuickActionsGroup = () => {
-      document.getElementById("quickActionsBox").hidden = !(
-        showPref.value || scotchBonnet.value
-      );
-    };
-    showPref.on("change", showQuickActionsGroup);
-    showQuickActionsGroup();
-  },
-
-  /**
-   * Enables/disables the "Restore" button for dismissed Firefox Suggest
-   * suggestions.
-   */
-  async _updateDismissedSuggestionsStatus() {
-    document.getElementById("restoreDismissedSuggestions").disabled =
-      !(await QuickSuggest.canClearDismissedSuggestions());
-  },
-
   handleEvent(aEvent) {
     if (aEvent.type != "command") {
       return;
@@ -607,21 +120,12 @@ var gSearchPane = {
         break;
       }
       case "browser-search-engine-modified": {
-        let engine = subject.QueryInterface(Ci.nsISearchEngine);
-        switch (data) {
-          case "engine-default": {
-            // Pass through to the engine store to handle updates.
-            this._engineStore.browserSearchEngineModified(engine, data);
-            break;
-          }
-          default:
-            this._engineStore.browserSearchEngineModified(engine, data);
-        }
+        this._engineStore.browserSearchEngineModified(
+          subject.wrappedJSObject,
+          data
+        );
         break;
       }
-      case "quicksuggest-dismissals-changed":
-        this._updateDismissedSuggestionsStatus();
-        break;
     }
   },
 
@@ -630,9 +134,10 @@ var gSearchPane = {
   },
 
   async setDefaultEngine() {
-    await Services.search.setDefault(
-      document.getElementById("defaultEngine").selectedItem.engine,
-      Ci.nsISearchService.CHANGE_REASON_USER
+    await lazy.SearchService.setDefault(
+      document.getElementById("defaultEngine").selectedItem.engine
+        .originalEngine,
+      lazy.SearchService.CHANGE_REASON.USER
     );
     if (ExtensionSettingsStore.getSetting(SEARCH_TYPE, SEARCH_KEY) !== null) {
       ExtensionSettingsStore.select(
@@ -644,9 +149,10 @@ var gSearchPane = {
   },
 
   async setDefaultPrivateEngine() {
-    await Services.search.setDefaultPrivate(
-      document.getElementById("defaultPrivateEngine").selectedItem.engine,
-      Ci.nsISearchService.CHANGE_REASON_USER
+    await lazy.SearchService.setDefaultPrivate(
+      document.getElementById("defaultPrivateEngine").selectedItem.engine
+        .originalEngine,
+      lazy.SearchService.CHANGE_REASON.USER
     );
   },
 };
@@ -670,7 +176,7 @@ class EngineStore {
   #listeners = [];
 
   async init() {
-    let engines = await Services.search.getEngines();
+    let engines = await lazy.SearchService.getEngines();
 
     let visibleEngines = engines.filter(e => !e.hidden);
     for (let engine of visibleEngines) {
@@ -679,7 +185,7 @@ class EngineStore {
     this.notifyRowCountChanged(0, visibleEngines.length);
 
     gSearchPane.showRestoreDefaults(
-      engines.some(e => e.isAppProvided && e.hidden)
+      engines.some(e => e instanceof lazy.AppProvidedConfigEngine && e.hidden)
     );
   }
 
@@ -751,10 +257,10 @@ class EngineStore {
   }
 
   /**
-   * Converts an nsISearchEngine object into an Engine Store
+   * Converts an SearchEngine object into an Engine Store
    * search engine object.
    *
-   * @param {nsISearchEngine} aEngine
+   * @param {SearchEngine} aEngine
    *   The search engine to convert.
    * @returns {object}
    *   The EngineStore search engine object.
@@ -763,13 +269,12 @@ class EngineStore {
     var clonedObj = {
       iconURL: null,
     };
-    for (let i of ["id", "name", "alias", "hidden", "isAppProvided"]) {
+    for (let i of ["id", "name", "alias", "hidden"]) {
       clonedObj[i] = aEngine[i];
     }
-    clonedObj.isAddonEngine =
-      aEngine.wrappedJSObject instanceof lazy.AddonSearchEngine;
-    clonedObj.isUserEngine =
-      aEngine.wrappedJSObject instanceof lazy.UserSearchEngine;
+    clonedObj.isAddonEngine = aEngine instanceof lazy.AddonSearchEngine;
+    clonedObj.isAppProvided = aEngine instanceof lazy.AppProvidedConfigEngine;
+    clonedObj.isUserEngine = aEngine instanceof lazy.UserSearchEngine;
     clonedObj.originalEngine = aEngine;
 
     // Trigger getting the iconURL for this engine.
@@ -825,14 +330,19 @@ class EngineStore {
     var removedEngine = this.engines.splice(index, 1)[0];
     this.engines.splice(aNewIndex, 0, removedEngine);
 
-    return Services.search.moveEngine(aEngine.originalEngine, aNewIndex);
+    return lazy.SearchService.moveEngine(
+      aEngine.originalEngine,
+      aNewIndex,
+      null,
+      true
+    );
   }
 
   /**
    * Called when a search engine is removed.
    *
-   * @param {nsISearchEngine} aEngine
-   *   The Engine being removed. Note that this is an nsISearchEngine object.
+   * @param {SearchEngine} aEngine
+   *   The Engine being removed. Note that this is an SearchEngine object.
    */
   removeEngine(aEngine) {
     if (this.engines.length == 1) {
@@ -848,7 +358,7 @@ class EngineStore {
 
     this.engines.splice(index, 1)[0];
 
-    if (aEngine.isAppProvided) {
+    if (aEngine instanceof lazy.AppProvidedConfigEngine) {
       gSearchPane.showRestoreDefaults(true);
     }
 
@@ -861,11 +371,10 @@ class EngineStore {
    * Update the default engine UI and engine tree view as appropriate when engine changes
    * or locale changes occur.
    *
-   * @param {nsISearchEngine} engine
+   * @param {SearchEngine} engine
    * @param {string} data
    */
   browserSearchEngineModified(engine, data) {
-    engine.QueryInterface(Ci.nsISearchEngine);
     switch (data) {
       case "engine-added":
         this.addEngine(engine);
@@ -893,7 +402,7 @@ class EngineStore {
     // _cloneEngine is necessary here because all functions in
     // this file work on EngineStore search engine objects.
     let appProvidedEngines = (
-      await Services.search.getAppProvidedEngines()
+      await lazy.SearchService.getAppProvidedEngines()
     ).map(this._cloneEngine, this);
 
     for (var i = 0; i < appProvidedEngines.length; ++i) {
@@ -912,7 +421,7 @@ class EngineStore {
         this.engines.splice(i, 0, e);
         let engine = e.originalEngine;
         engine.hidden = false;
-        await Services.search.moveEngine(engine, i);
+        await lazy.SearchService.moveEngine(engine, i, null, true);
         added++;
       }
     }
@@ -922,12 +431,12 @@ class EngineStore {
     let policyRemovedEngineNames =
       Services.policies.getActivePolicies()?.SearchEngines?.Remove || [];
     for (let engineName of policyRemovedEngineNames) {
-      let engine = Services.search.getEngineByName(engineName);
+      let engine = lazy.SearchService.getEngineByName(engineName);
       if (engine) {
         try {
-          await Services.search.removeEngine(
+          await lazy.SearchService.removeEngine(
             engine,
-            Ci.nsISearchService.CHANGE_REASON_ENTERPRISE
+            lazy.SearchService.CHANGE_REASON.ENTERPRISE
           );
         } catch (ex) {
           // Engine might not exist
@@ -935,7 +444,7 @@ class EngineStore {
       }
     }
 
-    Services.search.resetToAppDefaultEngine();
+    lazy.SearchService.resetToAppDefaultEngine();
     gSearchPane.showRestoreDefaults(false);
     this.notifyRebuildViews();
     return added;
@@ -968,7 +477,7 @@ class EngineView {
     this._engineList = document.getElementById("engineList");
     this._engineList.view = this;
 
-    UrlbarPrefs.addObserver(this);
+    lazy.UrlbarPrefs.addObserver(this);
     aEngineStore.addListener(this);
 
     this.loadL10nNames();
@@ -982,8 +491,8 @@ class EngineView {
     this._localShortcutL10nNames = new Map();
 
     let getIDs = (suffix = "") =>
-      UrlbarUtils.LOCAL_SEARCH_MODES.map(mode => {
-        let name = UrlbarUtils.getResultSourceName(mode.source);
+      lazy.UrlbarUtils.LOCAL_SEARCH_MODES.map(mode => {
+        let name = lazy.UrlbarUtils.getResultSourceName(mode.source);
         return { id: `urlbar-search-mode-${name}${suffix}` };
       });
 
@@ -997,7 +506,7 @@ class EngineView {
       let localizedNames = await document.l10n.formatValues(localizedIDs);
       let englishNames = await englishSearchStrings.formatValues(englishIDs);
 
-      UrlbarUtils.LOCAL_SEARCH_MODES.forEach(({ source }, index) => {
+      lazy.UrlbarUtils.LOCAL_SEARCH_MODES.forEach(({ source }, index) => {
         let localizedName = localizedNames[index];
         let englishName = englishNames[index];
 
@@ -1086,8 +595,8 @@ class EngineView {
   }
 
   isEngineSelectedAndRemovable() {
-    let defaultEngine = Services.search.defaultEngine;
-    let defaultPrivateEngine = Services.search.defaultPrivateEngine;
+    let defaultEngine = lazy.SearchService.defaultEngine;
+    let defaultPrivateEngine = lazy.SearchService.defaultPrivateEngine;
     // We don't allow the last remaining engine to be removed, thus the
     // `this.lastEngineIndex != 0` check.
     // We don't allow the default engine to be removed.
@@ -1112,9 +621,9 @@ class EngineView {
    */
   async promptAndRemoveEngine(engine) {
     if (engine.isAppProvided) {
-      Services.search.removeEngine(
+      lazy.SearchService.removeEngine(
         this.selectedEngine.originalEngine,
-        Ci.nsISearchService.CHANGE_REASON_USER
+        lazy.SearchService.CHANGE_REASON.USER
       );
       return;
     }
@@ -1148,9 +657,9 @@ class EngineView {
 
     // Button 0 is the remove button.
     if (button == 0) {
-      Services.search.removeEngine(
+      lazy.SearchService.removeEngine(
         this.selectedEngine.originalEngine,
-        Ci.nsISearchService.CHANGE_REASON_USER
+        lazy.SearchService.CHANGE_REASON.USER
       );
     }
   }
@@ -1169,7 +678,7 @@ class EngineView {
     if (index < engineCount) {
       return null;
     }
-    return UrlbarUtils.LOCAL_SEARCH_MODES[index - engineCount];
+    return lazy.UrlbarUtils.LOCAL_SEARCH_MODES[index - engineCount];
   }
 
   /**
@@ -1232,7 +741,7 @@ class EngineView {
             break;
           case "editEngineButton":
             if (this.selectedEngine.isUserEngine) {
-              let engine = this.selectedEngine.originalEngine.wrappedJSObject;
+              let engine = this.selectedEngine.originalEngine;
               gSubDialog.open(
                 "chrome://browser/content/search/addEngine.xhtml",
                 { features: "resizable=no, modal=yes" },
@@ -1379,10 +888,10 @@ class EngineView {
 
   // nsITreeView
   get rowCount() {
-    let localModes = UrlbarUtils.LOCAL_SEARCH_MODES;
-    if (!UrlbarPrefs.get("scotchBonnet.enableOverride")) {
+    let localModes = lazy.UrlbarUtils.LOCAL_SEARCH_MODES;
+    if (!lazy.UrlbarPrefs.get("scotchBonnet.enableOverride")) {
       localModes = localModes.filter(
-        mode => mode.source != UrlbarUtils.RESULT_SOURCE.ACTIONS
+        mode => mode.source != lazy.UrlbarUtils.RESULT_SOURCE.ACTIONS
       );
     }
     return this._engineStore.engines.length + localModes.length;
@@ -1412,7 +921,9 @@ class EngineView {
       let shortcut = this._getLocalShortcut(index);
       if (shortcut) {
         if (
-          UrlbarPrefs.getScotchBonnetPref("searchRestrictKeywords.featureGate")
+          lazy.UrlbarPrefs.getScotchBonnetPref(
+            "searchRestrictKeywords.featureGate"
+          )
         ) {
           let keywords = this._localShortcutL10nNames
             .get(shortcut.source)
@@ -1481,7 +992,7 @@ class EngineView {
       // the icons in CSS.
       let shortcut = this._getLocalShortcut(index);
       if (shortcut) {
-        return UrlbarUtils.getResultSourceName(shortcut.source);
+        return lazy.UrlbarUtils.getResultSourceName(shortcut.source);
       }
     }
     return "";
@@ -1517,7 +1028,7 @@ class EngineView {
     if (column.id == "engineShown") {
       let shortcut = this._getLocalShortcut(index);
       if (shortcut) {
-        return UrlbarPrefs.get(shortcut.pref);
+        return lazy.UrlbarPrefs.get(shortcut.pref);
       }
       return !this._engineStore.engines[index].originalEngine.hideOneOffButton;
     }
@@ -1539,7 +1050,7 @@ class EngineView {
     if (column.id == "engineShown") {
       let shortcut = this._getLocalShortcut(index);
       if (shortcut) {
-        UrlbarPrefs.set(shortcut.pref, value == "true");
+        lazy.UrlbarPrefs.set(shortcut.pref, value == "true");
         this.invalidate();
         return;
       }
@@ -1577,9 +1088,10 @@ class EngineView {
   async #changeKeyword(aEngine, aNewKeyword) {
     let keyword = aNewKeyword.trim();
     if (keyword) {
-      let isBookmarkDuplicate = !!(await PlacesUtils.keywords.fetch(keyword));
+      let isBookmarkDuplicate =
+        !!(await lazy.PlacesUtils.keywords.fetch(keyword));
 
-      let dupEngine = await Services.search.getEngineByAlias(keyword);
+      let dupEngine = await lazy.SearchService.getEngineByAlias(keyword);
       let isEngineDuplicate = dupEngine !== null && dupEngine.id != aEngine.id;
 
       // Notify the user if they have chosen an existing engine/bookmark keyword
@@ -1617,7 +1129,7 @@ class EngineView {
    *   Resolves to true if the name was changed.
    */
   async #changeName(aEngine, aNewName) {
-    let valid = aEngine.originalEngine.wrappedJSObject.rename(aNewName);
+    let valid = aEngine.originalEngine.rename(aNewName);
     if (!valid) {
       let msg = await document.l10n.formatValue(
         "edit-engine-name-warning-duplicate",
