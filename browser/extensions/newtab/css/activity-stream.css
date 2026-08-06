@@ -77,8 +77,7 @@ input {
   --newtab-inner-box-shadow-color: rgba(0, 0, 0, 0.1);
   --newtab-section-card-box-shadow-color: rgba(58, 57, 68, 20%);
   --newtab-overlay-color: color-mix(in srgb, var(--newtab-background-color) 85%, transparent);
-  --border-radius-large: 0px;
-  --newtab-textbox-focus-boxshadow: 0 0 0 1px var(--newtab-primary-action-background), 0 0 0 4px rgba(var(--newtab-primary-action-background), 0.3);
+  --border-radius-large: 16px;
   --newtab-button-secondary-color: inherit;
 }
 :root[lwt-newtab-brighttext] {
@@ -1272,7 +1271,7 @@ main.newtab-main section {
 .top-site-outer {
   width: 120px;
   margin-block-end: var(--space-medium);
-  border-radius: var(--border-radius-large);
+  border-radius: 0;
   display: inline-block;
 }
 .top-site-outer .top-site-inner {
@@ -16991,4 +16990,19 @@ hr {
 }
 .nova-enabled .ds-card.ds-spoc .story-footer .ds-spoc-sponsored {
   font-size: var(--font-size-small);
+}
+
+/* Mov: force all corners sharp everywhere, override everything */
+:root,
+.activity-stream,
+.nova-enabled {
+  --border-radius-small: 0 !important;
+  --border-radius-medium: 0 !important;
+  --border-radius-large: 0 !important;
+  --border-radius-xlarge: 0 !important;
+  --border-radius-xxlarge: 0 !important;
+  --card-border-radius: 0 !important;
+  --button-border-radius: 0 !important;
+  --panel-border-radius: 0 !important;
+  --panel-menuitem-border-radius: 0 !important;
 }

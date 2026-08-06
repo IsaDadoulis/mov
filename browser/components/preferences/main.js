@@ -606,9 +606,8 @@ function createDefaultBrowserConfig({
     l10nId: "is-default-browser-2",
     control: "moz-promo",
     controlAttrs: {
-      imagesrc: "chrome://global/skin/illustrations/kit-happy.svg",
-      imagedisplay: "cover",
-    },
+    /*  imagesrc: "chrome://global/skin/illustrations/kit-happy.svg",
+      imagedisplay: "cover", */},
   };
 
   const isNotDefaultPane = {
@@ -627,10 +626,7 @@ function createDefaultBrowserConfig({
         },
       },
     ],
-    controlAttrs: {
-      imagesrc: "chrome://global/skin/illustrations/kit-concerned.svg",
-      imagedisplay: "cover",
-    },
+    controlAttrs: {},
   };
 
   const items = includeIsDefaultPane

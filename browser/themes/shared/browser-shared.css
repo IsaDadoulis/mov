@@ -1738,3 +1738,7 @@ popupnotificationcontent {
 #bookmarksToolbarFolderMenu {
   --menuitem-icon: url("chrome://browser/skin/places/bookmarksToolbar.svg");
 }
+
+/* Mov: hide sidebar toggle button */
+#sidebar-button { display: none !important; }
+

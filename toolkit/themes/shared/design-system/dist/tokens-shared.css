@@ -27,7 +27,7 @@
     --border-color-interactive-disabled: var(--border-color-interactive);
     --border-color-selected: var(--color-accent-primary);
     --border-color-transparent: transparent;
-    --border-radius-circle: 9999px;
+    --border-radius-circle: 0px;
     --border-radius-xsmall: 0px;
     --border-radius-small: 0px;
     --border-radius-medium: 0px;
@@ -732,9 +732,9 @@
       --border-color-interactive: light-dark(var(--color-gray-35), var(--color-gray-45));
       --border-color-interactive-disabled: light-dark(var(--color-gray-25), var(--color-gray-60));
       --border-color-transparent: transparent;
-      --border-radius-large: 12px;
-      --border-radius-xlarge: 16px;
-      --border-radius-xxlarge: 24px;
+      --border-radius-large: 0px;
+      --border-radius-xlarge: 0px;
+      --border-radius-xxlarge: 0px;
 
       /** box-shadow **/
       --box-shadow-color-darker-layer-1: light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.2));

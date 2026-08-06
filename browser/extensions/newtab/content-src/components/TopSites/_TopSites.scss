@@ -172,7 +172,7 @@ $calculated-max-width-twice-widest: $break-point-widest + 2 * $card-width;
   width: 120px;
   // Compact layout spacing migrated from .thumbs-ui-compact
   margin-block-end: var(--space-medium);
-  border-radius: var(--border-radius-large);
+  border-radius: 0;
   display: inline-block;
 
   .top-site-inner {

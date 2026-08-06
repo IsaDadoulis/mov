@@ -32,9 +32,9 @@
   --border-color-interactive: light-dark(var(--color-gray-35), var(--color-gray-45));
   --border-color-interactive-disabled: light-dark(var(--color-gray-25), var(--color-gray-60));
   --border-color-transparent: transparent;
-  --border-radius-large: 12px;
-  --border-radius-xlarge: 16px;
-  --border-radius-xxlarge: 24px;
+  --border-radius-large: 0px;
+  --border-radius-xlarge: 0px;
+  --border-radius-xxlarge: 0px;
   /** box-shadow **/
   --box-shadow-color-darker-layer-1: light-dark(rgba(0, 0, 0, 15%), rgba(0, 0, 0, 20%));
   --box-shadow-color-darker-layer-2: light-dark(rgba(0, 0, 0, 20%), rgba(0, 0, 0, 40%));
@@ -467,7 +467,7 @@ input {
   --newtab-inner-box-shadow-color: rgba(0, 0, 0, 0.1);
   --newtab-section-card-box-shadow-color: rgba(58, 57, 68, 20%);
   --newtab-overlay-color: color-mix(in srgb, var(--newtab-background-color) 85%, transparent);
-  --border-radius-large: 16px;
+  --border-radius-large: 0px;
   --newtab-button-secondary-color: inherit;
 }
 :root[lwt-newtab-brighttext] {
@@ -1653,7 +1653,7 @@ main.newtab-main section {
 .top-site-outer {
   width: 120px;
   margin-block-end: var(--space-medium);
-  border-radius: var(--border-radius-large);
+  border-radius: 0;
   display: inline-block;
 }
 .top-site-outer .top-site-inner {
@@ -15930,4 +15930,20 @@ hr {
 }
 .nova-enabled .ds-card.ds-spoc .story-footer .ds-spoc-sponsored {
   font-size: var(--font-size-small);
+}
+
+
+/* Mov: force all corners sharp everywhere, override everything */
+:root,
+.activity-stream,
+.nova-enabled {
+  --border-radius-small: 0 !important;
+  --border-radius-medium: 0 !important;
+  --border-radius-large: 0 !important;
+  --border-radius-xlarge: 0 !important;
+  --border-radius-xxlarge: 0 !important;
+  --card-border-radius: 0 !important;
+  --button-border-radius: 0 !important;
+  --panel-border-radius: 0 !important;
+  --panel-menuitem-border-radius: 0 !important;
 }
