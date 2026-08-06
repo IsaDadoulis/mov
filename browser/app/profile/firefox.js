@@ -1932,10 +1932,10 @@ pref("browser.newtabpage.activity-stream.fxaccounts.endpoint", "https://accounts
 pref("browser.newtabpage.activity-stream.improvesearch.topSiteSearchShortcuts", true);
 
 // ASRouter provider configuration
-pref("browser.newtabpage.activity-stream.asrouter.providers.message-groups", "");
-pref("browser.newtabpage.activity-stream.asrouter.providers.onboarding", "");
-pref("browser.newtabpage.activity-stream.asrouter.providers.cfr", "");
-pref("browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments", "");
+pref("browser.newtabpage.activity-stream.asrouter.providers.message-groups", "{}");
+pref("browser.newtabpage.activity-stream.asrouter.providers.onboarding", "{}");
+pref("browser.newtabpage.activity-stream.asrouter.providers.cfr", "{}");
+pref("browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments", "{}");
 
 // ASRouter user prefs
 pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons", false);
