@@ -2863,7 +2863,12 @@ pref("network.trr_ui.fallback_was_checked", true);
 // Normandy client preferences
 pref("app.normandy.api_url", "https://normandy.cdn.mozilla.net/api/v1");
 pref("app.normandy.dev_mode", false);
-pref("app.normandy.enabled", true);
+pref("app.normandy.enabled", false);
+
+// Mov: disable Nimbus experiments and rollouts
+pref("messaging-system.rsexperimentloader.enabled", false);
+pref("nimbus.rollouts.enabled", false);
+
 pref("app.normandy.first_run", true);
 pref("app.normandy.logging.level", 50); // Warn
 pref("app.normandy.run_interval_seconds", 21600); // 6 hours
