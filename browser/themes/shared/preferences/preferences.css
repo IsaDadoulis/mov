@@ -1683,3 +1683,7 @@ setting-pane[onsearchpane] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Mov: hide the Labs (experimental features) category */
+#category-experimental { display: none !important; }
+
