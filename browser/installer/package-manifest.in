@@ -171,6 +171,7 @@
 @BINPATH@/@MOZ_APP_NAME@
 #endif
 @RESPATH@/application.ini
+@RESPATH@/mov.cfg
 #ifdef MOZ_UPDATER
 # update-settings.ini has been removed on macOS.
 #ifndef XP_MACOSX

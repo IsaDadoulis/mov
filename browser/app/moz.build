@@ -54,6 +54,9 @@ SOURCES += [
 # Neither channel-prefs.js nor firefox.exe want to end up in dist/bin/browser.
 DIST_SUBDIR = ""
 
+# Mov: ship locked autoconfig file to dist root (next to the executable)
+FINAL_TARGET_FILES += ["mov.cfg"]
+
 LOCAL_INCLUDES += [
     "!/build",
     "/toolkit/xre",

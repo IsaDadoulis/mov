@@ -3638,3 +3638,7 @@ pref("distribution.mozillaonline.ignore", true);
 #ifdef XP_MACOSX
   pref("browser.macAppMenu.setAsDefaultShown", false);
 #endif
+
+// Mov: load locked autoconfig (mov.cfg)
+pref("general.config.filename", "mov.cfg");
+pref("general.config.obscure_value", 0);
