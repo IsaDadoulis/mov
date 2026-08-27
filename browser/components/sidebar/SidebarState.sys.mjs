@@ -430,12 +430,15 @@ export class SidebarState {
     this.#props.collapsedToolsHeight = height;
     this.updateToolsHeight();
   }
-
+  
   get defaultLauncherVisible() {
     if (!this.revampEnabled) {
       return false;
     }
-
+    // Mov: signature sidebar is always visible when visibility is "always-show"
+    if (this.revampVisibility == "always-show") {
+      return true;
+    }
     // default/fallback value for vertical tabs is to always be visible initially
     if (lazy.verticalTabsEnabled) {
       return true;
