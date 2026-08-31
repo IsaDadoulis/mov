@@ -13,3 +13,5 @@
 -vendor-short-name = Mountain Bird
 -firefoxlabs-brand-name = Mov Labs
 trademarkInfo = { " " }
+-firefoxview-brand-name = Mov View
+-firefox-suggest-brand-name = Mov Suggest
