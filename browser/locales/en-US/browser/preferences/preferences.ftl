@@ -1473,7 +1473,7 @@ sync-engine-payment-methods2 =
 
 sync-engine-addons =
     .label = Add-ons
-    .tooltiptext = Extensions and themes for Firefox desktop
+    .tooltiptext = Extensions and themes for Mov desktop
     .accesskey = A
 
 sync-engine-settings =

@@ -2462,6 +2462,15 @@ pref("privacy.trackingprotection.fingerprinting.enabled", true);
 // Enable cryptomining blocking by default for all channels, only on desktop.
 pref("privacy.trackingprotection.cryptomining.enabled", true);
 
+
+
+// Mov: enable built-in adblock-rust content-classifier engine (privacy protection)
+pref("privacy.trackingprotection.content.protection.enabled", true);
+pref("privacy.trackingprotection.content.protection.engines", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers");
+pref("privacy.trackingprotection.content.protection.engines.pbmode", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers");
+
+
+
 // Skip earlyBlankFirstPaint by default if resistFingerprinting is enabled.
 pref("privacy.resistFingerprinting.skipEarlyBlankFirstPaint", true);
 
