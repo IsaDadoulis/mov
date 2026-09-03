@@ -38,6 +38,14 @@ BROWSER_CHROME_MANIFESTS += [
     "test/browser/browser.toml",
 ]
 
+# Mov: bundle EasyList filter list so ad-blocking works offline without a
+# third-party network dependency. Loaded by the content-classifier engine via
+# the resource:// URL below. This ships a snapshot that updates with Mov
+# releases. TODO: upgrade to a first-class "ads" feature with managed updates.
+RESOURCE_FILES.content_classifier += [
+    "filters/easylist.txt",
+]
+
 FINAL_LIBRARY = "xul"
 
 include("/ipc/chromium/chromium-config.mozbuild")
