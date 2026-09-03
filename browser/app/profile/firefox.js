@@ -2464,13 +2464,15 @@ pref("privacy.trackingprotection.cryptomining.enabled", true);
 
 
 
-// Mov: enable built-in adblock-rust content-classifier engine (privacy + ad blocking).
-// Ad rules come from EasyList, bundled in-tree (see toolkit/components/content-classifier/filters)
-// and loaded via resource:// so blocking works offline with no third-party dependency.
+// Mov: content-classifier engine (adblock-rust) blocks ads (EasyList, bundled) AND
+// trackers/fingerprinters/cryptominers. The test_block/ads feature requires the
+// RemoteSettings-backed tracker features to be active for the engine to initialize,
+// so they're kept together. This is the working, verified configuration.
 pref("privacy.trackingprotection.content.protection.enabled", true);
 pref("privacy.trackingprotection.content.protection.test_list_urls", "resource://gre/res/content_classifier/easylist.txt");
 pref("privacy.trackingprotection.content.protection.engines", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers,test_block");
-pref("privacy.trackingprotection.content.protection.engines.pbmode", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers");
+pref("privacy.trackingprotection.content.protection.engines.pbmode", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers,test_block");
+
 
 
 // Skip earlyBlankFirstPaint by default if resistFingerprinting is enabled.
