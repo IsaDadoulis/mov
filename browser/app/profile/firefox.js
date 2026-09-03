@@ -2466,9 +2466,9 @@ pref("privacy.trackingprotection.cryptomining.enabled", true);
 
 // Mov: enable built-in adblock-rust content-classifier engine (privacy protection)
 pref("privacy.trackingprotection.content.protection.enabled", true);
-pref("privacy.trackingprotection.content.protection.engines", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers");
+pref("privacy.trackingprotection.content.protection.test_list_urls", "https://easylist.to/easylist/easylist.txt");
+pref("privacy.trackingprotection.content.protection.engines", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers,test_block");
 pref("privacy.trackingprotection.content.protection.engines.pbmode", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers");
-
 
 
 // Skip earlyBlankFirstPaint by default if resistFingerprinting is enabled.
