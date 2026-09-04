@@ -316,6 +316,7 @@ Preferences.addAll([
   { id: "privacy.trackingprotection.pbmode.enabled", type: "bool" },
   { id: "privacy.trackingprotection.fingerprinting.enabled", type: "bool" },
   { id: "privacy.trackingprotection.cryptomining.enabled", type: "bool" },
+  { id: "privacy.trackingprotection.content.protection.enabled", type: "bool" },
   { id: "privacy.trackingprotection.emailtracking.enabled", type: "bool" },
   {
     id: "privacy.trackingprotection.emailtracking.pbmode.enabled",
@@ -1171,6 +1172,11 @@ SettingGroupManager.registerGroups({
         controlAttrs: {
           href: "about:protections",
         },
+      },
+      {
+        id: "movBlockingEnabled",
+        l10nId: "mov-blocking-ads-trackers-label",
+        control: "moz-checkbox",
       },
     ],
   },
@@ -2467,6 +2473,10 @@ Preferences.addSetting({
 Preferences.addSetting({
   id: "malwareTable",
   pref: "urlclassifier.malwareTable",
+});
+Preferences.addSetting({
+  id: "movBlockingEnabled",
+  pref: "privacy.trackingprotection.content.protection.enabled",
 });
 Preferences.addSetting({
   id: "blockUncommonDownloads",
