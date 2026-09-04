@@ -50,6 +50,15 @@
                 permissions-exceptions-manage-etp-desc,
               "/>
     </hbox>
+
+    <!-- Mov: master toggle for the content-classifier ad + tracker blocking engine -->
+    <hbox id="movBlockingOption" align="center">
+      <checkbox id="movBlockingCheckbox"
+                class="content-blocking-checkbox" flex="1"
+                preference="privacy.trackingprotection.content.protection.enabled"
+                data-l10n-id="mov-blocking-ads-trackers-label"/>
+    </hbox>
+
     <hbox id="rfpIncompatibilityWarning" class="info-box-container" hidden="true">
       <vbox class="info-icon-container">
         <html:img class="info-icon"></html:img>

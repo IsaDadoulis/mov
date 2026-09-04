@@ -1966,6 +1966,11 @@ content-blocking-cryptominers-label =
   .label = Cryptominers
   .accesskey = y
 
+  
+# Mov: label for the master ad + tracker blocking toggle (content-classifier engine)
+mov-blocking-ads-trackers-label =
+  .label = Block ads and trackers
+
 # Browser fingerprinting is a method of tracking users by the configuration and settings information (their "digital fingerprint")
 # that is visible to websites they browse, rather than traditional tracking methods such as IP addresses and unique cookies.
 #
