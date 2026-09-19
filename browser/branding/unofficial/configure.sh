@@ -3,4 +3,6 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 MOZ_APP_DISPLAYNAME=Mov
+MOZ_APP_BASENAME=Mov
+MOZ_APP_REMOTINGNAME=mov
 MOZ_MACBUNDLE_ID=nightlyunofficial

@@ -1,0 +1,14 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+browser.jar:
+    content/browser/pouli/pouli.html         (ui/pouli.html)
+    content/browser/pouli/pouli.css          (ui/pouli.css)
+    content/browser/pouli/pouli.js           (ui/pouli.js)
+    content/browser/pouli/katex.min.js       (ui/katex.min.js)
+    content/browser/pouli/katex.min.css      (ui/katex.min.css)
+    content/browser/pouli/fonts/KaTeX_Main-Regular.woff2    (ui/fonts/KaTeX_Main-Regular.woff2)
+    content/browser/pouli/fonts/KaTeX_Math-Italic.woff2     (ui/fonts/KaTeX_Math-Italic.woff2)
+    content/browser/pouli/fonts/KaTeX_Size1-Regular.woff2   (ui/fonts/KaTeX_Size1-Regular.woff2)
+    content/browser/pouli/fonts/KaTeX_Size2-Regular.woff2   (ui/fonts/KaTeX_Size2-Regular.woff2)

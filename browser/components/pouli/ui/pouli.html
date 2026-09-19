@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="chrome://browser/content/pouli/katex.min.css">
+  <link rel="stylesheet" href="chrome://browser/content/pouli/pouli.css">
+</head>
+<body>
+  <header class="header">
+    <img src="chrome://branding/content/about-logo.svg"
+         alt="Pouli Mou" class="logo" width="24" height="24">
+    <h2>Pouli Mou</h2>
+    <span id="status-dot" title="Engine status"></span>
+  </header>
+
+  <!-- 3-Tier Mode Selector Segmented Control -->
+  <div id="tier-selector" class="tier-selector" role="radiogroup" aria-label="Inference Tier">
+    <button type="button" class="tier-btn active" data-tier="fast" role="radio" aria-checked="true" title="Fast Mode: Low-latency conversational 3B">
+      <span class="tier-icon">⚡</span>
+      <span class="tier-label">Fast</span>
+    </button>
+    <button type="button" class="tier-btn" data-tier="deep" role="radio" aria-checked="false" title="Deep Mode: Analytical & structured 3B">
+      <span class="tier-icon">🧠</span>
+      <span class="tier-label">Deep</span>
+    </button>
+    <button type="button" class="tier-btn" data-tier="extended" role="radio" aria-checked="false" title="Extended Mode: High-parameter local 7B GPU engine">
+      <span class="tier-icon">🔬</span>
+      <span class="tier-label">Extended</span>
+    </button>
+  </div>
+
+  <div class="quick-actions">
+    <button id="btn-summarize">Summarize tab</button>
+    <button id="btn-clear">Clear</button>
+    <label class="page-toggle" title="Include current page in chat context">
+      <input type="checkbox" id="chk-page">
+      <span>+ page</span>
+    </label>
+  </div>
+
+  <main id="chat"></main>
+
+  <footer class="input-area">
+    <textarea id="input" rows="2" placeholder="Ask Pouli anything..."></textarea>
+    <button id="btn-send">Send</button>
+  </footer>
+
+  <script src="chrome://browser/content/pouli/katex.min.js"></script>
+  <script src="chrome://browser/content/pouli/pouli.js"></script>
+</body>
+</html>

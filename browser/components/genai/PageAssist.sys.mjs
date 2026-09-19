@@ -5,11 +5,11 @@
  */
 
 /**
- * Page Assistant
+ * Page Assistant (Mov Pouli)
  */
 export const PageAssist = {
   /**
-   * Fetch AI Response
+   * Fetch AI Response using the local ML engine (summarization).
    *
    * @param {string} userPrompt
    * @param {{
@@ -23,18 +23,26 @@ export const PageAssist = {
    * @returns {Promise<string|null>}
    */
   async fetchAiResponse(userPrompt, pageData) {
-    if (!pageData) {
-      return null;
+    if (!pageData || !pageData.textContent) {
+      return "There's no readable content on this page to summarize.";
     }
 
-    // TODO: Call AI API here with prompt and page context
-    const mockAiResponse = `
-      This is a placeholder response from the AI model
-      ** User Prompt: ${userPrompt}
-      ** Page URL: ${pageData.url}
-      ** Page Title: ${pageData.title}
-    `;
+    try {
+      const { createEngine } = ChromeUtils.importESModule(
+        "chrome://global/content/ml/EngineProcess.sys.mjs"
+      );
 
-    return mockAiResponse;
+      const engine = await createEngine({ taskName: "summarization" });
+
+      // The small summarization model has a limited input size, so cap the
+      // text we feed it. (Layer 1: basic summarize. Chunking comes later.)
+      const text = pageData.textContent.slice(0, 4000);
+
+      const res = await engine.run({ args: [text] });
+      return res?.[0]?.summary_text || "No summary could be generated.";
+    } catch (error) {
+      console.error("Mov Pouli AI error:", error);
+      return "Sorry, Pouli could not process this page.";
+    }
   },
 };

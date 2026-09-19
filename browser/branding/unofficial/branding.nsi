@@ -11,15 +11,15 @@
 !define BrandFullNameInternal "Mov"
 !define BrandFullName         "Mov"
 !define CompanyName           "Mountain Bird"
-!define URLInfoAbout          "https://YOURDOMAIN.com"
-!define HelpLink              "https://YOURDOMAIN.com/support"
+!define URLInfoAbout          "https://movbrowser.com"
+!define HelpLink              "https://movbrowser.com/support"
 
-!define URLStubDownloadX86 "https://YOURDOMAIN.com/download?os=win"
-!define URLStubDownloadAMD64 "https://YOURDOMAIN.com/download?os=win64"
-!define URLStubDownloadAArch64 "https://YOURDOMAIN.com/download?os=win64-aarch64"
-!define URLManualDownload "https://YOURDOMAIN.com/download"
-!define URLSystemRequirements "https://YOURDOMAIN.com/system-requirements"
-!define Channel "unofficial"
+!define URLStubDownloadX86     "https://movbrowser.com/download?os=win"
+!define URLStubDownloadAMD64   "https://movbrowser.com/download?os=win64"
+!define URLStubDownloadAArch64 "https://movbrowser.com/download?os=win64-aarch64"
+!define URLManualDownload      "https://movbrowser.com/download"
+!define URLSystemRequirements  "https://movbrowser.com/system-requirements"
+!define Channel               "unofficial"
 
 # The installer's certificate name and issuer expected by the stub installer
 !define CertNameDownload   "Mountain Bird"

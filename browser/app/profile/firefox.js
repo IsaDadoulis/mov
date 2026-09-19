@@ -2204,7 +2204,7 @@ pref("sidebar.animation.expand-on-hover.delay-duration-ms", 200);
 // This pref is used to store user customized tools in the sidebar launcher and shouldn't be changed.
 // See https://firefox-source-docs.mozilla.org/browser/components/sidebar/docs/index.html for ways
 // you can introduce a new tool to the sidebar launcher.
-pref("sidebar.main.tools", "");
+pref("sidebar.main.tools", "aichat,pouli,history,bookmarks");
 pref("sidebar.installed.extensions", "");
 pref("sidebar.verticalTabs", false);
 pref("sidebar.verticalTabs.dragToPinPromo.dismissed", false);
@@ -2221,6 +2221,13 @@ pref("sidebar.updatedBookmarks.enabled", false);
 pref("sidebar.openTabsPanel.enabled", false);
 
 pref("sidebar.notification.badge.aichat", false);
+
+// Mov Pouli — local AI engine
+pref("browser.ml.enable", true);
+pref("browser.ml.modelCacheMaxSize", 64);
+pref("extensions.ml.enabled", true);
+pref("xpinstall.signatures.required", false);
+pref("extensions.autoDisableScopes", 0);
 
 pref("browser.ml.chat.enabled", false);
 pref("browser.ml.chat.hideLocalhost", true);
@@ -2257,7 +2264,7 @@ pref("browser.ml.linkPreview.shift", false);
 pref("browser.ml.linkPreview.shiftAlt", false);
 pref("browser.ml.linkPreview.supportedLocales", "en");
 
-pref("browser.ml.pageAssist.enabled", false);
+pref("browser.ml.pageAssist.enabled", true);
 
 // Smart Window Feature
 pref("browser.smartwindow.enabled", false);
@@ -3655,3 +3662,21 @@ pref("distribution.mozillaonline.ignore", true);
 // Mov: load locked autoconfig (mov.cfg)
 pref("general.config.filename", "mov.cfg");
 pref("general.config.obscure_value", 0);
+pref("browser.ml.pageAssist.enabled", true);
+// Expand OPFS origin quota so 4.57 GB+ models can be cached
+pref("dom.quotaManager.temporaryStorage.fixedLimit", 67108864); // 64 GB pool in KiB
+pref("dom.quotaManager.temporaryStorage.defaultRatio", 80);    // Allow 80% per origin (up to ~51 GB)
+pref("dom.quotaManager.temporaryStorage.maxRatio", 80);
+
+
+
+// 1. Keep the shortcuts feature enabled so users have the '+' button
+pref("browser.newtabpage.activity-stream.feeds.topsites", true);
+
+// 2. Empty the default seeded sites list (no Wikipedia, YouTube, Reddit, etc.)
+pref("browser.newtabpage.activity-stream.default.sites", "");
+
+// 3. Turn off Mozilla's sponsored tiles & stories
+pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
+pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+pref("browser.newtabpage.activity-stream.discoverystream.enabled", false);

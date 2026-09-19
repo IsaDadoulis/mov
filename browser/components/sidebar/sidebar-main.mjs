@@ -93,10 +93,9 @@ export default class SidebarMain extends MozLitElement {
       closeProviderl10nId: "sidebar-menu-close-ai-chatbot-provider-tooltip",
     },
 
-    viewMovAiSidebar: {
-    shortcutId: "viewMovAiSidebarKb",
-    openl10nId: "sidebar-menu-open-movai-tooltip",
-    close10nId: "sidebar-menu-close-movai-tooltip",
+    viewPouliSidebar: {
+    openl10nId: "sidebar-menu-open-pouli-tooltip",
+    close10nId: "sidebar-menu-close-pouli-tooltip",
     },
   };
 

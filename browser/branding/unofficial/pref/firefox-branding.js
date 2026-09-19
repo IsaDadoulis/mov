@@ -4,29 +4,35 @@
 
 // This file contains branding-specific prefs.
 
-pref("startup.homepage_override_url", "");
-pref("startup.homepage_welcome_url", "");
+pref("startup.homepage_override_url", "https://movbrowser.com/whatsnew");
+pref("startup.homepage_welcome_url", "https://movbrowser.com/welcome");
 pref("startup.homepage_welcome_url.additional", "");
-// The time interval between checks for a new version (in seconds)
-pref("app.update.interval", 86400); // 24 hours
-// Give the user x seconds to react before showing the big UI. default=24 hours
+
+// Support and Feedback URLs routed to your brand
+pref("app.support.baseURL", "https://movbrowser.com/support/");
+pref("app.feedback.baseURL", "https://movbrowser.com/feedback/");
+
+// Disable Mozilla Sync / FxA in Settings
+pref("identity.fxaccounts.enabled", false);
+
+// Disable Mozilla telemetry
+pref("datareporting.healthreport.uploadEnabled", false);
+pref("toolkit.telemetry.unified", false);
+pref("toolkit.telemetry.enabled", false);
+
+// Update intervals & manual fallbacks
+pref("app.update.interval", 86400);
 pref("app.update.promptWaitTime", 86400);
-// URL user can browse to manually if for some reason all update installation
-// attempts fail.
-pref("app.update.url.manual", "");
-// A default value for the "More information about this update" link
-// supplied in the "An update is available" page of the update wizard.
-pref("app.update.url.details", "");
-
-// The number of days a binary is permitted to be old
-// without checking for an update.  This assumes that
-// app.update.checkInstallTime is true.
+pref("app.update.url.manual", "https://movbrowser.com/download");
+pref("app.update.url.details", "https://movbrowser.com/releasenotes");
 pref("app.update.checkInstallTime.days", 2);
-
-// Give the user x seconds to reboot before showing a badge on the hamburger
-// button. default=immediately
 pref("app.update.badgeWaitTime", 0);
 
-// Number of usages of the web console.
-// If this is less than 5, then pasting code into the web console is disabled
+// Number of usages of the web console before paste is enabled
 pref("devtools.selfxss.count", 5);
+
+// Neutralize search partner tags
+pref("browser.search.param.ms-firefox-b", "");
+pref("browser.search.param.ms-firefox-b-e", "");
+pref("browser.search.param.ms-firefox-b-d", "");
+pref("browser.search.param.general", "");

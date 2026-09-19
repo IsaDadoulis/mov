@@ -15,6 +15,7 @@ const { DeferredTask } = ChromeUtils.importESModule(
 const toolsNameMap = {
   viewGenaiChatSidebar: "aichat",
   viewGenaiPageAssistSidebar: "aipageassist",
+  viewPouliSidebar: "pouli",
   viewTabsSidebar: "syncedtabs",
   viewHistorySidebar: "history",
   viewBookmarksSidebar: "bookmarks",
@@ -202,6 +203,21 @@ var SidebarController = {
         toolContextMenuId: "aichat",
         permissions: true,
         hideInAIWindow: true,
+      }
+    );
+
+    this.registerPrefSidebar(
+      "browser.ml.enable",
+      "viewPouliSidebar",
+      {
+        name: "pouli",
+        elementId: "sidebar-switcher-pouli",
+        url: "chrome://browser/content/pouli/pouli.html",
+        menuId: "menu_pouliSidebar",
+        menuL10nId: "Pouli Mou",
+        revampL10nId: "Pouli Mou",
+        iconUrl: "chrome://branding/content/about-logo.svg",
+        permissions: true,
       }
     );
 

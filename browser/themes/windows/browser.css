@@ -320,3 +320,67 @@ menupopup[touchmode] :is(menu, menuitem, menucaption) {
 #context-sep-navigation {
   padding-inline: 0;
 }
+
+
+/* ── Mov Ambient Cosmic Gradient Theme ──────────────────────────── */
+
+:root {
+  /* Dynamic Mov Logo Palette: Deep Indigo -> Rich Violet -> Soft Twilight */
+  --mov-gradient-bg: linear-gradient(
+    135deg,
+    #18122B 0%,
+    #251B47 35%,
+    #3F2367 70%,
+    #58287F 100%
+  );
+  --mov-accent-cyan: #4DEEEA;
+  --mov-accent-magenta: #E056FD;
+  --mov-glass-surface: rgba(255, 255, 255, 0.08);
+  --mov-glass-border: rgba(255, 255, 255, 0.14);
+}
+
+/* 1. Header Toolbar & Tabstrip Gradient (Vivaldi Style) */
+#navigator-toolbox,
+#TabsToolbar {
+  background: var(--mov-gradient-bg) !important;
+  color: #F8F9FA !important;
+  border-bottom: 1px solid var(--mov-glass-border) !important;
+}
+
+/* 2. Frosted Floating Tabs */
+.tabbrowser-tab[selected="true"] .tab-background {
+  background: rgba(255, 255, 255, 0.16) !important;
+  backdrop-filter: blur(12px) !important;
+  border: 1px solid var(--mov-glass-border) !important;
+  border-bottom: 2px solid var(--mov-accent-cyan) !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25) !important;
+}
+
+.tabbrowser-tab:hover:not([selected="true"]) .tab-background {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+.tab-label {
+  color: #FFFFFF !important;
+}
+
+/* 3. Translucent Glass URL Bar */
+#urlbar-background {
+  background: rgba(18, 14, 38, 0.75) !important;
+  border: 1px solid var(--mov-glass-border) !important;
+  border-radius: 12px !important;
+  backdrop-filter: blur(8px) !important;
+}
+
+#urlbar[focused="true"] #urlbar-background {
+  border-color: var(--mov-accent-magenta) !important;
+  box-shadow: 0 0 10px rgba(224, 86, 253, 0.3) !important;
+}
+
+/* 4. Cohesive Sidebar Header */
+#sidebar-header,
+.pouli-sidebar-header {
+  background: linear-gradient(135deg, #1C1335 0%, #2E1B4E 100%) !important;
+  border-bottom: 1px solid var(--mov-glass-border) !important;
+  color: #FFFFFF !important;
+}

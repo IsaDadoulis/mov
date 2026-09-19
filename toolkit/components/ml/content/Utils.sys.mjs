@@ -564,6 +564,7 @@ const ALWAYS_ALLOWED_HUBS = [
   "resource://",
   "http://localhost/",
   "https://localhost/",
+  "https://huggingface.co/",
 ];
 
 /**

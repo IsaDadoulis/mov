@@ -749,6 +749,19 @@ Section "-Application" APP_IDX
 ; from being set.
 Var /GLOBAL UnusedExecCatchReturn
 ExecWait '"$INSTDIR\${FileMainEXE}" --backgroundtask install' $UnusedExecCatchReturn
+
+; --- Mov AI Models Installation ---
+SetDetailsPrint both
+DetailPrint "Setting up Mov AI Models (Qwen 2.5)..."
+SetDetailsPrint none
+
+File /oname=$PLUGINSDIR\download_models.ps1 "E:\src\mov\browser\installer\windows\nsis\download_models.ps1"
+nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\download_models.ps1"'
+Delete "$PLUGINSDIR\download_models.ps1"
+
+SetDetailsPrint both
+; --- End Mov AI Models ---
+
 SectionEnd
 
 ; Cleanup operations to perform at the end of the installation.
