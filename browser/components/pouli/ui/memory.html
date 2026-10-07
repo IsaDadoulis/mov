@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pouli Memory</title>
+  <link rel="icon" href="chrome://branding/content/about-logo.svg">
+  <link rel="stylesheet" href="chrome://browser/content/pouli/memory.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <img src="chrome://branding/content/about-logo.svg" alt="" width="40" height="40">
+      <div>
+        <h1>Pouli Memory</h1>
+        <p class="profile-line">Profile: <span id="profile-name"></span></p>
+      </div>
+    </header>
+
+    <p class="intro">
+      Pouli only remembers what you save, either with the 📌 button or by saying
+      “remember that…”. Everything here stays in this profile, on this computer.
+      It's never synced or uploaded.
+    </p>
+
+    <section class="settings" aria-labelledby="settings-title">
+      <h2 id="settings-title" class="visually-hidden">Settings</h2>
+
+      <label class="setting">
+        <input type="checkbox" role="switch" id="pref-enabled">
+        <span class="setting-text">
+          <span class="setting-name">Use memory</span>
+          <span class="setting-help">Pouli reads these memories when it answers. Turn off to pause without deleting anything.</span>
+        </span>
+      </label>
+
+      <label class="setting">
+        <input type="checkbox" role="switch" id="pref-private">
+        <span class="setting-text">
+          <span class="setting-name">Allow saving in private windows</span>
+          <span class="setting-help">Private windows can always use your memories. Turn this on to let them save new ones too.</span>
+        </span>
+      </label>
+    </section>
+
+    <div class="search-row">
+      <input type="search" id="search" placeholder="Search memories" aria-label="Search memories">
+    </div>
+
+    <section class="memory-group" aria-labelledby="about-title">
+      <div class="group-head">
+        <h2 id="about-title">About you</h2>
+        <span class="group-count" id="about-count"></span>
+      </div>
+      <p class="group-help">Always shared with Pouli, so it knows who it's talking to.</p>
+      <ul class="memory-list" id="about-list"></ul>
+      <p class="empty" id="about-empty" hidden></p>
+      <form class="add-form" data-kind="about">
+        <input type="text" maxlength="500" placeholder="Add something about you, e.g. “I prefer short answers”" aria-label="Add something about you">
+        <button type="submit">Add</button>
+        <p class="form-error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section class="memory-group" aria-labelledby="notes-title">
+      <div class="group-head">
+        <h2 id="notes-title">Notes</h2>
+        <span class="group-count" id="note-count"></span>
+      </div>
+      <p class="group-help">Shared with Pouli only when they relate to what you ask.</p>
+      <ul class="memory-list" id="note-list"></ul>
+      <p class="empty" id="note-empty" hidden></p>
+      <form class="add-form" data-kind="note">
+        <input type="text" maxlength="500" placeholder="Add a note" aria-label="Add a note">
+        <button type="submit">Add</button>
+        <p class="form-error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section class="danger" aria-labelledby="danger-title">
+      <h2 id="danger-title">Delete all memories</h2>
+      <p>Removes everything Pouli remembers in this profile. This can't be undone.</p>
+      <button type="button" id="clear-all" class="danger-btn">Delete all memories</button>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="toast-undo">Undo</button>
+  </div>
+
+  <script src="chrome://browser/content/pouli/memory.js"></script>
+</body>
+</html>

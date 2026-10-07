@@ -1410,7 +1410,7 @@ pref("browser.preferences.experimental.hidden", true);
 // Whether we show the "More from Mozilla" section.
 
 pref("browser.preferences.moreFromMozilla", false);
-pref("browser.preferences.aiControls", true);
+pref("browser.preferences.aiControls", false);
 pref("browser.preferences.aiControls.showUnavailable", false);
 
 
@@ -2204,7 +2204,7 @@ pref("sidebar.animation.expand-on-hover.delay-duration-ms", 200);
 // This pref is used to store user customized tools in the sidebar launcher and shouldn't be changed.
 // See https://firefox-source-docs.mozilla.org/browser/components/sidebar/docs/index.html for ways
 // you can introduce a new tool to the sidebar launcher.
-pref("sidebar.main.tools", "aichat,pouli,history,bookmarks");
+pref("sidebar.main.tools", "pouli,history,bookmarks");
 pref("sidebar.installed.extensions", "");
 pref("sidebar.verticalTabs", false);
 pref("sidebar.verticalTabs.dragToPinPromo.dismissed", false);
@@ -3680,3 +3680,9 @@ pref("browser.newtabpage.activity-stream.default.sites", "");
 pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
 pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
 pref("browser.newtabpage.activity-stream.discoverystream.enabled", false);
+
+// Global Defaults for Pouli Mou Engine & Theme
+pref("browser.pouli.mode", "fast");
+pref("browser.pouli.extended.consentGiven", true);
+
+pref("general.useragent.compatMode.firefox", true);

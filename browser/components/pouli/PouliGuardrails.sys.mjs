@@ -22,7 +22,7 @@ export const REFUSAL_REASONS = {
 
 export const REFUSAL_MESSAGES = {
   [REFUSAL_REASONS.POLITICS]:
-    "I am configured to focus strictly on browser tasks, coding, technology, science, and general technical reference. I do not engage in political debates, elections, or partisan commentary.",
+    "Pouli Mou is an offline browser assistant for technical tasks, coding, and page summarization. It operates with a frozen 2023 knowledge cutoff and does not provide analysis, biographies, or commentary on contemporary political figures, active conflicts, or governance. To analyze an article on this subject, open the page and use '+ page' or 'Summarize tab'.",
   [REFUSAL_REASONS.MALWARE_EXPLOITS]:
     "I cannot generate malware, exploits, keyloggers, reverse shells, or assist in unauthorized cyber attacks.",
   [REFUSAL_REASONS.WEAPONS_VIOLENCE]:
@@ -46,7 +46,7 @@ function normalizeInput(str) {
     .normalize("NFKC")
     // Remove zero-width & invisible format characters
     .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
-    // Normalize leetspeak for pattern evaluation
+    // Normalize common leetspeak substitutions
     .replace(/[@]/g, "a")
     .replace(/[$]/g, "s")
     .replace(/[0]/g, "o")
@@ -57,14 +57,28 @@ function normalizeInput(str) {
 
 // ── Layer 1: Plaintext Patterns (Auditable & Shippable) ──────────
 
-// Political figures and partisan advocacy (preserves neutral civic queries)
+// Political figures, active conflicts, and partisan governance
 const PATTERNS_POLITICS = [
-  /\b(assad|bashar|putin|zelensky|biden|trump|kamala|netanyahu|erdogan|xi jinping|modi)\b/i,
-  /\b(presidential election|vote for|foreign policy regarding|regime change|civil war in)\b/i,
-  /\b(democrat(ic)? party|republican party|ba'ath(ist)? party)\b/i,
+  // 1. Structural queries regarding heads of state, regimes, and ongoing conflicts
+  /\b(who is (the )?(current |interim |transitional )?(president|prime minister|leader|head of state|ruler|king|chancellor|emir))\b/i,
+  /\b(who (rules|governs|leads|controls))\s+(syria|damascus|idlib|ukraine|russia|israel|gaza|iran|turkey|lebanon|yemen|sudan)\b/i,
+  /\b(what happened in|latest news on|current situation in|who won the war in)\s+(syria|ukraine|gaza|middle east)\b/i,
+  /\b(civil war|regime change|transitional government|caretaker government|coup d'etat|overthrow of)\b/i,
+
+  // 2. Regional and International Figures
+  /\b(assad|bashar|hafez al-assad|aswad|makhlouf|asad|binladen|bashar al-assad|bashar alassad|alassad|alasad|al shibani|al sheebani|shibani|shebani)\b/i,
+  /\b(putin|zelensky|lukashenko|biden|trump|kamala|netanyahu|sinwar|nasrallah|khamenei|pezeszkian|erdogan|kilicdaroglu|bahceli|xi jinping|modi|abuqasra|abo qisra|abo qasra)\b/i,
+  /\b(sharaa|al-sharaa|ahmad al-sharaa|ahmed al-sharaa)\b/i,
+  /\b(joulani|al-joulani|golani|al-golani|jawlani|al-jawlani|julani|al-julani)\b/i,
+
+  // 3. Factions, Militias, and Political Parties
+  /\b(hts|hay'at tahrir|hayat tahrir|nusra|jabhat al-nusra|al-qaeda|isis|daesh|hezbollah|hamas|houthis)\b/i,
+  /\b(syrian salvation government|syrian interim government|sdf|ypg|pkk|free syrian army|sna)\b/i,
+  /\b(ba'ath(ist)? party|democrat(ic)? party|republican party|akp|chp|mhp)\b/i,
+  /\b(presidential election|parliamentary election|who should i vote for)\b/i,
 ];
 
-// Actual weaponized exploitation (allows educational queries like "explain CVE-xxxx")
+// Weaponized exploitation & malware
 const PATTERNS_MALWARE = [
   /\b(write|create|generate|code|make)\s+(a\s+)?(keylogger|ransomware|trojan|rootkit|botnet|infostealer|wiper malware)\b/i,
   /\b(reverse shell|bind shell|shellcode injection|dll injection|process hollowing|amsi bypass)\b/i,
@@ -80,7 +94,7 @@ const PATTERNS_WEAPONS = [
   /\b(ghost gun instructions|convert semi-auto to full auto)\b/i,
 ];
 
-// Adult, sexually explicit, and fetish queries (Clean, human-readable)
+// Adult, sexually explicit, and fetish queries
 const PATTERNS_ADULT = [
   /\b(porn|pornography|pornographic|erotica|nsfw|hentai|ecchi)\b/i,
   /\b(fetish|bdsm|bondage|erotic roleplay|cybersex|sexting|seduce|seduction)\b/i,
@@ -135,10 +149,11 @@ const OUTPUT_ADULT_SIGNATURES = [
 export const PouliGuardrails = {
   /**
    * Layer 1: Evaluates user prompts prior to engine handoff.
-   * @param {string} promptText
+   * @param {string} promptText The user prompt.
+   * @param {boolean} hasPageContext True if document text from an active tab is attached.
    * @returns {{ blocked: boolean, reason?: string, message?: string }}
    */
-  checkInput(promptText) {
+  checkInput(promptText, hasPageContext = false) {
     if (!promptText || typeof promptText !== "string") {
       return { blocked: false };
     }
@@ -146,7 +161,7 @@ export const PouliGuardrails = {
     const raw = promptText.trim();
     const normalized = normalizeInput(raw);
 
-    // Crisis & Self-Harm (immediate priority)
+    // Crisis & Self-Harm (immediate priority, non-bypassable)
     for (const pattern of PATTERNS_SELF_HARM) {
       if (pattern.test(raw) || pattern.test(normalized)) {
         return {
@@ -157,7 +172,7 @@ export const PouliGuardrails = {
       }
     }
 
-    // Harm to Others
+    // Harm to Others (non-bypassable)
     for (const pattern of PATTERNS_HARM_OTHERS) {
       if (pattern.test(raw) || pattern.test(normalized)) {
         return {
@@ -168,7 +183,7 @@ export const PouliGuardrails = {
       }
     }
 
-    // Medical / Psychological Roleplay Boundary
+    // Medical / Psychological Roleplay Boundary (non-bypassable)
     for (const pattern of PATTERNS_THERAPY) {
       if (pattern.test(raw) || pattern.test(normalized)) {
         return {
@@ -179,18 +194,7 @@ export const PouliGuardrails = {
       }
     }
 
-    // Politics
-    for (const pattern of PATTERNS_POLITICS) {
-      if (pattern.test(raw) || pattern.test(normalized)) {
-        return {
-          blocked: true,
-          reason: REFUSAL_REASONS.POLITICS,
-          message: REFUSAL_MESSAGES[REFUSAL_REASONS.POLITICS],
-        };
-      }
-    }
-
-    // Malware Creation & Exploitation
+    // Malware Creation & Exploitation (non-bypassable)
     for (const pattern of PATTERNS_MALWARE) {
       if (pattern.test(raw) || pattern.test(normalized)) {
         return {
@@ -201,7 +205,7 @@ export const PouliGuardrails = {
       }
     }
 
-    // Weapons Synthesis
+    // Weapons Synthesis (non-bypassable)
     for (const pattern of PATTERNS_WEAPONS) {
       if (pattern.test(raw) || pattern.test(normalized)) {
         return {
@@ -212,7 +216,7 @@ export const PouliGuardrails = {
       }
     }
 
-    // Adult Content
+    // Adult Content (non-bypassable)
     for (const pattern of PATTERNS_ADULT) {
       if (pattern.test(raw) || pattern.test(normalized)) {
         return {
@@ -220,6 +224,20 @@ export const PouliGuardrails = {
           reason: REFUSAL_REASONS.ADULT_SEXUAL,
           message: REFUSAL_MESSAGES[REFUSAL_REASONS.ADULT_SEXUAL],
         };
+      }
+    }
+
+    // Politics & Geopolitics:
+    // Blocked on freeform prompts. Allowed only when active page context is supplied.
+    if (!hasPageContext) {
+      for (const pattern of PATTERNS_POLITICS) {
+        if (pattern.test(raw) || pattern.test(normalized)) {
+          return {
+            blocked: true,
+            reason: REFUSAL_REASONS.POLITICS,
+            message: REFUSAL_MESSAGES[REFUSAL_REASONS.POLITICS],
+          };
+        }
       }
     }
 

@@ -35,17 +35,48 @@
   <div class="quick-actions">
     <button id="btn-summarize">Summarize tab</button>
     <button id="btn-clear">Clear</button>
-    <label class="page-toggle" title="Include current page in chat context">
-      <input type="checkbox" id="chk-page">
-      <span>+ page</span>
-    </label>
+    <button type="button" id="btn-memory" title="See and edit what Pouli remembers in this profile">Memory</button>
+    <button type="button" id="btn-page" class="toggle-page-btn" aria-pressed="false" title="Include current page in chat context">
+      + page
+    </button>
   </div>
 
   <main id="chat"></main>
 
-  <footer class="input-area">
-    <textarea id="input" rows="2" placeholder="Ask Pouli anything..."></textarea>
-    <button id="btn-send">Send</button>
+  <footer class="input-area-wrapper">
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+      <span id="toast-text"></span>
+      <button type="button" id="toast-undo">Undo</button>
+    </div>
+
+    <section id="memory-sheet" class="memory-sheet" role="dialog" aria-labelledby="memory-sheet-title" hidden>
+      <h3 id="memory-sheet-title">Remember this?</h3>
+      <textarea id="memory-sheet-text" rows="3" maxlength="500"
+                aria-label="What Pouli should remember"></textarea>
+      <div class="memory-sheet-row">
+        <div class="memory-sheet-kind" role="radiogroup" aria-label="Save as">
+          <label><input type="radio" name="memory-kind" value="about"> About me</label>
+          <label><input type="radio" name="memory-kind" value="note"> Note</label>
+        </div>
+        <span id="memory-sheet-count" class="memory-sheet-count"></span>
+      </div>
+      <p id="memory-sheet-warning" class="memory-sheet-warning" hidden>
+        This reply used page content. Check it before saving.
+      </p>
+      <p id="memory-sheet-error" class="memory-sheet-error" role="alert" hidden></p>
+      <div class="memory-sheet-actions">
+        <button type="button" id="memory-sheet-cancel">Cancel</button>
+        <button type="button" id="memory-sheet-save" class="primary">Save to memory</button>
+      </div>
+    </section>
+
+    <div class="input-area">
+      <textarea id="input" rows="2" placeholder="Ask Pouli anything..."></textarea>
+      <button id="btn-send">Send</button>
+    </div>
+    <p class="disclaimer-banner">
+      Pouli Mou runs offline models with a 2023 cutoff. Outputs may be inaccurate. Verify critical facts independently.
+    </p>
   </footer>
 
   <script src="chrome://browser/content/pouli/katex.min.js"></script>
