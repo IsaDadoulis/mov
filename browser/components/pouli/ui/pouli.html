@@ -9,6 +9,10 @@
   <link rel="stylesheet" href="chrome://browser/content/pouli/pouli.css">
 </head>
 <body>
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <p>Drop a PDF or text file to ask Pouli about it</p>
+  </div>
+
   <header class="header">
     <img src="chrome://branding/content/about-logo.svg"
          alt="Pouli Mou" class="logo" width="24" height="24">
@@ -18,15 +22,15 @@
 
   <!-- 3-Tier Mode Selector Segmented Control -->
   <div id="tier-selector" class="tier-selector" role="radiogroup" aria-label="Inference Tier">
-    <button type="button" class="tier-btn active" data-tier="fast" role="radio" aria-checked="true" title="Fast Mode: Low-latency conversational 3B">
+    <button type="button" class="tier-btn active" data-tier="fast" role="radio" aria-checked="true" title="Fast mode: quick, direct answers (Qwen 3.5 4B)">
       <span class="tier-icon">⚡</span>
       <span class="tier-label">Fast</span>
     </button>
-    <button type="button" class="tier-btn" data-tier="deep" role="radio" aria-checked="false" title="Deep Mode: Analytical & structured 3B">
+    <button type="button" class="tier-btn" data-tier="deep" role="radio" aria-checked="false" title="Deep mode: thinks before answering math, code and reasoning questions (Qwen 3.5 4B)">
       <span class="tier-icon">🧠</span>
       <span class="tier-label">Deep</span>
     </button>
-    <button type="button" class="tier-btn" data-tier="extended" role="radio" aria-checked="false" title="Extended Mode: High-parameter local 7B GPU engine">
+    <button type="button" class="tier-btn" data-tier="extended" role="radio" aria-checked="false" title="Extended mode: largest model, most knowledge (Qwen 3.5 9B), slower without 8 GB+ graphics memory">
       <span class="tier-icon">🔬</span>
       <span class="tier-label">Extended</span>
     </button>
@@ -70,16 +74,31 @@
       </div>
     </section>
 
+    <div id="image-tray" class="image-tray" hidden></div>
+
+    <div id="attachment" class="attachment" hidden>
+      <span class="attachment-icon" aria-hidden="true">📄</span>
+      <span class="attachment-text">
+        <span id="attachment-name" class="attachment-name"></span>
+        <span id="attachment-meta" class="attachment-meta"></span>
+      </span>
+      <button type="button" id="attachment-summarize">Summarize</button>
+      <button type="button" id="attachment-remove" class="attachment-remove" title="Remove file" aria-label="Remove file">✕</button>
+    </div>
+
     <div class="input-area">
+      <button type="button" id="btn-attach" title="Attach an image, PDF or text file" aria-label="Attach an image, PDF or text file">📎</button>
+      <input type="file" id="file-input" hidden>
       <textarea id="input" rows="2" placeholder="Ask Pouli anything..."></textarea>
       <button id="btn-send">Send</button>
     </div>
     <p class="disclaimer-banner">
-      Pouli Mou runs offline models with a 2023 cutoff. Outputs may be inaccurate. Verify critical facts independently.
+      Pouli Mou runs offline AI models that don't know about recent events. Outputs may be inaccurate. Verify important facts.
     </p>
   </footer>
 
   <script src="chrome://browser/content/pouli/katex.min.js"></script>
+  <script src="chrome://browser/content/pouli/attachments.js"></script>
   <script src="chrome://browser/content/pouli/pouli.js"></script>
 </body>
 </html>

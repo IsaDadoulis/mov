@@ -434,3 +434,12 @@ body.memory-off .search-row {
     transition: none;
   }
 }
+
+/* Memories that break Pouli's content rules: kept visible, never used */
+.memory-item.memory-blocked .memory-text {
+  color: var(--pouli-muted);
+  text-decoration: line-through;
+}
+.memory-item.memory-blocked .memory-meta {
+  color: var(--pouli-danger);
+}

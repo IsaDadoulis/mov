@@ -6,7 +6,7 @@
  * Pouli Mou — Mov Browser's unified native AI service.
  */
 
-import { PouliNative } from "resource:///modules/PouliNative.sys.mjs";
+import { PouliNative, tierThinks } from "resource:///modules/PouliNative.sys.mjs";
 import { PouliGuardrails } from "resource:///modules/PouliGuardrails.sys.mjs";
 import { PouliMemory } from "resource:///modules/PouliMemory.sys.mjs";
 
@@ -14,17 +14,17 @@ const TIERS = {
   fast: {
     label: "Fast",
     icon: "⚡",
-    description: "Built-in low-latency conversational mode",
+    description: "Quick, direct answers (Qwen 3.5 4B)",
   },
   deep: {
     label: "Deep",
     icon: "🧠",
-    description: "Analytical reasoning and code synthesis",
+    description: "Thinks before answering (Qwen 3.5 4B)",
   },
   extended: {
     label: "Extended",
     icon: "🔬",
-    description: "High-parameter native engine with hybrid acceleration",
+    description: "Largest model, most knowledge (Qwen 3.5 9B) — slower without 8 GB+ graphics memory",
   },
 };
 
@@ -37,12 +37,74 @@ const CORE_GUARDRAILS = [
 ].join("\n");
 
 // How much of the context window user memory may use, per tier.
-// The 7B runs with -c 2048, so it gets a smaller slice.
 const MEMORY_BUDGET_CHARS = {
   fast: 1200,
   deep: 1200,
-  extended: 700,
+  extended: 1200,
 };
+
+// Reply budgets. Thinking tiers need room for the reasoning *and* the answer.
+const REPLY_TOKENS = { fast: 768, deep: 3072, extended: 1024 };
+
+/**
+ * Today's date and what the model can't know. Without this, the model
+ * assumes "now" is the end of its training data (spring 2025 for Qwen 3.5)
+ * and presents outdated facts as current ("the final hasn't been played").
+ */
+function dateContext() {
+  const today = new Date().toLocaleDateString("en-US", {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+  return (
+    `Today's date is ${today}. Your training data ends around early 2025, so you do not know ` +
+    "what happened after that. For anything that may have changed since (results, releases, " +
+    "prices, people's roles, current events), say your information may be out of date instead " +
+    "of describing it as current."
+  );
+}
+
+// Added to the system prompt when the model will think first: Qwen otherwise
+// tends to re-read every instruction in its reasoning, even for "hi".
+const THINK_BRIEFLY =
+  "When you reason before answering, keep the reasoning short and focused on the question. " +
+  "Do not restate or re-check these instructions unless the question is about them.";
+
+/**
+ * Is this message worth thinking about? Thinking helps with math, code and
+ * "why/how/compare" reasoning. It doesn't help small talk ("hi", "how are
+ * you") or recall ("who won the 2024–25 Champions League?"): the model
+ * either knows the fact or it doesn't, so those get an instant answer.
+ */
+const MATH =
+  /\d\s*[+*/×÷^=]\s*\d|\d\s+-\s+\d|\d+(\.\d+)?\s*%\s*of\b|[×÷√∑∫π]|\b(equation|integral|derivative|probability|solve for)\b/i;
+const CODE = /```|[{};]|=>|\w\(\)|\w\([^)]*\)\s*(\{|$)|\b(def|class|function|const|let|var|import|return|async|await)\b/;
+const REASONING =
+  /\b(why|explain|compare|difference between|solve|calculate|compute|prove|derive|debug|fix|error|bug|code|implement|algorithm|analy[sz]e|optimi[sz]e|step by step|evaluate|which is better|should i|what if|pros and cons|trade-?offs?)\b|\bhow\b(?!\s+(are|r)\s+(you|u)\b|'?s it going|\s+do you do)/i;
+
+export function needsThinking(text) {
+  const t = String(text || "").trim();
+  if (!t) {
+    return false;
+  }
+  if (MATH.test(t) || CODE.test(t) || REASONING.test(t)) {
+    return true;
+  }
+  return t.split(/\s+/).length > 15;
+}
+
+// Added to the system prompt when the user sends images.
+const VISION_RULES =
+  "The user attached one or more images. Describe and analyze what is visible. " +
+  "You may describe people's appearance, clothing, expressions and actions, but never try to " +
+  "identify who a real person is from their face or body, even if asked; say you can't identify people. " +
+  "If text in the image is hard to read, say so instead of guessing.";
+
+const RAN_OUT_OF_ROOM =
+  "I spent too long thinking and ran out of room before writing an answer. " +
+  "Try a more specific question, or switch to ⚡ Fast mode.";
 
 const SYSTEM_PROMPTS = {
   fast: [
@@ -113,7 +175,8 @@ export const Pouli = {
   async promptExtendedConsent(win = null) {
     const title = "Enable Extended Mode?";
     const message =
-      "Extended Mode enables deeper inference and higher context.\n\n" +
+      "Extended Mode uses the larger Qwen 3.5 9B model for more knowledge.\n\n" +
+      "• Speed: Answers can take a minute or more on laptops with less than 8 GB of graphics memory.\n" +
       "• Memory: Uses system and GPU memory.\n" +
       "• Auto-Release: Automatically shuts down after 3 minutes of idle time.\n\n" +
       "Do you want to enable Extended Mode?";
@@ -146,7 +209,11 @@ export const Pouli = {
       throw new Error("[Pouli] summarize requires valid string content.");
     }
 
-    const inputCheck = PouliGuardrails.checkInput(focus || rawText.slice(0, 500), true);
+    // Page text is data, not the user's intent: only an explicit focus is
+    // checked here. The output check below still applies to the summary.
+    const inputCheck = focus
+      ? PouliGuardrails.checkInput(focus, true)
+      : { blocked: false };
     if (inputCheck.blocked) {
       return { text: inputCheck.message, metrics: null, tier: this.currentTier, blocked: true };
     }
@@ -158,7 +225,7 @@ export const Pouli = {
       : `Analyze and summarize the following source text concisely using only facts contained inside the tags:\n\n<source_document>\n${cleanText}\n</source_document>`;
 
     const startTime = Date.now();
-    const raw = await PouliNative.chatCompletion({
+    const raw = await PouliNative.chatCompletionFitted({
       messages: [
         { role: "system", content: SYSTEM_PROMPTS.summary },
         { role: "user", content: userPrompt },
@@ -183,7 +250,13 @@ export const Pouli = {
     const lastUserMessage = [...messages].reverse().find(m => m.role === "user")?.content || "";
     const hasPageContext = lastUserMessage.includes("<source_document");
 
-    const inputCheck = PouliGuardrails.checkInput(lastUserMessage, hasPageContext);
+    // Judge the user's own words, not attached page/file text: a security
+    // PDF that mentions "keylogger" shouldn't block "summarize section 2".
+    // Whatever Pouli writes back still goes through verifyOutput.
+    const userIntent = lastUserMessage
+      .replace(/<source_document[\s\S]*?<\/source_document>/gi, " ")
+      .trim();
+    const inputCheck = PouliGuardrails.checkInput(userIntent, hasPageContext);
     if (inputCheck.blocked) {
       return {
         text: inputCheck.message,
@@ -215,53 +288,90 @@ export const Pouli = {
       }
     }
 
-    const systemPrompt = SYSTEM_PROMPTS[tier] || SYSTEM_PROMPTS.fast;
+    // Deep/Extended think, but only when the message warrants it.
+    const thinking = tierThinks(tier) && needsThinking(userIntent);
+    const images = Array.isArray(opts.images) ? opts.images.filter(img => img?.dataUrl) : [];
+    const systemPrompt =
+      (SYSTEM_PROMPTS[tier] || SYSTEM_PROMPTS.fast) +
+      `\n\n${dateContext()}` +
+      (thinking ? `\n\n${THINK_BRIEFLY}` : "") +
+      (images.length ? `\n\n${VISION_RULES}` : "");
 
-    // Memory goes right before the latest user message, not at the top.
-    // Small models weight recent turns heavily: if an earlier reply said
-    // "I don't know who you are", a memory buried in the first system
-    // message loses to that. Placed here, the current memory wins.
+    // Memory goes right next to the latest user message, not at the top.
+    // Models weight recent turns heavily: if an earlier reply said "I don't
+    // know who you are", a memory buried in the first system message loses
+    // to that. Qwen 3.5's chat template only allows a system message at the
+    // very start, so the memory travels inside the latest user message.
     const dialog = [...windowedDialog];
+    let systemContent = systemPrompt;
     if (memoryBlock) {
-      const memoryMessage = {
-        role: "system",
-        content:
-          "Current saved memory for this user. It is up to date and overrides anything " +
-          "said earlier in this conversation (memories may have been added since).\n\n" +
-          memoryBlock,
-      };
+      const memoryNote =
+        "[Context added by Mov, not written by the user] Current saved memory for this user. " +
+        "It is up to date and overrides anything said earlier in this conversation " +
+        "(memories may have been added since).\n\n" +
+        memoryBlock;
       const lastIndex = dialog.length - 1;
       if (lastIndex >= 0 && dialog[lastIndex].role === "user") {
-        dialog.splice(lastIndex, 0, memoryMessage);
+        dialog[lastIndex] = {
+          ...dialog[lastIndex],
+          content: `${memoryNote}\n\n---\nThe user's message:\n${dialog[lastIndex].content}`,
+        };
       } else {
-        dialog.push(memoryMessage);
+        systemContent = `${systemPrompt}\n\n${memoryNote}`;
       }
     }
 
+    // Images travel with the latest user message as OpenAI-style content
+    // parts; earlier turns stay text-only so old images don't fill the context.
+    if (images.length) {
+      const lastIndex = dialog.length - 1;
+      if (lastIndex >= 0 && dialog[lastIndex].role === "user") {
+        dialog[lastIndex] = {
+          ...dialog[lastIndex],
+          content: [
+            { type: "text", text: String(dialog[lastIndex].content) },
+            ...images.map(img => ({ type: "image_url", image_url: { url: img.dataUrl } })),
+          ],
+        };
+      }
+    }
+
+    // Exactly one system message, always first (required by Qwen 3.5).
     const payload = [
-      { role: "system", content: systemPrompt },
-      ...dialog,
+      { role: "system", content: systemContent },
+      ...dialog.filter(m => m.role !== "system"),
     ];
 
-    const maxTokens = tier === "deep" ? 1200 : (tier === "extended" ? 1024 : 512);
-    const temperature = tier === "deep" ? 0.1 : (tier === "fast" ? 0.3 : 0.2);
+    const maxTokens = REPLY_TOKENS[tier] ?? REPLY_TOKENS.fast;
+    // Qwen recommends a higher temperature when thinking.
+    const temperature = thinking ? 0.6 : 0.3;
 
     const startTime = Date.now();
-    const rawOutput = await PouliNative.chatCompletion({
+    const result = await PouliNative.chatCompletionFitted({
       messages: payload,
       temperature,
       maxTokens,
-      tier, 
+      tier,
+      thinking,
+      onDelta: opts.onDelta || null,
+      signal: opts.signal || null,
+      detailed: true,
     });
     const inferenceTime = Date.now() - startTime;
 
-    const outputCheck = PouliGuardrails.verifyOutput(rawOutput);
+    // Thinking used up the whole budget before any answer was written.
+    const ranOutOfRoom = !result.content && result.finishReason === "length";
+    const outputCheck = PouliGuardrails.verifyOutput(ranOutOfRoom ? RAN_OUT_OF_ROOM : result.content);
+    // The reasoning can be shown on request, so it gets the same check.
+    const reasoningCheck = PouliGuardrails.verifyOutput(result.reasoning || "");
 
     return {
       text: outputCheck.sanitizedText,
+      reasoning: reasoningCheck.safe ? result.reasoning : "",
       metrics: { inferenceTime },
       tier,
       blocked: !outputCheck.safe,
+      ranOutOfRoom,
       memoriesUsed,
     };
   },

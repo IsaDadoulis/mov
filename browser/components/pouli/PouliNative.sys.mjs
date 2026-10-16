@@ -1,4 +1,4 @@
-﻿/* This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -34,14 +34,207 @@ XPCOMUtils.defineLazyServiceGetter(
 ChromeUtils.defineESModuleGetters(lazy, {
   setTimeout: "resource://gre/modules/Timer.sys.mjs",
   clearTimeout: "resource://gre/modules/Timer.sys.mjs",
+  Subprocess: "resource://gre/modules/Subprocess.sys.mjs",
 });
 
 const PORT = 18420;
 const HOST = "127.0.0.1";
 const BASE_URL = `http://${HOST}:${PORT}`;
 const EVICTION_TIMEOUT_MS = 3 * 60 * 1000;
+
+/**
+ * Context window per tier, in tokens. llama-server is started with these,
+ * and every prompt is budgeted against them, so this is the one place to
+ * change it. The 7B's cache at 4096 is ~230 MB (about 130 MB on the GPU
+ * with -ngl 16); if a 4 GB card ever runs out of memory, lower it to 2048
+ * and everything else adapts.
+ */
+export const CONTEXT_SIZE = Object.freeze({ fast: 8192, deep: 8192, extended: 8192 });
+
+/**
+ * Which model file each tier runs (Qwen 3.5, Apache 2.0). Fast and Deep
+ * share the small model, so switching between them is instant; Deep thinks
+ * before answering. Extended (9B) answers directly: on 4 GB GPUs it runs at
+ * ~7 tokens/s, too slow for long reasoning.
+ */
+const MODEL_FILES = Object.freeze({
+  // Pouli Mou models (v1 = Qwen 3.5, unmodified; Apache 2.0). Older
+  // Qwen-named files are still accepted so existing setups keep working.
+  small: ["pouli-mou-4b-v1-q4_k_m.gguf", "qwen3.5-4b-q4_k_m.gguf"],
+  large: ["pouli-mou-9b-v1-q4_k_m.gguf", "qwen3.5-9b-q4_k_m.gguf"],
+});
+
+/** Vision ("mmproj") file for each model; optional — without it, no images. */
+const VISION_FILES = Object.freeze({
+  small: ["pouli-mou-4b-v1-mmproj-f16.gguf", "mmproj-qwen3.5-4b-f16.gguf"],
+  large: ["pouli-mou-9b-v1-mmproj-f16.gguf", "mmproj-qwen3.5-9b-f16.gguf"],
+});
+
+/** User switch: Image understanding on/off (Pouli Memory page). */
+export const PREF_VISION = "browser.pouli.vision.enabled";
+
+/** Upper bound on tokens per image: keeps images affordable on CPU. */
+const IMAGE_MAX_TOKENS = 1024;
+
+/** Conservative token cost of one image in the prompt (for budgeting). */
+export const IMAGE_TOKEN_ESTIMATE = 1100;
+
+export function modelKeyForTier(tier) {
+  return tier === "extended" ? "large" : "small";
+}
+
+/** Tiers that reason before answering (Qwen 3.5 "thinking"). */
+export function tierThinks(tier) {
+  return tier === "deep";
+}
+
+// Integrated GPUs share system RAM and are usually slower than a dedicated
+// card; they're only used when nothing better exists.
+const INTEGRATED_GPU = /\b(Intel\(R\) (Iris|UHD|HD)|Intel.*Graphics|AMD Radeon\(TM\) Graphics|Radeon Graphics$|Microsoft Basic)/i;
+
+/** llama-server said the prompt didn't fit, with exact token counts. */
+export class ContextOverflowError extends Error {
+  constructor(promptTokens, contextSize) {
+    super(`Prompt is ${promptTokens} tokens but the context is ${contextSize}.`);
+    this.name = "ContextOverflowError";
+    this.promptTokens = promptTokens;
+    this.contextSize = contextSize;
+  }
+}
+
+// Mirrors how Qwen's tokenizer pre-splits text: every digit is its own token,
+// words are usually one token, non-Latin letters cost more. Deliberately a
+// little pessimistic, so budgets err on the side of fitting.
+const PRETOKEN =
+  /'(?:s|t|re|ve|m|ll|d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+/giu;
+
+/** Estimate how many tokens the local models will see for a piece of text. */
+export function estimateTokens(text) {
+  let n = 0;
+  for (const [piece] of String(text ?? "").matchAll(PRETOKEN)) {
+    if (/\p{L}/u.test(piece)) {
+      const letters = piece.replace(/[^\p{L}]/gu, "");
+      n += /^[\x00-\x7f]*$/.test(letters)
+        ? Math.max(1, Math.ceil(letters.length / 5))
+        : Math.max(1, Math.ceil(letters.length / 2));
+    } else if (/\p{N}/u.test(piece)) {
+      n += 1;
+    } else {
+      n += Math.max(1, Math.ceil(piece.trim().length / 2));
+    }
+  }
+  return n;
+}
+
+const MESSAGE_OVERHEAD_TOKENS = 6; // role markers the chat template adds
+
+/** Tokens for one message's content: plain text, or text + image parts. */
+function contentTokens(content) {
+  if (!Array.isArray(content)) {
+    return estimateTokens(content);
+  }
+  return content.reduce(
+    (n, part) => n + (part?.type === "image_url" ? IMAGE_TOKEN_ESTIMATE : estimateTokens(part?.text || "")),
+    0
+  );
+}
+
+/** The text of a message, whatever its shape. */
+function contentText(content) {
+  return Array.isArray(content)
+    ? content.filter(p => p?.type === "text").map(p => p.text).join("\n")
+    : String(content ?? "");
+}
+
+/** Replace a message's text, keeping any image parts. */
+function withText(message, text) {
+  if (!Array.isArray(message.content)) {
+    return { ...message, content: text };
+  }
+  const images = message.content.filter(p => p?.type === "image_url");
+  return { ...message, content: [{ type: "text", text }, ...images] };
+}
+
+function messagesTokens(messages) {
+  return messages.reduce((n, m) => n + contentTokens(m.content) + MESSAGE_OVERHEAD_TOKENS, 8);
+}
+
+/**
+ * Shorten the <source_document> inside a message by about `excess` tokens,
+ * keeping the beginning (passages are already sorted by relevance or order).
+ */
+function shrinkSourceDocument(message, excess) {
+  const text = contentText(message.content);
+  const m = /(<source_document[^>]*>\n?)([\s\S]*?)(\n?<\/source_document>)/i.exec(text);
+  if (!m) {
+    return null;
+  }
+  const inner = m[2];
+  const innerTokens = estimateTokens(inner);
+  if (innerTokens <= 50) {
+    return null;
+  }
+  const keepRatio = Math.max(0.05, (innerTokens - excess) / innerTokens - 0.05);
+  let cut = Math.floor(inner.length * keepRatio);
+  const para = inner.lastIndexOf("\n", cut);
+  if (para > cut * 0.7) {
+    cut = para;
+  }
+  const shortened = `${inner.slice(0, cut).trimEnd()}\n[…shortened to fit…]`;
+  return withText(
+    message,
+    text.slice(0, m.index) + m[1] + shortened + m[3] + text.slice(m.index + m[0].length)
+  );
+}
+
+/**
+ * Make a message list fit `budget` tokens: drop the oldest chat turns first,
+ * then shorten the attached document in the last message, then (rarely)
+ * the last message itself. System messages (instructions, memory) and the
+ * latest message are always kept.
+ */
+function fitMessages(messages, budget) {
+  const out = messages.slice();
+  const lastIndex = () => out.length - 1;
+
+  // 1. Oldest user/assistant turns before the final message.
+  while (messagesTokens(out) > budget) {
+    const i = out.findIndex((m, idx) => idx < lastIndex() && m.role !== "system");
+    if (i === -1) {
+      break;
+    }
+    out.splice(i, 1);
+  }
+
+  // 2. Attached page/file text in the final message.
+  for (let attempt = 0; attempt < 3 && messagesTokens(out) > budget; attempt++) {
+    const shrunk = shrinkSourceDocument(out[lastIndex()], messagesTokens(out) - budget);
+    if (!shrunk) {
+      break;
+    }
+    out[lastIndex()] = shrunk;
+  }
+
+  // 3. Last resort: trim the final message's tail.
+  const over = messagesTokens(out) - budget;
+  if (over > 0) {
+    // Images can't be shortened; trim the text part.
+    const last = out[lastIndex()];
+    const text = contentText(last.content);
+    const tokens = Math.max(1, estimateTokens(text));
+    const keep = Math.max(0.1, (tokens - over) / tokens - 0.05);
+    out[lastIndex()] = withText(last, text.slice(0, Math.floor(text.length * keep)) + "\n[…shortened to fit…]");
+  }
+  return out;
+}
 const HEALTH_POLL_INTERVAL_MS = 250;
-const HEALTH_POLL_TIMEOUT_MS = 20000;
+// GPU memory (MiB) llama.cpp's automatic layer fitting leaves free.
+const FIT_MARGIN_MIB = 256;
+
+// How long a model may take to load before we give up. Loading reads the
+// whole file from disk (5.4 GB for the 9B), which after a reboot or on a slow
+// drive can take well over a minute. A crash still fails immediately.
+const HEALTH_POLL_TIMEOUT_MS = Object.freeze({ small: 90_000, large: 180_000 });
 
 export class PouliNativeManager {
   #process = null;
@@ -51,6 +244,9 @@ export class PouliNativeManager {
   #startPromise = null;
   #observerRegistered = false;
   #currentModelTier = null;
+  #gpuDevice; // undefined = not probed yet, null = let llama.cpp decide
+  #gpuTotalMiB = 0;
+  #visionLoaded = false; // whether the running server was started with vision
 
   constructor() {
     this.#registerShutdownObserver();
@@ -179,10 +375,17 @@ export class PouliNativeManager {
   }
 
   #resolveModelFile(tier = "fast") {
-    const fileName = tier === "extended"
-      ? "qwen2.5-7b-instruct-q4_k_m.gguf"
-      : "qwen2.5-3b-instruct-q4_k_m.gguf";
+    // Newest model first, older ones as fallbacks.
+    for (const fileName of MODEL_FILES[modelKeyForTier(tier)]) {
+      const found = this.#findModelFile(fileName);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
 
+  #findModelFile(fileName) {
     try {
       const envLocal = lazy.env.get("LOCALAPPDATA");
       if (envLocal) {
@@ -230,6 +433,106 @@ export class PouliNativeManager {
     return null;
   }
 
+  /**
+   * Pick the GPU llama-server should use: the dedicated card with the most
+   * memory, skipping integrated graphics when a dedicated one exists. Laptops
+   * often list the Intel iGPU first, and using it is much slower.
+   */
+  async #pickGpuDevice(exeFile) {
+    if (this.#gpuDevice !== undefined) {
+      return this.#gpuDevice;
+    }
+    this.#gpuDevice = null;
+    try {
+      const proc = await lazy.Subprocess.call({
+        command: exeFile.path,
+        arguments: ["--list-devices"],
+        stderr: "stdout",
+      });
+      const timeout = lazy.setTimeout(() => proc.kill(), 8000);
+      let out = "";
+      let chunk;
+      while ((chunk = await proc.stdout.readString())) {
+        out += chunk;
+      }
+      await proc.wait();
+      lazy.clearTimeout(timeout);
+      const gpu = parseGpuChoice(out);
+      this.#gpuDevice = gpu?.id ?? null;
+      this.#gpuTotalMiB = gpu?.totalMiB ?? 0;
+      console.log(
+        "[PouliNative] GPU choice:",
+        this.#gpuDevice ? `${this.#gpuDevice} (${this.#gpuTotalMiB} MiB)` : "llama.cpp default"
+      );
+    } catch (err) {
+      console.warn("[PouliNative] Could not list GPUs, letting llama.cpp choose:", err);
+    }
+    return this.#gpuDevice;
+  }
+
+  /**
+   * The first large prompt after start-up compiles GPU programs (~10 s on
+   * Vulkan). Do it in the background so the user's first document doesn't
+   * pay for it. Harmless if the driver already cached them.
+   */
+  #warmUp() {
+    const filler = "The quick brown fox jumps over the lazy dog near the quiet riverbank. ".repeat(170);
+    fetch(`${BASE_URL}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.#apiKey}` },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: `Reply with OK.\n\n${filler}` }],
+        max_tokens: 1,
+        stream: false,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+    }).catch(() => {});
+  }
+
+  /** The user's Image understanding switch (default on). */
+  get visionEnabled() {
+    return Services.prefs.getBoolPref(PREF_VISION, true);
+  }
+
+  #resolveVisionFile(tier) {
+    for (const fileName of VISION_FILES[modelKeyForTier(tier)]) {
+      const found = this.#findModelFile(fileName);
+      if (found && found.exists()) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  /** Is the vision file for this mode's model on disk? */
+  isVisionInstalled(tier = "fast") {
+    const file = this.#resolveVisionFile(tier);
+    return !!(file && file.exists());
+  }
+
+  /** Should the server for this mode load vision? (switch on + file present) */
+  #wantsVision(tier) {
+    return this.visionEnabled && this.isVisionInstalled(tier);
+  }
+
+  /** True once a server with vision is running for this mode. */
+  hasVision(tier = "fast") {
+    return this.isReadyFor(tier) && this.#visionLoaded;
+  }
+
+  /**
+   * Vision on the GPU is fast (~2 s per image) but on small cards it pushes
+   * part of the language model to the CPU, slowing every reply. Only offload
+   * when the card has room for the model, the vision part and a margin.
+   */
+  #visionOnGpu(modelFile) {
+    if (!this.#gpuTotalMiB) {
+      return false;
+    }
+    const modelMiB = modelFile.fileSize / (1024 * 1024);
+    return this.#gpuTotalMiB >= modelMiB + 2048;
+  }
+
   #getOptimalThreads() {
     try {
       const cores = lazy.sysinfo.getProperty("cpucount") || 4;
@@ -253,7 +556,7 @@ export class PouliNativeManager {
   }
 
   async getLockConflict(requestedTier) {
-    const targetModel = requestedTier === "extended" ? "7b" : "3b";
+    const targetModel = modelKeyForTier(requestedTier);
     const sharedKey = this.#readSharedFile("mov_pouli_session.key");
     if (!sharedKey) return null;
 
@@ -268,7 +571,7 @@ export class PouliNativeManager {
       } catch (_) {}
     }
 
-    const activeModel = activeSharedTier === "extended" ? "7b" : "3b";
+    const activeModel = modelKeyForTier(activeSharedTier);
 
     // If another window owns the process and the requested model is different
     if (!this.#process && activeModel !== targetModel) {
@@ -283,11 +586,13 @@ export class PouliNativeManager {
   async ensureRunning(tier = "fast") {
     this.#resetIdleTimer();
 
-    const targetModel = tier === "extended" ? "7b" : "3b";
+    const targetModel = modelKeyForTier(tier);
+
+    const wantVision = this.#wantsVision(tier);
 
     // 1. If this window owns the running process
     if (this.#process && this.#process.isRunning) {
-      if (this.#currentModelTier === targetModel) {
+      if (this.#currentModelTier === targetModel && this.#visionLoaded === wantVision) {
         return;
       }
       this.stop();
@@ -299,17 +604,22 @@ export class PouliNativeManager {
     if (sharedKey && (await this.#checkLiveHealth(sharedKey))) {
       const rawStatus = this.#readSharedFile("mov_pouli_status.json");
       let activeSharedTier = "fast";
+      let sharedVision = false;
       if (rawStatus) {
         try {
-          activeSharedTier = JSON.parse(rawStatus).tier || "fast";
+          const status = JSON.parse(rawStatus);
+          activeSharedTier = status.tier || "fast";
+          sharedVision = !!status.vision;
         } catch (_) {}
       }
 
-      const activeModel = activeSharedTier === "extended" ? "7b" : "3b";
+      const activeModel = modelKeyForTier(activeSharedTier);
 
       if (activeModel === targetModel) {
+        // Reuse the other window's server, with whatever vision it has.
         this.#apiKey = sharedKey;
         this.#currentModelTier = targetModel;
+        this.#visionLoaded = sharedVision;
         return;
       }
 
@@ -337,12 +647,18 @@ export class PouliNativeManager {
           throw new Error("llama-server executable not found in application path.");
         }
         if (!modelFile || !modelFile.exists()) {
-          throw new Error(`Model weight not found for ${tier} tier (${modelFile?.leafName || "unknown"}).`);
+          throw new Error(
+            `The AI model for ${tier} mode isn't installed (${MODEL_FILES[modelKeyForTier(tier)][0]}).`
+          );
         }
 
         this.#apiKey = this.#generateApiKey();
         this.#writeSharedFile("mov_pouli_session.key", this.#apiKey);
-        this.#writeSharedFile("mov_pouli_status.json", JSON.stringify({ tier, timestamp: Date.now() }));
+        const visionFile = wantVision ? this.#resolveVisionFile(tier) : null;
+        this.#writeSharedFile(
+          "mov_pouli_status.json",
+          JSON.stringify({ tier, vision: !!visionFile, timestamp: Date.now() })
+        );
 
         const process = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
         process.init(exeFile);
@@ -350,23 +666,45 @@ export class PouliNativeManager {
         process.noShell = true;
 
         const threads = this.#getOptimalThreads();
-        const isExtended = tier === "extended";
+        const device = await this.#pickGpuDevice(exeFile);
+        // No -ngl: llama.cpp fits as many layers as the GPU can hold. Its
+        // default safety margin is large enough that on a 4 GB card the 4B
+        // "doesn't fit" and half its layers run on the CPU (43 → 20 tokens/s
+        // measured); a 256 MB margin keeps it fully on the GPU.
+        const visionOnGpu = !!visionFile && this.#visionOnGpu(modelFile);
         const args = [
           "-m", modelFile.path,
-          "-ngl", isExtended ? "16" : "12",
-          "-c", isExtended ? "2048" : "4096",
+          // Vision on the GPU needs ~250 MB of working room on top of the model.
+          "--fit-target", String(visionOnGpu ? FIT_MARGIN_MIB * 2 : FIT_MARGIN_MIB),
+          "-c", String(CONTEXT_SIZE[tier] ?? CONTEXT_SIZE.fast),
           "-np", "1",
+          "--jinja",
           "--port", String(PORT),
           "--host", HOST,
           "--api-key", this.#apiKey,
           "-t", threads,
         ];
+        if (device) {
+          args.push("--device", device);
+        }
+        if (visionFile) {
+          args.push("--mmproj", visionFile.path, "--image-max-tokens", String(IMAGE_MAX_TOKENS));
+          if (!visionOnGpu) {
+            args.push("--no-mmproj-offload");
+          }
+        }
+        console.log(
+          `[PouliNative] Starting ${modelFile.leafName} on ${device || "default device"}` +
+            (visionFile ? ` with vision on the ${visionOnGpu ? "GPU" : "CPU"}` : " (no vision)")
+        );
 
         process.runw(false, args, args.length);
         this.#process = process;
         this.#currentModelTier = targetModel;
+        this.#visionLoaded = !!visionFile;
 
-        await this.#pollHealth();
+        await this.#pollHealth(HEALTH_POLL_TIMEOUT_MS[targetModel] ?? HEALTH_POLL_TIMEOUT_MS.large);
+        this.#warmUp();
       } finally {
         this.#isStarting = false;
         this.#startPromise = null;
@@ -376,10 +714,10 @@ export class PouliNativeManager {
     return this.#startPromise;
   }
 
-  async #pollHealth() {
+  async #pollHealth(timeoutMs) {
     const startTime = Date.now();
 
-    while (Date.now() - startTime < HEALTH_POLL_TIMEOUT_MS) {
+    while (Date.now() - startTime < timeoutMs) {
       if (this.#process && !this.#process.isRunning) {
         throw new Error("llama-server process terminated prematurely during startup.");
       }
@@ -398,7 +736,10 @@ export class PouliNativeManager {
     }
 
     this.stop();
-    throw new Error("Timed out waiting for llama-server to report healthy.");
+    throw new Error(
+      `The AI model didn't finish loading within ${Math.round(timeoutMs / 1000)} seconds. ` +
+        "Your disk or memory may be busy; try again in a moment."
+    );
   }
 
   #resetIdleTimer() {
@@ -410,57 +751,156 @@ export class PouliNativeManager {
     }, EVICTION_TIMEOUT_MS);
   }
 
-  async chatCompletion({ messages, temperature = 0.7, maxTokens = 512, tier = "fast" }) {
-    await this.ensureRunning(tier);
-
-    try {
-      const response = await fetch(`${BASE_URL}/v1/chat/completions`, {
+  /** POST to llama-server, re-reading the shared key once on 401. */
+  async #post(body, signal) {
+    const send = () =>
+      fetch(`${BASE_URL}/v1/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.#apiKey}`,
         },
-        body: JSON.stringify({
-          messages,
-          temperature,
-          max_tokens: maxTokens,
-          stream: false,
-        }),
+        body: JSON.stringify(body),
+        signal,
       });
 
-      if (!response.ok) {
-        // If 401 occurs, attempt a one-time recovery by re-reading the shared key
-        if (response.status === 401) {
-          const freshKey = this.#readSharedFile("mov_pouli_session.key");
-          if (freshKey && freshKey !== this.#apiKey) {
-            this.#apiKey = freshKey;
-            const retryRes = await fetch(`${BASE_URL}/v1/chat/completions`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${this.#apiKey}`,
-              },
-              body: JSON.stringify({
-                messages,
-                temperature,
-                max_tokens: maxTokens,
-                stream: false,
-              }),
-            });
-            if (retryRes.ok) {
-              const retryJson = await retryRes.json();
-              return retryJson.choices?.[0]?.message?.content ?? "";
-            }
-          }
-        }
-        const errText = await response.text();
-        throw new Error(`llama-server responded with HTTP ${response.status}: ${errText}`);
+    let response = await send();
+    if (response.status === 401) {
+      const freshKey = this.#readSharedFile("mov_pouli_session.key");
+      if (freshKey && freshKey !== this.#apiKey) {
+        this.#apiKey = freshKey;
+        response = await send();
+      }
+    }
+    if (!response.ok) {
+      const errText = await response.text();
+      let err = null;
+      try {
+        err = JSON.parse(errText)?.error;
+      } catch (_) {}
+      if (err?.type === "exceed_context_size_error") {
+        throw new ContextOverflowError(err.n_prompt_tokens, err.n_ctx);
+      }
+      throw new Error(`llama-server responded with HTTP ${response.status}: ${errText}`);
+    }
+    return response;
+  }
+
+  /**
+   * Chat completion returning { content, reasoning, finishReason }.
+   * With `thinking`, Qwen 3.5 reasons first (reasoning comes back separately).
+   * With `onDelta`, the reply streams and onDelta({ content, reasoning }) is
+   * called with the text so far.
+   */
+  async chatCompletionDetailed({
+    messages,
+    temperature = 0.7,
+    maxTokens = 512,
+    tier = "fast",
+    signal = null,
+    thinking = false,
+    onDelta = null,
+  }) {
+    await this.ensureRunning(tier);
+    try {
+      const response = await this.#post(
+        {
+          messages: normalizeMessages(messages),
+          temperature,
+          max_tokens: maxTokens,
+          stream: !!onDelta,
+          chat_template_kwargs: { enable_thinking: !!thinking },
+          // Qwen's recommended sampling. The presence penalty stops small
+          // quantized models from looping ("Wait, let me check again…")
+          // while thinking.
+          top_p: thinking ? 0.95 : 0.8,
+          top_k: 20,
+          min_p: 0,
+          presence_penalty: thinking ? 1.5 : 0.5,
+        },
+        signal
+      );
+
+      if (!onDelta) {
+        const json = await response.json();
+        const choice = json.choices?.[0] ?? {};
+        return splitReasoning(choice.message?.content, choice.message?.reasoning_content, choice.finish_reason);
       }
 
-      const json = await response.json();
-      return json.choices?.[0]?.message?.content ?? "";
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const state = { buffer: "", content: "", reasoning: "", finishReason: null };
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        this.#resetIdleTimer();
+        state.buffer += decoder.decode(value, { stream: true });
+        if (consumeSseLines(state)) {
+          onDelta({ content: state.content, reasoning: state.reasoning });
+        }
+      }
+      return splitReasoning(state.content, state.reasoning, state.finishReason);
     } finally {
       this.#resetIdleTimer();
+    }
+  }
+
+  /** Plain text reply (no thinking), for summaries and other internal calls. */
+  async chatCompletion(options) {
+    return (await this.chatCompletionDetailed({ ...options, thinking: false, onDelta: null })).content;
+  }
+
+  /**
+   * chatCompletion that always fits the tier's context window: caps the reply
+   * length, trims the prompt to the remaining budget, and if llama-server
+   * still reports an overflow, re-trims using its exact count and retries once.
+   */
+  async chatCompletionFitted({
+    messages,
+    temperature = 0.7,
+    maxTokens = 512,
+    tier = "fast",
+    signal = null,
+    thinking = false,
+    onDelta = null,
+    detailed = false,
+  }) {
+    const contextSize = CONTEXT_SIZE[tier] ?? CONTEXT_SIZE.fast;
+    // Thinking needs much more room: the reasoning counts against the reply.
+    const replyTokens = Math.min(maxTokens, Math.floor(contextSize * (thinking ? 0.55 : 0.35)));
+    const margin = 48;
+    let budget = contextSize - replyTokens - margin;
+
+    let fitted = fitMessages(messages, budget);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await this.chatCompletionDetailed({
+          messages: fitted,
+          temperature,
+          maxTokens: replyTokens,
+          tier,
+          signal,
+          thinking,
+          onDelta,
+        });
+        return detailed ? result : result.content;
+      } catch (err) {
+        if (!(err instanceof ContextOverflowError) || attempt >= 1) {
+          if (err instanceof ContextOverflowError) {
+            throw new Error(
+              "This is too long for the model to read at once. Try a shorter question, or Fast mode."
+            );
+          }
+          throw err;
+        }
+        // Our estimate was low: scale the budget by how far off it was.
+        const estimated = messagesTokens(fitted);
+        const ratio = estimated / Math.max(1, err.promptTokens);
+        budget = Math.floor((err.contextSize - replyTokens - margin) * ratio * 0.9);
+        fitted = fitMessages(messages, budget);
+      }
     }
   }
 
@@ -482,6 +922,12 @@ export class PouliNativeManager {
     this.#deleteSharedFiles();
     this.#apiKey = null;
     this.#currentModelTier = null;
+    this.#visionLoaded = false;
+  }
+
+  /** True if the model for `tier` is already loaded, so replies start right away. */
+  isReadyFor(tier) {
+    return !!(this.#process && this.#process.isRunning && this.#currentModelTier === modelKeyForTier(tier));
   }
 
   get isRunning() {
@@ -489,10 +935,100 @@ export class PouliNativeManager {
   }
 }
 
-function fileNameFromTier(tier) {
-  return tier === "extended"
-    ? "qwen2.5-7b-instruct-q4_k_m.gguf"
-    : "qwen2.5-3b-instruct-q4_k_m.gguf";
+/**
+ * Normalize a reply: if the chat template left <think>…</think> inside the
+ * content (older builds), move it to `reasoning`.
+ */
+function splitReasoning(content, reasoning, finishReason) {
+  let text = String(content ?? "");
+  let thought = String(reasoning ?? "");
+  const m = /^\s*<think>([\s\S]*?)(<\/think>|$)/.exec(text);
+  if (m) {
+    thought = (thought + "\n" + m[1]).trim();
+    text = text.slice(m[0].length);
+  }
+  text = text.replace(/^\s*<\/think>/, "").trim();
+  return { content: text, reasoning: thought.trim(), finishReason: finishReason || null };
 }
 
 export const PouliNative = new PouliNativeManager();
+/**
+ * Choose a device from `llama-server --list-devices` output: the dedicated
+ * GPU with the most memory, or null (let llama.cpp decide) if there is none.
+ */
+export function chooseGpu(listOutput) {
+  return parseGpuChoice(listOutput)?.id ?? null;
+}
+
+/** Same as chooseGpu, but returns { id, name, totalMiB } (or null). */
+export function parseGpuChoice(listOutput) {
+  const devices = [];
+  for (const m of String(listOutput).matchAll(
+    /^\s*((?:Vulkan|CUDA|ROCm|SYCL|Metal)\d+):\s*(.+?)\s*\((\d+) MiB,\s*(\d+) MiB free\)/gm
+  )) {
+    devices.push({ id: m[1], name: m[2], totalMiB: Number(m[3]) });
+  }
+  const dedicated = devices
+    .filter(d => !INTEGRATED_GPU.test(d.name))
+    .sort((a, b) => b.totalMiB - a.totalMiB);
+  return dedicated.length ? dedicated[0] : null;
+}
+
+/**
+ * Parse complete "data: {...}" lines from a server-sent-events buffer into
+ * state.content / state.reasoning. Returns true if anything new arrived.
+ */
+export function consumeSseLines(state) {
+  let changed = false;
+  let newline;
+  while ((newline = state.buffer.indexOf("\n")) >= 0) {
+    const line = state.buffer.slice(0, newline).trim();
+    state.buffer = state.buffer.slice(newline + 1);
+    if (!line.startsWith("data:")) {
+      continue;
+    }
+    const data = line.slice(5).trim();
+    if (!data || data === "[DONE]") {
+      continue;
+    }
+    let chunk;
+    try {
+      chunk = JSON.parse(data);
+    } catch (_) {
+      continue;
+    }
+    if (chunk.error) {
+      throw new Error(chunk.error.message || "llama-server stream error");
+    }
+    const choice = chunk.choices?.[0];
+    if (!choice) {
+      continue;
+    }
+    const r = choice.delta?.reasoning_content || "";
+    const c = choice.delta?.content || "";
+    if (r || c) {
+      state.reasoning += r;
+      state.content += c;
+      changed = true;
+    }
+    if (choice.finish_reason) {
+      state.finishReason = choice.finish_reason;
+    }
+  }
+  return changed;
+}
+
+/**
+ * Qwen 3.5's chat template rejects any system message that isn't first
+ * ("System message must be at the beginning"). Whatever a caller builds,
+ * send exactly one system message, at the start, with all system text merged.
+ */
+export function normalizeMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const systemText = list
+    .filter(m => m?.role === "system" && m.content)
+    .map(m => String(m.content))
+    .join("\n\n");
+  const rest = list.filter(m => m && m.role !== "system");
+  return systemText ? [{ role: "system", content: systemText }, ...rest] : rest;
+}

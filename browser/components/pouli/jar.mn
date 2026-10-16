@@ -6,6 +6,7 @@ browser.jar:
     content/browser/pouli/pouli.html         (ui/pouli.html)
     content/browser/pouli/pouli.css          (ui/pouli.css)
     content/browser/pouli/pouli.js           (ui/pouli.js)
+    content/browser/pouli/attachments.js     (ui/attachments.js)
     content/browser/pouli/memory.html        (ui/memory.html)
     content/browser/pouli/memory.css         (ui/memory.css)
     content/browser/pouli/memory.js          (ui/memory.js)

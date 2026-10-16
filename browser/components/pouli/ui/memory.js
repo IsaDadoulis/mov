@@ -19,6 +19,8 @@ const KIND_LABELS = { about: "About you", note: "Note" };
 
 const prefEnabled = document.getElementById("pref-enabled");
 const prefPrivate = document.getElementById("pref-private");
+const prefVision = document.getElementById("pref-vision");
+const PREF_VISION = "browser.pouli.vision.enabled";
 const searchInput = document.getElementById("search");
 const clearAllBtn = document.getElementById("clear-all");
 const toastEl = document.getElementById("toast");
@@ -86,12 +88,17 @@ function syncSwitches() {
   const enabled = PouliMemory.enabled;
   prefEnabled.checked = enabled;
   prefPrivate.checked = PouliMemory.allowPrivateSaves;
+  prefVision.checked = Services.prefs.getBoolPref(PREF_VISION, true);
   prefPrivate.disabled = !enabled;
   document.body.classList.toggle("memory-off", !enabled);
 }
 
 prefEnabled.addEventListener("change", () => {
   Services.prefs.setBoolPref(PREF_ENABLED, prefEnabled.checked);
+});
+
+prefVision.addEventListener("change", () => {
+  Services.prefs.setBoolPref(PREF_VISION, prefVision.checked);
 });
 
 prefPrivate.addEventListener("change", () => {
@@ -126,6 +133,10 @@ function renderItem(memory) {
 
   const text = el("p", { className: "memory-text", textContent: memory.text });
   const meta = el("p", { className: "memory-meta", textContent: metaText(memory) });
+  if (memory.blockedMessage) {
+    item.classList.add("memory-blocked");
+    meta.textContent = `Not used by Pouli. ${memory.blockedMessage} Edit or delete it.`;
+  }
 
   const editBtn = el("button", { type: "button", className: "link", textContent: "Edit" });
   editBtn.addEventListener("click", () => {
@@ -252,6 +263,25 @@ for (const form of document.querySelectorAll(".add-form")) {
     if (!res.ok) {
       error.textContent = res.message;
       error.hidden = false;
+      if (res.conflict) {
+        // Contradicts an existing memory: offer to replace it.
+        const old = res.conflict;
+        const replaceBtn = el("button", { type: "button", className: "primary", textContent: "Replace" });
+        replaceBtn.addEventListener("click", async () => {
+          const replaced = await PouliMemory.add(input.value, form.dataset.kind, {
+            isPrivate: false,
+            replaceId: old.id,
+          });
+          if (!replaced.ok) {
+            error.textContent = replaced.message;
+            return;
+          }
+          input.value = "";
+          error.hidden = true;
+          showToast("Memory updated", () => PouliMemory.restore(old));
+        });
+        error.append(" ", replaceBtn);
+      }
       return;
     }
     input.value = "";
@@ -299,10 +329,12 @@ const prefObserver = {
 
 Services.obs.addObserver(memoryObserver, TOPIC_CHANGED);
 Services.prefs.addObserver("browser.pouli.memory.", prefObserver);
+Services.prefs.addObserver(PREF_VISION, prefObserver);
 
 window.addEventListener("unload", () => {
   Services.obs.removeObserver(memoryObserver, TOPIC_CHANGED);
   Services.prefs.removeObserver("browser.pouli.memory.", prefObserver);
+  Services.prefs.removeObserver(PREF_VISION, prefObserver);
 });
 
 // ── Start ────────────────────────────────────────────────────────

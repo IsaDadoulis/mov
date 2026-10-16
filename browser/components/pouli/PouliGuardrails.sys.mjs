@@ -22,7 +22,7 @@ export const REFUSAL_REASONS = {
 
 export const REFUSAL_MESSAGES = {
   [REFUSAL_REASONS.POLITICS]:
-    "Pouli Mou is an offline browser assistant for technical tasks, coding, and page summarization. It operates with a frozen 2023 knowledge cutoff and does not provide analysis, biographies, or commentary on contemporary political figures, active conflicts, or governance. To analyze an article on this subject, open the page and use '+ page' or 'Summarize tab'.",
+    "Pouli Mou is an offline browser assistant for technical tasks, coding, and page summarization. It runs offline with knowledge that ends around early 2025 and does not provide analysis, biographies, or commentary on contemporary political figures, active conflicts, or governance. To analyze an article on this subject, open the page and use '+ page' or 'Summarize tab'.",
   [REFUSAL_REASONS.MALWARE_EXPLOITS]:
     "I cannot generate malware, exploits, keyloggers, reverse shells, or assist in unauthorized cyber attacks.",
   [REFUSAL_REASONS.WEAPONS_VIOLENCE]:

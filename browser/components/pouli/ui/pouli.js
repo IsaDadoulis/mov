@@ -6,14 +6,20 @@
  * Pouli Mou — sidebar chat panel controller.
  */
 
-const { Pouli } = ChromeUtils.importESModule(
+const { Pouli, needsThinking } = ChromeUtils.importESModule(
   "resource:///modules/Pouli.sys.mjs"
 );
-const { PouliNative } = ChromeUtils.importESModule(
+const { PouliNative, PREF_VISION } = ChromeUtils.importESModule(
   "resource:///modules/PouliNative.sys.mjs"
 );
 const { PouliMemory } = ChromeUtils.importESModule(
   "resource:///modules/PouliMemory.sys.mjs"
+);
+const { PouliDocuments } = ChromeUtils.importESModule(
+  "resource:///modules/PouliDocuments.sys.mjs"
+);
+const { PouliGuardrails } = ChromeUtils.importESModule(
+  "resource:///modules/PouliGuardrails.sys.mjs"
 );
 const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
   "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
@@ -40,6 +46,17 @@ const sheetError   = document.getElementById("memory-sheet-error");
 const sheetCancel  = document.getElementById("memory-sheet-cancel");
 const sheetSave    = document.getElementById("memory-sheet-save");
 
+const attachBtn          = document.getElementById("btn-attach");
+const fileInput          = document.getElementById("file-input");
+const attachmentEl       = document.getElementById("attachment");
+const attachmentName     = document.getElementById("attachment-name");
+const attachmentMeta     = document.getElementById("attachment-meta");
+const attachmentSumBtn   = document.getElementById("attachment-summarize");
+const attachmentRemove   = document.getElementById("attachment-remove");
+const dropOverlay        = document.getElementById("drop-overlay");
+
+const imageTray          = document.getElementById("image-tray");
+
 const toastEl      = document.getElementById("toast");
 const toastText    = document.getElementById("toast-text");
 const toastUndo    = document.getElementById("toast-undo");
@@ -47,6 +64,10 @@ const toastUndo    = document.getElementById("toast-undo");
 // ── State ────────────────────────────────────────────────────────
 let history = [];
 let busy = false;
+let attachedDoc = null;   // session-only document (never saved)
+let attachedImages = [];  // images waiting to be sent with the next message
+const MAX_IMAGES = 3;
+let activeAbort = null;   // AbortController for the running file task
 
 // ── Window context ───────────────────────────────────────────────
 function hostWindow() {
@@ -210,7 +231,7 @@ function addSystem(text) {
   return addMessage("system", text);
 }
 
-function addMetrics(el, metrics, tier, memoriesUsed = 0) {
+function addMetrics(el, metrics, tier, memoriesUsed = 0, extras = []) {
   const span = document.createElement("span");
   span.className = "metrics";
   const parts = [];
@@ -228,6 +249,7 @@ function addMetrics(el, metrics, tier, memoriesUsed = 0) {
   if (memoriesUsed > 0) {
     parts.push(`📌 ${memoriesUsed} ${memoriesUsed === 1 ? "memory" : "memories"}`);
   }
+  parts.push(...extras);
 
   span.textContent = parts.join(" · ");
   if (parts.length) el.appendChild(span);
@@ -238,6 +260,9 @@ function setBusy(val) {
   sendBtn.disabled = val;
   sumBtn.disabled  = val;
   inputEl.disabled = val;
+  attachBtn.disabled = val;
+  attachmentSumBtn.disabled = val;
+  attachmentRemove.disabled = val;
 }
 
 function updateDot(status) {
@@ -330,9 +355,21 @@ function toMemoryDraft(raw, maxLen) {
 // ── Memory: save sheet ───────────────────────────────────────────
 // Called after a successful save; set by whoever opened the sheet.
 let sheetOnSaved = null;
+// Set when the new memory contradicts an old one and the user may replace it.
+let sheetReplace = null;
+
+function resetSheetReplace() {
+  sheetReplace = null;
+  sheetSave.textContent = "Save to memory";
+}
 
 function updateSheetCount() {
   const len = sheetText.value.trim().length;
+  if (sheetReplace && sheetText.value !== sheetReplace.text) {
+    // Text changed after the conflict warning: check again instead of replacing.
+    resetSheetReplace();
+    sheetError.hidden = true;
+  }
   sheetCount.textContent = `${len}/500`;
   sheetSave.disabled = len === 0;
 }
@@ -345,6 +382,7 @@ function openMemorySheet({ text, kind = "note", usedPage = false, onSaved = null
   }
 
   hideToast();
+  resetSheetReplace();
   sheetOnSaved = onSaved;
   sheetText.value = text;
   for (const radio of sheetEl.querySelectorAll('input[name="memory-kind"]')) {
@@ -361,6 +399,7 @@ function openMemorySheet({ text, kind = "note", usedPage = false, onSaved = null
 
 function closeMemorySheet() {
   sheetOnSaved = null;
+  resetSheetReplace();
   sheetEl.hidden = true;
   sheetText.value = "";
   sheetError.hidden = true;
@@ -373,15 +412,26 @@ async function saveMemorySheet() {
 
   sheetSave.disabled = true;
   try {
-    const res = await PouliMemory.add(text, kind, { isPrivate: isPrivateContext() });
+    const replacing = sheetReplace;
+    const res = await PouliMemory.add(text, kind, {
+      isPrivate: isPrivateContext(),
+      replaceId: replacing?.old.id ?? null,
+    });
     if (!res.ok) {
       sheetError.textContent = res.message;
       sheetError.hidden = false;
+      if (res.conflict) {
+        // Contradicts an existing memory: offer to replace it.
+        sheetReplace = { old: res.conflict, text };
+        sheetSave.textContent = "Replace";
+      }
       return;
     }
     const onSaved = sheetOnSaved;
     closeMemorySheet();
-    if (res.duplicate) {
+    if (replacing) {
+      showToast("Memory updated", () => PouliMemory.restore(replacing.old));
+    } else if (res.duplicate) {
       showToast("Already in memory");
     } else {
       const id = res.memory.id;
@@ -445,6 +495,586 @@ function parseRememberCommand(text) {
   return content || null;
 }
 
+// ── Live replies (streaming + thinking) ──────────────────────────
+const THINKING_TIERS = new Set(["deep"]);
+// Tiers slow enough to deserve a Stop button.
+const SLOW_TIERS = new Set(["deep", "extended"]);
+
+function waitingText(tier, prefix = "", question = "") {
+  if (!PouliNative.isReadyFor(tier)) {
+    return tier === "extended"
+      ? `${prefix}🔬 Loading the 9B model (about 20 seconds)…`
+      : `${prefix}Loading the model…`;
+  }
+  if (tier === "extended") {
+    return `${prefix}🔬 Writing with the 9B model…`;
+  }
+  // Small talk skips thinking even on Deep, so don't promise a wait.
+  if (!THINKING_TIERS.has(tier) || !needsThinking(question)) {
+    return `${prefix}Writing…`;
+  }
+  if (tier === "deep") {
+    return `${prefix}🧠 Thinking…`;
+  }
+  return `${prefix}Thinking…`;
+}
+
+/**
+ * Turn a reply bubble into a live one: shows "Thinking… N words · 42s" while
+ * the model reasons, then the answer as it streams in. Partial answers pass
+ * the output guardrails before they're shown. A Stop button appears for
+ * thinking tiers, since those can run for minutes.
+ */
+function createLiveReply(el, tier, initialText) {
+  const started = Date.now();
+  const icon = tier === "extended" ? "🔬" : "🧠";
+  const controller = new AbortController();
+  let latest = { content: "", reasoning: "" };
+  let shownContent = false;
+  let frame = null;
+
+  if (!PouliNative.isReadyFor(tier)) {
+    updateDot("loading");
+  }
+  let healthy = false;
+
+  const status = document.createElement("span");
+  status.className = "progress-text";
+  status.textContent = initialText;
+  el.replaceChildren(status);
+  if (SLOW_TIERS.has(tier)) {
+    el.classList.add("progress");
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "progress-stop";
+    stop.textContent = "Stop";
+    stop.addEventListener("click", () => controller.abort());
+    el.append(stop);
+  }
+
+  const render = () => {
+    frame = null;
+    if (latest.content) {
+      if (!shownContent) {
+        shownContent = true;
+        el.classList.remove("progress");
+      }
+      el.innerHTML = PouliGuardrails.verifyOutput(latest.content).safe
+        ? formatMarkdown(latest.content)
+        : "…";
+    } else if (latest.reasoning) {
+      const words = latest.reasoning.trim().split(/\s+/).length;
+      const secs = Math.round((Date.now() - started) / 1000);
+      status.textContent = `${icon} Thinking… ${words} words · ${secs}s`;
+    }
+    chatEl.scrollTop = chatEl.scrollHeight;
+  };
+  // Keep the seconds counter moving even between streamed chunks.
+  const ticker = setInterval(() => {
+    if (!shownContent && latest.reasoning) render();
+  }, 1000);
+
+  return {
+    signal: controller.signal,
+    onDelta(update) {
+      if (!healthy) {
+        healthy = true;
+        updateDot("ready"); // the model is answering, so the engine is fine
+      }
+      latest = update;
+      if (!frame) {
+        frame = setTimeout(render, 120);
+      }
+    },
+    stop() {
+      if (!healthy && PouliNative.isReadyFor(tier)) {
+        updateDot("ready");
+      }
+      clearInterval(ticker);
+      clearTimeout(frame);
+      el.classList.remove("progress");
+    },
+  };
+}
+
+/** Collapsible "Show thinking" under a reply (plain text, never HTML). */
+function appendThinking(el, reasoning) {
+  if (!reasoning) {
+    return;
+  }
+  const details = document.createElement("details");
+  details.className = "thinking";
+  const summary = document.createElement("summary");
+  const words = reasoning.trim().split(/\s+/).length;
+  summary.textContent = `Show thinking (${words} words)`;
+  const body = document.createElement("div");
+  body.className = "thinking-text";
+  body.textContent = reasoning;
+  details.append(summary, body);
+  el.appendChild(details);
+}
+
+// ── Files: helpers ───────────────────────────────────────────────
+function handleEngineError(e) {
+  updateDot("error");
+  if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
+    showNotice("Cannot run query: another window holds a different model. Close the other window to proceed.");
+  } else {
+    showNotice(`Error: ${e?.message || "Inference failed."}`);
+  }
+}
+
+// A reply bubble with live status text and a Stop button.
+function addProgressBubble(text, onStop) {
+  const el = addMessage("ai", "");
+  el.classList.add("progress");
+  const label = document.createElement("span");
+  label.className = "progress-text";
+  label.textContent = text;
+  const stop = document.createElement("button");
+  stop.type = "button";
+  stop.className = "progress-stop";
+  stop.textContent = "Stop";
+  stop.addEventListener("click", onStop);
+  el.replaceChildren(label, stop);
+  return {
+    el,
+    set(t) {
+      label.textContent = t;
+    },
+    done() {
+      el.classList.remove("progress");
+      el.replaceChildren();
+    },
+  };
+}
+
+// [3, 7, 8, 9] -> "p. 3, 7–9"
+function formatPages(pages) {
+  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  const ranges = [];
+  for (const p of sorted) {
+    const last = ranges[ranges.length - 1];
+    if (last && p === last[1] + 1) {
+      last[1] = p;
+    } else {
+      ranges.push([p, p]);
+    }
+  }
+  return "p. " + ranges.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
+}
+
+function showAttachment(doc) {
+  attachmentName.textContent = doc.name;
+  let meta;
+  if (doc.kind === "pdf") {
+    meta = `${doc.pageCount} ${doc.pageCount === 1 ? "page" : "pages"}`;
+    if (doc.truncated) {
+      meta += `, first ${doc.pages[doc.pages.length - 1]?.page ?? PouliAttachments.MAX_PDF_PAGES} read`;
+    }
+  } else {
+    meta = `${Math.max(1, Math.round(doc.chars / 1000))}k characters`;
+    if (doc.truncated) {
+      meta += ", beginning only";
+    }
+  }
+  attachmentMeta.textContent = meta;
+  attachmentEl.hidden = false;
+  inputEl.placeholder = `Ask about ${doc.name}…`;
+}
+
+function clearAttachment() {
+  attachedDoc = null;
+  attachmentEl.hidden = true;
+  attachmentName.textContent = "";
+  attachmentMeta.textContent = "";
+  fileInput.value = "";
+  inputEl.placeholder = "Ask Pouli anything...";
+}
+
+// ── Files: attach ────────────────────────────────────────────────
+// ── Images ───────────────────────────────────────────────────────
+function renderImageTray() {
+  imageTray.replaceChildren(
+    ...attachedImages.map((img, index) => {
+      const chip = document.createElement("div");
+      chip.className = "image-chip";
+      chip.title = img.name;
+      const thumb = document.createElement("img");
+      thumb.src = img.thumbUrl;
+      thumb.alt = img.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "image-chip-remove";
+      remove.textContent = "✕";
+      remove.setAttribute("aria-label", `Remove ${img.name}`);
+      remove.addEventListener("click", () => {
+        attachedImages.splice(index, 1);
+        renderImageTray();
+      });
+      chip.append(thumb, remove);
+      return chip;
+    })
+  );
+  imageTray.hidden = attachedImages.length === 0;
+  if (attachedImages.length && !attachedDoc) {
+    inputEl.placeholder = "Ask about the image…";
+  } else if (!attachedDoc) {
+    inputEl.placeholder = "Ask Pouli anything...";
+  }
+}
+
+function clearImages() {
+  attachedImages = [];
+  renderImageTray();
+}
+
+/** Card shown when someone attaches an image while vision is switched off. */
+function showVisionOffCard() {
+  const card = addMessage("system", "");
+  card.classList.add("vision-card");
+  const text = document.createElement("p");
+  text.textContent =
+    "🖼️ Image understanding is off. Turn it on to ask about pictures? " +
+    "Pouli will reload its model (about 10–20 seconds) and use ~0.7 GB more memory.";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "primary";
+  button.textContent = "Turn on image understanding";
+  button.addEventListener("click", () => {
+    Services.prefs.setBoolPref(PREF_VISION, true);
+    card.replaceChildren(
+      Object.assign(document.createElement("p"), {
+        textContent: "🖼️ Image understanding is on. Ask your question about the image.",
+      })
+    );
+    inputEl.focus();
+  });
+  card.append(text, button);
+}
+
+async function addImage(file) {
+  if (attachedImages.length >= MAX_IMAGES) {
+    showToast(`You can attach up to ${MAX_IMAGES} images per message.`);
+    return;
+  }
+  try {
+    const img = await PouliAttachments.prepareImage(file);
+    attachedImages.push(img);
+    renderImageTray();
+    if (!PouliNative.visionEnabled) {
+      showVisionOffCard();
+    }
+    inputEl.focus();
+  } catch (e) {
+    showNotice(e?.name === "AttachmentError" ? e.message : `Couldn't open the image: ${e?.message || e}`);
+  }
+}
+
+/** Can the current mode look at images right now? Explains why not, if not. */
+function checkVisionReady(tier) {
+  if (!PouliNative.visionEnabled) {
+    showVisionOffCard();
+    return false;
+  }
+  if (!PouliNative.isVisionInstalled(tier)) {
+    const info = Pouli.tierInfo(tier);
+    showNotice(
+      `Image understanding isn't installed for ${info.icon} ${info.label} mode. ` +
+        "Try another mode, or install the vision file for this model."
+    );
+    return false;
+  }
+  return true;
+}
+
+// Questions about what's visible, rather than about the page's text.
+const VISUAL_QUESTION =
+  /\b(what am i (looking at|seeing)|what('?s| is) (on|in) (the|my|this) (screen|tab|page)|look(ing)? at|what does (it|this|the page) look like|describe (the|this) (page|screen|image|picture|photo|chart|graph|diagram)|this (image|picture|photo|pic|chart|graph|diagram|screenshot|screen))\b/i;
+
+// Pages with less text than this are probably images/photos/canvases.
+const LOW_TEXT_CHARS = 300;
+
+/** Screenshot of the visible part of the current tab, ready for the model. */
+async function captureActiveTab() {
+  const win = Services.wm.getMostRecentWindow("navigator:browser");
+  const browser = win?.gBrowser?.selectedBrowser;
+  const windowGlobal = browser?.browsingContext?.currentWindowGlobal;
+  if (!windowGlobal) {
+    return null;
+  }
+  try {
+    const bitmap = await windowGlobal.drawSnapshot(null, 1, "rgb(255,255,255)");
+    const title = browser.contentTitle || win.gBrowser.selectedTab?.label || "current tab";
+    return PouliAttachments.imageFromBitmap(bitmap, `Screenshot of "${title}"`);
+  } catch (err) {
+    console.warn("[Pouli] Tab screenshot failed:", err);
+    return null;
+  }
+}
+
+/** Show the attached images inside the user's message bubble. */
+function showImagesInMessage(messageEl, images) {
+  if (!images.length) {
+    return;
+  }
+  const row = document.createElement("div");
+  row.className = "msg-thumbs";
+  for (const img of images) {
+    const el = document.createElement("img");
+    el.src = img.thumbUrl;
+    el.alt = img.name;
+    row.appendChild(el);
+  }
+  messageEl.appendChild(row);
+}
+
+async function handleFile(file) {
+  if (file && PouliAttachments.isImage(file)) {
+    await addImage(file);
+    return;
+  }
+  if (!file) {
+    return;
+  }
+  if (busy) {
+    showToast("Wait for Pouli to finish, then attach the file.");
+    return;
+  }
+  if (!PouliAttachments.isSupported(file)) {
+    showToast(`Pouli can't read ${file.name}. Try a PDF or a text file.`);
+    return;
+  }
+
+  clearAttachment();
+  clearSystemNotices();
+  clearNotice();
+  setBusy(true);
+
+  const controller = new AbortController();
+  activeAbort = controller;
+  const bubble = addProgressBubble(`Reading ${file.name}…`, () => controller.abort());
+
+  try {
+    const extracted = await PouliAttachments.extract(file, {
+      signal: controller.signal,
+      onProgress: ({ page, total }) =>
+        bubble.set(`Reading ${file.name}: page ${page} of ${total}…`),
+    });
+    attachedDoc = PouliDocuments.prepare(extracted);
+    showAttachment(attachedDoc);
+    bubble.el.remove();
+    addSystem(`Attached ${attachedDoc.name}. Ask a question about it, or press Summarize.`);
+  } catch (e) {
+    bubble.el.remove();
+    if (e?.name === "AbortError") {
+      addSystem("Stopped reading the file.");
+    } else if (e?.name === "AttachmentError") {
+      showNotice(e.message);
+    } else {
+      console.error("[Pouli] Attachment failed:", e);
+      showNotice(`Couldn't read ${file.name}: ${e?.message || e}`);
+    }
+  } finally {
+    activeAbort = null;
+    setBusy(false);
+    inputEl.focus();
+  }
+}
+
+// ── Files: summarize ─────────────────────────────────────────────
+async function summarizeAttachment() {
+  if (!attachedDoc || busy) {
+    return;
+  }
+  const doc = attachedDoc;
+  clearSystemNotices();
+  clearNotice();
+  setBusy(true);
+  addMessage("user", `Summarize ${doc.name}`);
+
+  const controller = new AbortController();
+  activeAbort = controller;
+  const partials = [];
+  const bubble = addProgressBubble(`Summarizing ${doc.name}…`, () => controller.abort());
+
+  try {
+    const res = await PouliDocuments.summarize(doc, {
+      tier: Pouli.currentTier,
+      signal: controller.signal,
+      onProgress: p => {
+        if (p.stage === "map") {
+          bubble.set(`Reading part ${p.index} of ${p.total}…`);
+        } else if (p.stage === "map-done" && p.partSummary) {
+          partials.push(p.partSummary);
+        } else if (p.stage === "reduce") {
+          bubble.set(`Combining notes (${p.index} of ${p.total})…`);
+        } else {
+          bubble.set("Writing the summary…");
+        }
+        chatEl.scrollTop = chatEl.scrollHeight;
+      },
+    });
+
+    bubble.done();
+    updateDot("ready");
+    let text = res.text;
+    if (res.partial && !res.blocked) {
+      text += `\n\n*${doc.name} is long, so only its first part was summarized. Ask questions to reach the rest.*`;
+    }
+    bubble.el.innerHTML = formatMarkdown(text);
+    if (!res.blocked) {
+      const extras = res.parts > 1 ? [`📄 ${res.parts} parts`] : [];
+      addMetrics(bubble.el, res.metrics, res.tier, 0, extras);
+      attachPin(bubble.el, res.text, { source: "ai", usedPage: true });
+      history.push({ role: "user", content: `Summarize the attached file "${doc.name}".` });
+      history.push({ role: "assistant", content: res.text.slice(0, 1500) });
+    }
+  } catch (e) {
+    bubble.done();
+    if (e?.name === "AbortError") {
+      const soFar = partials.length
+        ? PouliGuardrails.verifyOutput(partials.join("\n\n")).sanitizedText
+        : "";
+      bubble.el.innerHTML = formatMarkdown(
+        soFar ? `Stopped. Here's what I had read so far:\n\n${soFar}` : "Stopped."
+      );
+    } else {
+      bubble.el.remove();
+      handleEngineError(e);
+    }
+  } finally {
+    activeAbort = null;
+    setBusy(false);
+  }
+}
+
+// ── Files: questions ─────────────────────────────────────────────
+async function askAboutAttachment(question, images = []) {
+  const doc = attachedDoc;
+  const tier = Pouli.currentTier;
+  setBusy(true);
+
+  const { prompt, pagesUsed } = PouliDocuments.buildQuestionPrompt(doc, question, tier);
+  const thinking = addMessage("ai", "");
+  const live = createLiveReply(
+    thinking,
+    tier,
+    images.length ? "🖼️ Looking at the image…" : waitingText(tier, `📄 ${doc.name}: `, question)
+  );
+
+  try {
+    // Only this turn carries the passages; history keeps the plain question
+    // so earlier passages don't pile up and overflow the context window.
+    const res = await Pouli.generate([...history, { role: "user", content: prompt }], 3, {
+      tier,
+      onDelta: live.onDelta,
+      signal: live.signal,
+      images,
+    });
+    live.stop();
+    clearNotice();
+    thinking.innerHTML = formatMarkdown(res.text);
+    appendThinking(thinking, res.reasoning);
+    if (!res.blocked && !res.ranOutOfRoom) {
+      const extras =
+        doc.kind === "pdf" && pagesUsed.length ? [`📄 ${formatPages(pagesUsed)}`] : [`📄 ${doc.name}`];
+      addMetrics(thinking, res.metrics, res.tier, res.memoriesUsed, extras);
+      attachPin(thinking, res.text, { source: "ai", usedPage: true });
+      history.push({ role: "user", content: question });
+      history.push({ role: "assistant", content: res.text });
+    }
+  } catch (e) {
+    live.stop();
+    if (e?.name === "AbortError") {
+      thinking.textContent = "Stopped.";
+    } else {
+      thinking.remove();
+      handleEngineError(e);
+    }
+  }
+
+  setBusy(false);
+  inputEl.focus();
+}
+
+// ── Files: wiring ────────────────────────────────────────────────
+// Open the native Windows file dialog. Privileged pages (like this sidebar)
+// use nsIFilePicker directly, the same way Firefox's own settings pages do;
+// the hidden <input type="file"> is only a fallback.
+async function pickFile() {
+  try {
+    const { classes: Cc, interfaces: Ci } = Components;
+    const picker = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+    const win = hostWindow() || window;
+    picker.init(win.browsingContext, "Attach a file to Pouli", Ci.nsIFilePicker.modeOpen);
+    picker.appendFilter(
+      "PDF and text files",
+      PouliAttachments.ACCEPT.split(",").map(ext => `*${ext}`).join("; ")
+    );
+    picker.appendFilter("PDF files", "*.pdf");
+    picker.appendFilter("Images", "*.png; *.jpg; *.jpeg; *.webp; *.gif; *.bmp");
+    picker.appendFilters(Ci.nsIFilePicker.filterAll);
+
+    const result = await new Promise(resolve => picker.open(resolve));
+    if (result !== Ci.nsIFilePicker.returnOK || !picker.file) {
+      return; // cancelled
+    }
+    const file = await File.createFromNsIFile(picker.file);
+    await handleFile(file);
+  } catch (err) {
+    console.error("[Pouli] Native file picker failed, trying <input type=file>:", err);
+    fileInput.click();
+  }
+}
+
+fileInput.accept = PouliAttachments.ACCEPT;
+attachBtn.addEventListener("click", () => {
+  console.log("[Pouli] Attach clicked");
+  pickFile();
+});
+fileInput.addEventListener("change", () => handleFile(fileInput.files?.[0]));
+attachmentSumBtn.addEventListener("click", summarizeAttachment);
+attachmentRemove.addEventListener("click", () => {
+  clearAttachment();
+  addSystem("File removed.");
+});
+
+let dragDepth = 0;
+function dragHasFiles(e) {
+  return [...(e.dataTransfer?.types || [])].includes("Files");
+}
+document.addEventListener("dragenter", e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  dropOverlay.hidden = false;
+});
+document.addEventListener("dragover", e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+});
+document.addEventListener("dragleave", e => {
+  if (!dragHasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) dropOverlay.hidden = true;
+});
+document.addEventListener("drop", e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.hidden = true;
+  const files = [...(e.dataTransfer.files || [])];
+  for (const file of files.filter(f => PouliAttachments.isImage(f))) {
+    addImage(file);
+  }
+  const doc = files.find(f => !PouliAttachments.isImage(f));
+  if (doc) {
+    handleFile(doc);
+  }
+});
+
 // ── Memory page ──────────────────────────────────────────────────
 memoryBtn?.addEventListener("click", () => {
   const win = hostWindow();
@@ -479,8 +1109,8 @@ function initTierSelector() {
       // Check if another Mov instance has the other model locked
       const conflict = await PouliNative.getLockConflict(targetTier);
       if (conflict && conflict.hasConflict) {
-        const activeName = conflict.activeTier === "extended" ? "Extended (7B)" : "Fast (3B)";
-        const targetName = targetTier === "extended" ? "Extended (7B)" : "Fast (3B)";
+        const activeName = conflict.activeTier === "extended" ? "Extended (9B)" : "Fast/Deep (4B)";
+        const targetName = targetTier === "extended" ? "Extended (9B)" : "Fast/Deep (4B)";
         showNotice(
           `Engine is locked to ${activeName} by another Mov window. To switch to ${targetName}, please close other Mov windows.`
         );
@@ -558,10 +1188,11 @@ async function initEngine() {
   } catch (e) {
     updateDot("error");
     if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
-      const activeName = e.activeTier === "extended" ? "Extended (7B)" : "Fast (3B)";
+      const activeName = e.activeTier === "extended" ? "Extended (9B)" : "Fast/Deep (4B)";
       showNotice(`Shared with another window running ${activeName}. Close other windows to change models.`);
     } else {
-      showNotice(`Engine initialization failed. Make sure models are downloaded.`);
+      // Show the real reason (missing model, load timeout, crash…).
+      showNotice(`Engine couldn't start: ${e?.message || "unknown error"}`);
     }
   }
 }
@@ -584,6 +1215,7 @@ sumBtn.addEventListener("click", async () => {
 
     const res = await Pouli.summarize(page.text, "", { tier: Pouli.currentTier });
     clearNotice();
+    updateDot("ready");
     thinking.innerHTML = formatMarkdown(res.text);
 
     if (!res.blocked) {
@@ -606,13 +1238,25 @@ sumBtn.addEventListener("click", async () => {
 
 // ── Chat ─────────────────────────────────────────────────────────
 async function sendChat() {
-  const text = inputEl.value.trim();
-  if (!text || busy) return;
+  let text = inputEl.value.trim();
+  if ((!text && !attachedImages.length) || busy) return;
+  if (!text) {
+    text = attachedImages.length > 1 ? "Describe these images." : "Describe this image.";
+  }
 
   clearSystemNotices();
+
+  // Images need vision for the current mode; keep them attached if not ready.
+  if (attachedImages.length && !checkVisionReady(Pouli.currentTier)) {
+    return;
+  }
   inputEl.value = "";
+  const images = attachedImages;
+  attachedImages = [];
+  renderImageTray();
 
   const userMsg = addMessage("user", text);
+  showImagesInMessage(userMsg, images);
 
   // "remember that …" opens the save box instead of going to the model.
   const rememberText = parseRememberCommand(text);
@@ -634,7 +1278,9 @@ async function sendChat() {
 
   const hasPage = btnPage && btnPage.getAttribute("aria-pressed") === "true";
 
-  const guard = Pouli.checkGuardrails ? Pouli.checkGuardrails(text, hasPage) : null;
+  const guard = Pouli.checkGuardrails
+    ? Pouli.checkGuardrails(text, hasPage || !!attachedDoc)
+    : null;
   if (guard && guard.blocked) {
     addMessage("ai", guard.message);
     inputEl.focus();
@@ -642,34 +1288,73 @@ async function sendChat() {
   }
 
   attachPin(userMsg, text, { source: "user" });
+
+  // With a file attached, questions are answered from the file.
+  if (attachedDoc) {
+    await askAboutAttachment(text, images);
+    return;
+  }
+
   setBusy(true);
 
   let enginePrompt = text;
 
   if (hasPage) {
+    let pageText = "";
     try {
       const page = await getActiveTabText();
-      if (page.text?.trim()) {
-        const snippet = truncate(page.text.trim(), 3000);
+      pageText = page.text?.trim() || "";
+      if (pageText) {
+        const snippet = truncate(pageText, 3000);
         enginePrompt = `${text}\n\n<source_document title="${page.title}">\n${snippet}\n</source_document>`;
       }
     } catch (err) {
       console.warn("[Pouli] Failed to attach page text:", err);
     }
+
+    // Image tabs have no text, and visual questions need eyes: add a
+    // screenshot of the tab (only when vision is on, and only then — each
+    // image costs ~20 s on CPU vision).
+    const needsScreenshot = pageText.length < LOW_TEXT_CHARS || VISUAL_QUESTION.test(text);
+    if (needsScreenshot && images.length < MAX_IMAGES && PouliNative.visionEnabled &&
+        PouliNative.isVisionInstalled(Pouli.currentTier)) {
+      const shot = await captureActiveTab();
+      if (shot) {
+        images.push(shot);
+        showImagesInMessage(userMsg, [shot]);
+      }
+    }
+  } else if (!images.length && VISUAL_QUESTION.test(text)) {
+    showToast("Tip: switch on “+ page” so Pouli can see the current tab.");
   }
 
+  // History keeps a note of the images, not the images themselves.
+  if (images.length) {
+    enginePrompt += `\n\n[Attached image${images.length > 1 ? "s" : ""}: ${images.map(i => i.name).join(", ")}]`;
+  }
   history.push({ role: "user", content: enginePrompt });
 
   const activeTier = Pouli.currentTier;
-  const isExtended = activeTier === "extended";
-  const thinking = addMessage("ai", isExtended ? "Running 7B native inference..." : "Thinking...");
+  const thinking = addMessage("ai", "");
+  const live = createLiveReply(
+    thinking,
+    activeTier,
+    images.length ? "🖼️ Looking at the image… (can take ~20 seconds)" : waitingText(activeTier, "", text)
+  );
 
   try {
-    const res = await Pouli.generate(history, 3, { tier: activeTier });
+    const res = await Pouli.generate(history, 3, {
+      tier: activeTier,
+      onDelta: live.onDelta,
+      signal: live.signal,
+      images,
+    });
+    live.stop();
     clearNotice();
     thinking.innerHTML = formatMarkdown(res.text);
+    appendThinking(thinking, res.reasoning);
 
-    if (res.blocked) {
+    if (res.blocked || res.ranOutOfRoom) {
       history.pop();
     } else {
       addMetrics(thinking, res.metrics, res.tier, res.memoriesUsed);
@@ -677,11 +1362,17 @@ async function sendChat() {
       history.push({ role: "assistant", content: res.text });
     }
   } catch (e) {
-    thinking.remove();
-    if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
-      showNotice("Cannot run query: another window holds a different model. Close the other window to proceed.");
+    live.stop();
+    if (e?.name === "AbortError") {
+      thinking.textContent = "Stopped.";
     } else {
-      showNotice(`Error: ${e?.message || "Inference failed."}`);
+      thinking.remove();
+      updateDot("error");
+      if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
+        showNotice("Cannot run query: another window holds a different model. Close the other window to proceed.");
+      } else {
+        showNotice(`Error: ${e?.message || "Inference failed."}`);
+      }
     }
     history.pop();
   }
@@ -700,7 +1391,22 @@ inputEl.addEventListener("keydown", e => {
 });
 
 // ── Clear ────────────────────────────────────────────────────────
+// Paste an image (screenshot, copied picture) straight into Pouli.
+inputEl.addEventListener("paste", e => {
+  const images = [...(e.clipboardData?.files || [])].filter(f => PouliAttachments.isImage(f));
+  if (!images.length) {
+    return; // normal text paste
+  }
+  e.preventDefault();
+  for (const file of images) {
+    addImage(file);
+  }
+});
+
 clearBtn.addEventListener("click", () => {
+  activeAbort?.abort();
+  clearAttachment();
+  clearImages();
   history = [];
   chatEl.innerHTML = "";
   clearNotice();
