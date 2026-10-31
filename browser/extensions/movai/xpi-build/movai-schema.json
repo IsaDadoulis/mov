@@ -1,0 +1,63 @@
+[
+  {
+    "namespace": "movai",
+    "description": "Mov AI local inference engine — privileged access to Firefox ML backends",
+    "functions": [
+      {
+        "name": "initEngine",
+        "type": "function",
+        "async": true,
+        "description": "Initialize the local LLM engine. Downloads the model on first run.",
+        "parameters": [
+          {
+            "name": "config",
+            "type": "object",
+            "optional": true,
+            "properties": {
+              "modelId":   { "type": "string", "optional": true },
+              "modelFile": { "type": "string", "optional": true }
+            },
+            "additionalProperties": true
+          }
+        ]
+      },
+      {
+        "name": "generate",
+        "type": "function",
+        "async": true,
+        "description": "Run chat completion with the local LLM. Returns the full response.",
+        "parameters": [
+          {
+            "name": "messages",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role":    { "type": "string" },
+                "content": { "type": "string" }
+              },
+              "required": ["role", "content"]
+            },
+            "description": "Chat messages [{role, content}, ...]"
+          },
+          {
+            "name": "options",
+            "type": "object",
+            "optional": true,
+            "properties": {
+              "maxTokens": { "type": "integer", "optional": true }
+            },
+            "additionalProperties": true
+          }
+        ]
+      },
+      {
+        "name": "getStatus",
+        "type": "function",
+        "async": true,
+        "description": "Get engine status: idle | loading | ready | error",
+        "parameters": []
+      }
+    ]
+  }
+]
