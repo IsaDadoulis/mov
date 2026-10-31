@@ -10,7 +10,7 @@
 -brand-shortcut-name = Mov
 -brand-full-name = Mov
 -brand-product-name = Mov
--vendor-short-name = Mountain Bird
+-vendor-short-name = Mov Pouli
 -firefoxlabs-brand-name = Mov Labs
 trademarkInfo = { " " }
 -firefoxview-brand-name = Mov View

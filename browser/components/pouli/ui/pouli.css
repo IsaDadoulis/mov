@@ -543,7 +543,6 @@ body.memory-saves-blocked .msg:hover .pin-btn {
   .pin-btn { transition: none; }
 }
 
-
 /* ── Files: 📎 button ──────────────────────────────────────────── */
 #btn-attach {
   width: 36px;
@@ -683,7 +682,6 @@ body.memory-saves-blocked .msg:hover .pin-btn {
   color: var(--pouli-accent);
 }
 
-
 /* ── Thinking: collapsible reasoning under a reply ─────────────── */
 details.thinking {
   margin-top: 8px;
@@ -709,4 +707,87 @@ details.thinking summary:hover {
   white-space: pre-wrap;
   color: var(--pouli-muted);
   line-height: 1.45;
+}
+
+/* ── Images: attachment tray, message thumbnails & vision card ─── */
+.image-tray {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 0;
+  flex-wrap: wrap;
+}
+.image-tray[hidden] {
+  display: none;
+}
+
+.image-chip {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--pouli-accent);
+  background: var(--pouli-surface);
+  overflow: hidden;
+}
+
+.image-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.image-chip-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.image-chip-remove:hover {
+  background: #ef4444;
+}
+
+.msg-thumbs {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.msg-thumbs img {
+  max-width: 120px;
+  max-height: 90px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.msg.system.vision-card {
+  background: var(--pouli-surface);
+  border: 1px solid var(--pouli-border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+.msg.system.vision-card button.primary {
+  padding: 5px 10px;
+  background: var(--pouli-accent);
+  color: #fff;
+  border: none;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.msg.system.vision-card button.primary:hover {
+  background: var(--pouli-accent-light);
 }

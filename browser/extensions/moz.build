@@ -5,7 +5,6 @@
 DIRS += [
     "formautofill",
     "ipp-activator",
-    "movai",
     "newtab",
     "pictureinpicture",
     "search-detection",

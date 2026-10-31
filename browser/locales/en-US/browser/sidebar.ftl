@@ -140,6 +140,8 @@ sidebar-bookmarks-context-menu-delete-separator =
 
 sidebar-menu-genai-chat-label =
   .label = AI chatbot
+sidebar-menu-pouli-label =
+    .label = Pouli Mou
 sidebar-menu-history-label =
   .label = History
 sidebar-menu-synced-tabs-label =

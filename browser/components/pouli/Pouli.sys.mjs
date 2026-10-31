@@ -14,17 +14,17 @@ const TIERS = {
   fast: {
     label: "Fast",
     icon: "⚡",
-    description: "Quick, direct answers (Qwen 3.5 4B)",
+    description: "Quick, direct answers (Pouli Mou 4B)",
   },
   deep: {
     label: "Deep",
     icon: "🧠",
-    description: "Thinks before answering (Qwen 3.5 4B)",
+    description: "Thinks before answering (Pouli Mou 4B)",
   },
   extended: {
     label: "Extended",
     icon: "🔬",
-    description: "Largest model, most knowledge (Qwen 3.5 9B) — slower without 8 GB+ graphics memory",
+    description: "Largest model, most knowledge (Pouli Mou 9B) — slower without 8 GB+ graphics memory",
   },
 };
 
@@ -175,7 +175,7 @@ export const Pouli = {
   async promptExtendedConsent(win = null) {
     const title = "Enable Extended Mode?";
     const message =
-      "Extended Mode uses the larger Qwen 3.5 9B model for more knowledge.\n\n" +
+      "Extended Mode uses the larger Pouli Mou 9B model for more knowledge.\n\n" +
       "• Speed: Answers can take a minute or more on laptops with less than 8 GB of graphics memory.\n" +
       "• Memory: Uses system and GPU memory.\n" +
       "• Auto-Release: Automatically shuts down after 3 minutes of idle time.\n\n" +

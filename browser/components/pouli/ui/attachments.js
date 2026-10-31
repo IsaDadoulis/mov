@@ -158,7 +158,7 @@ const PouliAttachments = (() => {
       // A real text PDF averages hundreds of characters per page.
       if (chars < 30 * readCount) {
         throw new AttachmentError(
-          "This PDF has almost no text layer. It looks like scanned pages, and Pouli can't read images yet."
+          "This PDF has almost no selectable text (it looks like scanned pages). Open it in a tab and use “+ page” or paste a screenshot so Pouli can look at the page."
         );
       }
 
@@ -184,7 +184,7 @@ const PouliAttachments = (() => {
     const sample = text.slice(0, 4000);
     const controlChars = (sample.match(/[\u0000-\u0008\u000E-\u001F]/g) || []).length;
     if (controlChars > sample.length * 0.02) {
-      throw new AttachmentError("This file doesn't look like text. Pouli can read PDFs and text files.");
+      throw new AttachmentError("This file doesn't look like text. Pouli can read images, PDFs and text files.");
     }
     if (!text.trim()) {
       throw new AttachmentError("This file is empty.");
@@ -262,7 +262,7 @@ const PouliAttachments = (() => {
   async function extract(file, { signal = null, onProgress = null } = {}) {
     const kind = kindOf(file);
     if (!kind) {
-      throw new AttachmentError(`Pouli can't read .${extensionOf(file.name) || "?"} files yet. Try a PDF or a text file.`);
+      throw new AttachmentError(`Pouli can't read .${extensionOf(file.name) || "?"} files yet. Try an image, PDF or text file.`);
     }
     if (file.size > MAX_BYTES) {
       throw new AttachmentError(

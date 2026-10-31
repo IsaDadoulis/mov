@@ -1,55 +1,61 @@
 {
   "manifest_version": 2,
-  "name": "Mov AI",
-  "version": "0.1",
-  "applications": { "gecko": { "id": "movai@movbrowser" } },
-
+  "name": "Pouli",
+  "description": "Mov Browser local AI assistant.",
+  "version": "0.2",
+  "applications": {
+    "gecko": {
+      "id": "movai@movbrowser"
+    }
+  },
   "permissions": [
     "activeTab",
-    "tabs",
-    "storage",
-    "http://127.0.0.1:11434/*",
-    "http://localhost:11434/*"
+    "tabs"
   ],
-
   "icons": {
-    "16": "icons/mov-16.png",
-    "32": "icons/mov-32.png",
-    "48": "icons/mov-48.png",
-    "96": "icons/mov-96.png",
-    "128": "icons/mov-128.png"
+    "16": "mov-16.png",
+    "32": "mov-32.png",
+    "48": "mov-48.png",
+    "96": "mov-96.png",
+    "128": "mov-128.png"
   },
-
   "sidebar_action": {
-    "default_title": "Mov AI",
-    "default_panel": "sidebar.html",
+    "default_title": "Pouli",
+    "default_panel": "panel.html",
     "default_icon": {
-      "16": "icons/mov-16.png",
-      "32": "icons/mov-32.png"
+      "16": "mov-16.png",
+      "32": "mov-32.png"
     }
   },
-
-  "browser_action": {
-    "default_title": "Mov AI",
-    "default_icon": {
-      "16": "icons/mov-16.png",
-      "32": "icons/mov-32.png"
+  "experiment_apis": {
+    "movai": {
+      "schema": "movai-schema.json",
+      "parent": {
+        "scopes": [
+          "addon_parent"
+        ],
+        "script": "movai-api.js",
+        "paths": [
+          [
+            "movai"
+          ]
+        ]
+      }
     }
   },
-
-  "options_ui": {
-    "page": "options.html",
-    "open_in_tab": true
-  },
-
   "background": {
-    "scripts": ["background.js"]
+    "scripts": [
+      "background.js"
+    ]
   },
-
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ]

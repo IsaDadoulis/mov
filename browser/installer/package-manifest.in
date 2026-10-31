@@ -200,6 +200,11 @@
 @RESPATH@/browser/components/*.manifest
 @RESPATH@/components/*.manifest
 
+; Pouli Mou Native Engine Binaries & Runtime DLLs
+#ifdef XP_WIN
+@RESPATH@/browser/components/pouli/bin/*
+#endif
+
 ; WebDriver (Marionette, Remote Agent) remote protocols
 #ifdef ENABLE_WEBDRIVER
 @RESPATH@/chrome/remote@JAREXT@

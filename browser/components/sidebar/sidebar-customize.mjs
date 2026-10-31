@@ -20,7 +20,7 @@ const l10nMap = new Map([
   ["viewHistorySidebar", "sidebar-menu-history-label"],
   ["viewTabsSidebar", "sidebar-menu-synced-tabs-label"],
   ["viewBookmarksSidebar", "sidebar-menu-bookmarks-label"],
-  ["viewPouliSidebar", "Pouli Mou"],
+  ["viewPouliSidebar", "sidebar-menu-pouli-label"],
   ["viewOpenTabsSidebar", "sidebar-menu-open-tabs-label"],
   ["viewCPMSidebar", "sidebar-menu-contextual-password-manager-label"],
 ]);
@@ -186,7 +186,7 @@ export class SidebarCustomize extends SidebarPage {
         name=${tool.name}
         iconsrc=${tool.iconUrl}
         data-l10n-id=${ifDefined(this.getInputL10nId(tool.view))}
-        label=${ifDefined(tool.tooltiptext)}
+        label=${tool.label || ifDefined(tool.tooltiptext)}
         @change=${e => this.onToggleToolInput(e, tool.commandID)}
         ?checked=${!tool.disabled}
       ></moz-checkbox>

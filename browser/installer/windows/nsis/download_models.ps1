@@ -29,7 +29,7 @@ param(
 $ErrorActionPreference = "Stop"
 $EXIT_OK = 0; $EXIT_NETWORK = 1; $EXIT_CHECKSUM = 2; $EXIT_CANCELLED = 3; $EXIT_DISK = 4
 
-# ── What to download ────────────────────────────────────────────────
+# -- What to download ------------------------------------------------
 # Pouli Mou v1 = Qwen 3.5 (Apache 2.0), hosted at huggingface.co/MovPouli.
 # Links are pinned to a commit so later uploads can't change what this
 # installer downloads. SizeMB is approximate (for the disk-space check).
@@ -84,7 +84,7 @@ function Write-Log([string]$message) {
   if ($Silent) { Write-Output $line }
 }
 
-# ── Progress window (Windows only, skipped in silent mode) ──────────
+# -- Progress window (Windows only, skipped in silent mode) ----------
 $script:Cancelled = $false
 $script:Form = $null
 # Windows Forms types are only touched through this variable, after they're
@@ -119,14 +119,15 @@ function Show-ProgressWindow {
   $title = New-Object System.Windows.Forms.Label
   $title.Location = New-Object System.Drawing.Point(16, 14)
   $title.Size = New-Object System.Drawing.Size(460, 22)
-  $title.Font = New-Object System.Drawing.Font("Segoe UI", 10, "Bold")
+  $boldStyle = ("System.Drawing.FontStyle" -as [type])::Bold
+  $title.Font = New-Object System.Drawing.Font -ArgumentList "Segoe UI", ([single]10), $boldStyle
   $title.Text = "Preparing download..."
   $form.Controls.Add($title)
 
   $detail = New-Object System.Windows.Forms.Label
   $detail.Location = New-Object System.Drawing.Point(16, 40)
   $detail.Size = New-Object System.Drawing.Size(460, 20)
-  $detail.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+  $detail.Font = New-Object System.Drawing.Font -ArgumentList "Segoe UI", ([single]9)
   $form.Controls.Add($detail)
 
   $bar = New-Object System.Windows.Forms.ProgressBar
@@ -139,7 +140,7 @@ function Show-ProgressWindow {
   $note = New-Object System.Windows.Forms.Label
   $note.Location = New-Object System.Drawing.Point(16, 98)
   $note.Size = New-Object System.Drawing.Size(460, 34)
-  $note.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+  $note.Font = New-Object System.Drawing.Font -ArgumentList "Segoe UI", ([single]8)
   $note.Text = "The AI runs entirely on this computer. Models are downloaded once from huggingface.co/MovPouli and checked for integrity."
   $form.Controls.Add($note)
 
@@ -161,10 +162,14 @@ function Update-Progress([string]$title, [string]$detail, [double]$fraction, [sw
   if (-not $Force -and ($now - $script:LastUiUpdate).TotalMilliseconds -lt 200) { return }
   $script:LastUiUpdate = $now
   if ($script:Form) {
-    $script:Form.Title.Text = $title
-    $script:Form.Detail.Text = $detail
-    $script:Form.Bar.Value = [Math]::Max(0, [Math]::Min(1000, [int]($fraction * 1000)))
-    $script:WinFormsApp::DoEvents()
+    try {
+      $script:Form.Title.Text = $title
+      $script:Form.Detail.Text = $detail
+      $script:Form.Bar.Value = [Math]::Max(0, [Math]::Min(1000, [int]($fraction * 1000)))
+      $script:WinFormsApp::DoEvents()
+    } catch {
+      $script:Form = $null # window gone or broken; keep downloading without it
+    }
   }
 }
 
@@ -182,7 +187,7 @@ function Assert-NotCancelled {
 
 function Format-MB([double]$bytes) { "{0:N0} MB" -f ($bytes / 1MB) }
 
-# ── Downloading ─────────────────────────────────────────────────────
+# -- Downloading -----------------------------------------------------
 function Get-Sha256([string]$path) {
   (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToUpperInvariant()
 }
@@ -230,7 +235,7 @@ function Invoke-Download($client, $file, [string]$target, [string]$title) {
         $elapsed = ((Get-Date) - $started).TotalSeconds
         $speed = if ($elapsed -gt 1) { ($done - $startBytes) / $elapsed } else { 0 }
         $speedText = if ($speed -gt 0) { " - {0:N1} MB/s" -f ($speed / 1MB) } else { "" }
-        Update-Progress $title ("{0}: {1} of {2}{3}" -f $file.Name, (Format-MB $done), (Format-MB $total), $speedText) ($done / [Math]::Max(1, $total))
+        Update-Progress $title ("{0}: {1} of {2}{3}" -f $file.Name, (Format-MB $done), (Format-MB $total), $speedText) ([double]$done / [Math]::Max([double]1, [double]$total))
       }
     } finally {
       $out.Dispose()
@@ -270,7 +275,7 @@ function Install-File($client, $file, [string]$title) {
   throw [System.IO.InvalidDataException]::new("Checksum mismatch for $($file.Name)")
 }
 
-# ── Main ────────────────────────────────────────────────────────────
+# -- Main ------------------------------------------------------------
 $exitCode = $EXIT_OK
 try {
   $packs = @($Models.Split(",") | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
@@ -305,7 +310,14 @@ try {
   $client.Timeout = [TimeSpan]::FromMinutes(5) # time to first response; reads have their own timeout
   $client.DefaultRequestHeaders.UserAgent.ParseAdd("Mov-Installer/1.0")
 
-  if (-not $Silent) { Show-ProgressWindow }
+  if (-not $Silent) {
+    try {
+      Show-ProgressWindow
+    } catch {
+      Write-Log "Progress window unavailable, continuing without it: $($_.Exception.Message)"
+      Close-ProgressWindow
+    }
+  }
   foreach ($p in $packs) {
     $pack = $Catalog[$p]
     foreach ($f in $pack.Files) {

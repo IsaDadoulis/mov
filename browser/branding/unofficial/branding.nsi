@@ -10,7 +10,7 @@
 # instead of BrandFullName and typically should not be modified.
 !define BrandFullNameInternal "Mov"
 !define BrandFullName         "Mov"
-!define CompanyName           "Mountain Bird"
+!define CompanyName           "Mov Pouli"
 !define URLInfoAbout          "https://movbrowser.com"
 !define HelpLink              "https://movbrowser.com/support"
 
@@ -22,7 +22,7 @@
 !define Channel               "unofficial"
 
 # The installer's certificate name and issuer expected by the stub installer
-!define CertNameDownload   "Mountain Bird"
+!define CertNameDownload   "Mov Pouli"
 !define CertIssuerDownload ""
 
 # Dialog units are used so the UI displays correctly with the system's DPI

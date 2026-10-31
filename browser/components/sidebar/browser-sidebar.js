@@ -214,8 +214,10 @@ var SidebarController = {
         elementId: "sidebar-switcher-pouli",
         url: "chrome://browser/content/pouli/pouli.html",
         menuId: "menu_pouliSidebar",
-        menuL10nId: "Pouli Mou",
-        revampL10nId: "Pouli Mou",
+        label: "Pouli Mou",
+        tooltiptext: "Pouli Mou",
+        menuL10nId: "sidebar-menu-pouli-label",
+        revampL10nId: "sidebar-menu-pouli-label",
         iconUrl: "chrome://branding/content/about-logo.svg",
         permissions: true,
       }

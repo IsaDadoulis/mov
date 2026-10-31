@@ -2,18 +2,18 @@ XPI_NAME = "movai"
 XPI_PKGNAME = "movai@movbrowser"
 USE_EXTENSION_MANIFEST = True
 
-# Keep the list sorted (mozbuild enforces sorting)
 FINAL_TARGET_FILES += [
     "background.js",
     "content.js",
-    "icons/mov-128.png",
-    "icons/mov-16.png",
-    "icons/mov-32.png",
-    "icons/mov-48.png",
-    "icons/mov-96.png",
     "manifest.json",
-    "options.html",
-    "options.js",
-    "sidebar.html",
-    "sidebar.js",
+    "mov-128.png",
+    "mov-16.png",
+    "mov-32.png",
+    "mov-48.png",
+    "mov-96.png",
+    "movai-api.js",
+    "movai-schema.json",
+    "panel.css",
+    "panel.html",
+    "panel.js",
 ]
