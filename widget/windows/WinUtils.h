@@ -10,6 +10,7 @@
 #include <shobjidl.h>
 #include <uxtheme.h>
 #include <dwmapi.h>
+#include <cinttypes>
 #include <utility>
 
 // Undo the windows.h damage
@@ -35,11 +36,44 @@
 
 #include "mozilla/EventForwards.h"
 #include "mozilla/LazyIdleThread.h"
+#include "mozilla/Printf.h"
 #include "mozilla/UniquePtr.h"
 #include "mozilla/Vector.h"
 #include "mozilla/WindowsDpiAwareness.h"
 #include "mozilla/WindowsProcessMitigations.h"
 #include "mozilla/gfx/2D.h"
+
+#ifdef DEBUG
+#  define NS_ENSURE_HRESULT(hres, ret)                    \
+    do {                                                  \
+      HRESULT result = hres;                              \
+      if (MOZ_UNLIKELY(FAILED(result))) {                 \
+        mozilla::SmprintfPointer msg = mozilla::Smprintf( \
+            "NS_ENSURE_HRESULT(%s, %s) failed with "      \
+            "result 0x%" PRIX32,                          \
+            #hres, #ret, static_cast<uint32_t>(result));  \
+        NS_WARNING(msg.get());                            \
+        return ret;                                       \
+      }                                                   \
+    } while (false)
+#  define NS_ENSURE_HRESULT_VOID(hres)                    \
+    do {                                                  \
+      HRESULT result = hres;                              \
+      if (MOZ_UNLIKELY(FAILED(result))) {                 \
+        mozilla::SmprintfPointer msg = mozilla::Smprintf( \
+            "NS_ENSURE_HRESULT(%s) failed with "          \
+            "result 0x%" PRIX32,                          \
+            #hres, static_cast<uint32_t>(result));        \
+        NS_WARNING(msg.get());                            \
+        return;                                           \
+      }                                                   \
+    } while (false)
+#else
+#  define NS_ENSURE_HRESULT(hres, ret) \
+    if (MOZ_UNLIKELY(FAILED(hres))) return ret
+#  define NS_ENSURE_HRESULT_VOID(hres) \
+    if (MOZ_UNLIKELY(FAILED(hres))) return
+#endif
 
 /**
  * NS_INLINE_DECL_IUNKNOWN_REFCOUNTING should be used for defining and
@@ -83,6 +117,7 @@
   NS_DECL_OWNINGTHREAD                              \
  public:
 
+class nsIReferrerInfo;
 class nsWindow;
 struct KeyPair;
 
@@ -486,7 +521,7 @@ class WinUtils {
   static nsresult WriteBitmap(nsIFile* aFile, imgIContainer* aImage);
 
   /**
-   * Wrapper for PathCanonicalize().
+   * Wrapper for PathCchCanonicalize().
    * Upon success, the resulting output string length is <= MAX_PATH.
    * @param  aPath [in,out] The path to transform.
    * @return true on success, false on failure.
@@ -568,6 +603,28 @@ class WinUtils {
   static nsresult GetProcessImageName(DWORD aProcessId, nsAString& aName);
 
   static void InvalidateWindowPreviews();
+
+  /**
+   * MozPromise that resolves to true if zone was successfully written,
+   * false if the zone was not written due to a policy, and rejects on errors.
+   */
+  using WriteFileZonePromise = MozPromise<bool, nsresult, true>;
+
+  /**
+   * Updates the ZoneId of aSaveFilePath to reflect the source URL and
+   * referrer, if Windows policy permits.
+   * The actual file operation will be performed async.
+   * Requests to set ZoneId to be more privileged than ZONE_INTERNET are
+   * ignored and the returned promise will resolve to false.
+   * The returned promise is rejected on error.
+   */
+  static RefPtr<WriteFileZonePromise> MaybeWriteFileZoneId(
+      nsIFile* aSaveFile, nsIURI* aSourceURI, nsIReferrerInfo* aReferrerInfo,
+      bool aShouldStoreUrls);
+
+  static Result<bool, nsresult> MaybeWriteFileZoneIdSync(
+      nsIFile* aSaveFile, nsIURI* aSourceURI, nsIReferrerInfo* aReferrerInfo,
+      bool aShouldStoreUrls);
 
  private:
   static WhitelistVec BuildWhitelist();

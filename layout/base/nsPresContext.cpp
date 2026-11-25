@@ -922,7 +922,11 @@ void nsPresContext::RecomputeBrowsingContextDependentData() {
     auto systemZoom = LookAndFeel::SystemZoomSettings();
     SetFullZoom(browsingContext->FullZoom() * systemZoom.mFullZoom);
     SetTextZoom(browsingContext->TextZoom() * systemZoom.mTextZoom);
-    SetOverrideDPPX(browsingContext->OverrideDPPX());
+    if (doc->ShouldResistFingerprinting(RFPTarget::WindowDevicePixelRatio)) {
+      SetOverrideDPPX(nsRFPService::GetDevicePixelRatioAtZoom(GetFullZoom()));
+    } else {
+      SetOverrideDPPX(browsingContext->OverrideDPPX());
+    }
   }
 
   auto* top = browsingContext->Top();
@@ -2805,13 +2809,13 @@ uint64_t nsPresContext::GetUndisplayedRestyleGeneration() const {
   return mRestyleManager->GetUndisplayedRestyleGeneration();
 }
 
-mozilla::intl::Bidi& nsPresContext::BidiEngine() {
+UniquePtr<intl::Bidi> nsPresContext::GetBidiEngine() {
   MOZ_ASSERT(NS_IsMainThread());
 
-  if (!mBidiEngine) {
-    mBidiEngine = MakeUnique<mozilla::intl::Bidi>();
+  if (mBidiEngine) {
+    return std::move(mBidiEngine);
   }
-  return *mBidiEngine;
+  return MakeUnique<mozilla::intl::Bidi>();
 }
 
 void nsPresContext::FlushFontFeatureValues() {

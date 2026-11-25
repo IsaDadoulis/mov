@@ -1,5 +1,18 @@
 {
-  "$schema": "http://json-schema.org/draft-04/schema#",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Validation uses standard JSON Schema. Before validating, Firefox normalizes platform input in PolicySchemaValidator.sys.mjs: a value delivered as a JSON string is parsed where contentMediaType is application/json, and 0/1 integers become booleans. After validation, strings with format moz-url (any string the WHATWG URL parser accepts) become URL objects, and a list entry that fails validation is dropped and logged rather than discarding the whole policy.",
+  "definitions": {
+    "url": { "type": "string", "format": "moz-url" },
+    "urlOrEmpty": {
+      "type": "string",
+      "anyOf": [{ "format": "moz-url" }, { "maxLength": 0 }]
+    },
+    "origin": {
+      "type": "string",
+      "format": "moz-url",
+      "pattern": "^([Ff][Ii][Ll][Ee]://.*|[Hh][Tt][Tt][Pp][Ss]?://[^/]+/?)$"
+    }
+  },
   "type": "object",
   "properties": {
     "3rdparty": {
@@ -9,7 +22,8 @@
           "type": "object",
           "patternProperties": {
             "^.*$": {
-              "type": "JSON"
+              "type": ["object", "array"],
+              "contentMediaType": "application/json"
             }
           }
         }
@@ -122,9 +136,7 @@
       "type": "string"
     },
 
-    "AppUpdateURL": {
-      "type": "URL"
-    },
+    "AppUpdateURL": { "$ref": "#/definitions/url" },
 
     "Authentication": {
       "type": "object",
@@ -189,21 +201,20 @@
     },
 
     "AutoLaunchProtocolsFromOrigins": {
-      "type": ["array", "JSON"],
+      "type": "array",
+      "contentMediaType": "application/json",
       "items": {
         "type": "object",
         "properties": {
           "allowed_origins": {
             "type": "array",
-            "items": {
-              "type": "origin"
-            }
+            "items": { "$ref": "#/definitions/origin" }
           },
           "protocol": {
             "type": "string"
-          },
-          "required": ["allowed_origins", "protocol"]
-        }
+          }
+        },
+        "required": ["allowed_origins", "protocol"]
       }
     },
 
@@ -236,13 +247,9 @@
             "type": "string"
           },
 
-          "URL": {
-            "type": "URL"
-          },
+          "URL": { "$ref": "#/definitions/url" },
 
-          "Favicon": {
-            "type": "URLorEmpty"
-          },
+          "Favicon": { "$ref": "#/definitions/urlOrEmpty" },
 
           "Placement": {
             "type": "string",
@@ -288,11 +295,33 @@
       }
     },
 
+    "ClearOnShutdown": {
+      "type": ["boolean", "object"],
+      "properties": {
+        "BrowsingHistoryAndDownloads": {
+          "type": "boolean"
+        },
+        "CookiesAndStorage": {
+          "type": "boolean"
+        },
+        "Cache": {
+          "type": "boolean"
+        },
+        "FormData": {
+          "type": "boolean"
+        },
+        "SiteSettings": {
+          "type": "boolean"
+        }
+      }
+    },
+
     "Containers": {
       "type": "object",
       "properties": {
         "Default": {
-          "type": ["array", "JSON"],
+          "type": "array",
+          "contentMediaType": "application/json",
           "items": {
             "properties": {
               "name": {
@@ -439,26 +468,17 @@
       "properties": {
         "Allow": {
           "type": "array",
-          "strict": false,
-          "items": {
-            "type": "origin"
-          }
+          "items": { "$ref": "#/definitions/origin" }
         },
 
         "AllowSession": {
           "type": "array",
-          "strict": false,
-          "items": {
-            "type": "origin"
-          }
+          "items": { "$ref": "#/definitions/origin" }
         },
 
         "Block": {
           "type": "array",
-          "strict": false,
-          "items": {
-            "type": "origin"
-          }
+          "items": { "$ref": "#/definitions/origin" }
         },
 
         "Default": {
@@ -508,6 +528,13 @@
           ]
         }
       }
+    },
+
+    "DefaultBrowserSettingEnabled": {
+      "type": "boolean",
+      "x-category": "Startup",
+      "description": "Control whether the user can set Firefox as the default browser. If set to false, the default browser check is disabled and the controls for setting Firefox as the default browser are removed from the preferences.",
+      "examples": [false]
     },
 
     "DefaultDownloadDirectory": {
@@ -699,13 +726,20 @@
     },
 
     "DisplayBookmarksToolbar": {
-      "type": ["boolean", "string"],
-      "enum": ["always", "never", "newtab"]
+      "anyOf": [
+        { "type": "boolean" },
+        { "type": "string", "enum": ["always", "never", "newtab"] }
+      ]
     },
 
     "DisplayMenuBar": {
-      "type": ["boolean", "string"],
-      "enum": ["always", "never", "default-on", "default-off"]
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "string",
+          "enum": ["always", "never", "default-on", "default-off"]
+        }
+      ]
     },
 
     "DNSOverHTTPS": {
@@ -714,9 +748,7 @@
         "Enabled": {
           "type": "boolean"
         },
-        "ProviderURL": {
-          "type": "URLorEmpty"
-        },
+        "ProviderURL": { "$ref": "#/definitions/urlOrEmpty" },
         "ExcludedDomains": {
           "type": "array",
           "items": {
@@ -763,10 +795,7 @@
         },
         "Exceptions": {
           "type": "array",
-          "strict": false,
-          "items": {
-            "type": "origin"
-          }
+          "items": { "$ref": "#/definitions/origin" }
         },
         "Category": {
           "type": "string",
@@ -836,7 +865,8 @@
     },
 
     "ExtensionSettings": {
-      "type": ["object", "JSON"],
+      "type": "object",
+      "contentMediaType": "application/json",
       "properties": {
         "*": {
           "type": "object",
@@ -904,7 +934,7 @@
         }
       },
       "patternProperties": {
-        "^.*$": {
+        "^(?!\\*$).*$": {
           "type": "object",
           "properties": {
             "installation_mode": {
@@ -926,7 +956,9 @@
               "type": "boolean"
             },
             "update_url": {
-              "type": "URL"
+              "type": "string",
+              "format": "moz-url",
+              "pattern": "^[^%]*(?:%[0-9A-Fa-f]{2}[^%]*)*$"
             },
             "default_area": {
               "type": "string",
@@ -1004,6 +1036,20 @@
         "Snippets": {
           "type": "boolean"
         },
+        "Widgets": {
+          "type": "object",
+          "properties": {
+            "Enabled": {
+              "type": "boolean"
+            },
+            "Blocked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "Locked": {
           "type": "boolean"
         }
@@ -1060,7 +1106,8 @@
     },
 
     "Handlers": {
-      "type": ["object", "JSON"],
+      "type": "object",
+      "contentMediaType": "application/json",
       "patternProperties": {
         "^(mimeTypes|extensions|schemes)$": {
           "type": "object",
@@ -1106,18 +1153,13 @@
     "Homepage": {
       "type": "object",
       "properties": {
-        "URL": {
-          "type": "URL"
-        },
+        "URL": { "$ref": "#/definitions/url" },
         "Locked": {
           "type": "boolean"
         },
         "Additional": {
           "type": "array",
-          "strict": false,
-          "items": {
-            "type": "URL"
-          }
+          "items": { "$ref": "#/definitions/url" }
         },
         "StartPage": {
           "type": "string",
@@ -1131,10 +1173,7 @@
 
     "HttpAllowlist": {
       "type": "array",
-      "strict": false,
-      "items": {
-        "type": "origin"
-      }
+      "items": { "$ref": "#/definitions/origin" }
     },
 
     "HttpsOnlyMode": {
@@ -1147,10 +1186,7 @@
       "properties": {
         "Allow": {
           "type": "array",
-          "strict": false,
-          "items": {
-            "type": "origin"
-          }
+          "items": { "$ref": "#/definitions/origin" }
         },
         "Default": {
           "type": "boolean"
@@ -1214,9 +1250,7 @@
           "children": {
             "items": {
               "properties": {
-                "favicon": {
-                  "type": "URL"
-                },
+                "favicon": { "$ref": "#/definitions/url" },
                 "name": {
                   "type": "string"
                 },
@@ -1228,7 +1262,8 @@
                 },
                 "children": {
                   "items": {
-                    "type": "JSON"
+                    "type": ["object", "array"],
+                    "contentMediaType": "application/json"
                   },
                   "type": "array"
                 }
@@ -1237,9 +1272,7 @@
             },
             "type": "array"
           },
-          "favicon": {
-            "type": "URL"
-          },
+          "favicon": { "$ref": "#/definitions/url" },
           "name": {
             "type": "string"
           },
@@ -1252,7 +1285,8 @@
         },
         "type": "object"
       },
-      "type": ["array", "JSON"]
+      "type": "array",
+      "contentMediaType": "application/json"
     },
 
     "ManualAppUpdateOnly": {
@@ -1287,9 +1321,7 @@
       "type": "string"
     },
 
-    "OverridePostUpdatePage": {
-      "type": "URLorEmpty"
-    },
+    "OverridePostUpdatePage": { "$ref": "#/definitions/urlOrEmpty" },
 
     "PasswordManagerEnabled": {
       "type": "boolean"
@@ -1297,10 +1329,7 @@
 
     "PasswordManagerExceptions": {
       "type": "array",
-      "strict": false,
-      "items": {
-        "type": "origin"
-      }
+      "items": { "$ref": "#/definitions/origin" }
     },
 
     "PDFjs": {
@@ -1323,18 +1352,12 @@
           "properties": {
             "Allow": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Block": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "BlockNewRequests": {
@@ -1352,18 +1375,12 @@
           "properties": {
             "Allow": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Block": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "BlockNewRequests": {
@@ -1386,18 +1403,12 @@
 
             "Allow": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Block": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Locked": {
@@ -1411,18 +1422,12 @@
           "properties": {
             "Allow": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Block": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "BlockNewRequests": {
@@ -1440,18 +1445,12 @@
           "properties": {
             "Allow": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Block": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "BlockNewRequests": {
@@ -1469,18 +1468,12 @@
           "properties": {
             "Allow": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Block": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "BlockNewRequests": {
@@ -1498,18 +1491,12 @@
           "properties": {
             "Allow": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "Block": {
               "type": "array",
-              "strict": false,
-              "items": {
-                "type": "origin"
-              }
+              "items": { "$ref": "#/definitions/origin" }
             },
 
             "BlockNewRequests": {
@@ -1541,10 +1528,7 @@
       "properties": {
         "Allow": {
           "type": "array",
-          "strict": false,
-          "items": {
-            "type": "origin"
-          }
+          "items": { "$ref": "#/definitions/origin" }
         },
 
         "Default": {
@@ -1562,7 +1546,8 @@
     },
 
     "Preferences": {
-      "type": ["object", "JSON"],
+      "type": "object",
+      "contentMediaType": "application/json",
       "patternProperties": {
         "^.*$": {
           "type": ["number", "boolean", "string", "object"],
@@ -1612,9 +1597,7 @@
           "type": "boolean"
         },
 
-        "AutoConfigURL": {
-          "type": "URLorEmpty"
-        },
+        "AutoConfigURL": { "$ref": "#/definitions/urlOrEmpty" },
 
         "FTPProxy": {
           "type": "string"
@@ -1711,6 +1694,10 @@
         },
         "Locked": {
           "type": "boolean"
+        },
+        "Exceptions": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/origin" }
         }
       }
     },
@@ -1733,9 +1720,7 @@
               "Name": {
                 "type": "string"
               },
-              "IconURL": {
-                "type": "URLorEmpty"
-              },
+              "IconURL": { "$ref": "#/definitions/urlOrEmpty" },
               "Alias": {
                 "type": "string"
               },
@@ -1786,7 +1771,7 @@
     "SecurityDevices": {
       "type": "object",
       "patternProperties": {
-        "^.*$": { "type": "string" }
+        "^(?!Add$|Delete$).*$": { "type": "string" }
       },
       "properties": {
         "Add": {
@@ -1864,9 +1849,7 @@
         "Title": {
           "type": "string"
         },
-        "URL": {
-          "type": "URL"
-        },
+        "URL": { "$ref": "#/definitions/url" },
         "AccessKey": {
           "type": "string"
         }
@@ -1917,7 +1900,8 @@
     },
 
     "WebsiteFilter": {
-      "type": ["object", "JSON"],
+      "type": "object",
+      "contentMediaType": "application/json",
       "properties": {
         "Block": {
           "type": "array",

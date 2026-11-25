@@ -1170,6 +1170,12 @@ void ModuleLoaderBase::AddToResolvedModuleSet(
 
   bool isPreloadModule = aFetchInfo && aFetchInfo->IsForModuleScript() &&
                          aFetchInfo->IsForModulePreload();
+
+  // aHostDefined is undefined only for dynamic imports. The preload flag is
+  // flipped to false once a preloaded request is reused, so by the time a
+  // dynamic import runs its fetch info no longer reports a preload. A module
+  // that still reports a preload here therefore cannot be a dynamic import.
+  MOZ_ASSERT_IF(isPreloadModule, !aHostDefined.isUndefined());
   if (isPreloadModule) {
     RefPtr<ModuleLoadRequest> root = GetPreloadRootModuleRequest(aHostDefined);
     AddToPreloadedResolvedSet(root, std::move(aRecord));
@@ -1362,7 +1368,9 @@ void ModuleLoaderBase::StartFetchingModuleDependencies(
 
     Rooted<JSObject*> loadPromise(cx);
     result = LoadRequestedModules(cx, module, hostDefinedVal, &loadPromise);
-    AddPromiseReactions(cx, loadPromise, resolveFuncObj, rejectFuncObj);
+    if (result) {
+      AddPromiseReactions(cx, loadPromise, resolveFuncObj, rejectFuncObj);
+    }
   } else {
     result = LoadRequestedModules(cx, module, hostDefinedVal,
                                   OnLoadRequestedModulesResolved,

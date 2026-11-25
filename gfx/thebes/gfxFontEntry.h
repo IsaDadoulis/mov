@@ -298,27 +298,24 @@ class gfxFontEntry {
     return flag == LazyFlag::Yes;
   }
 
-  inline bool HasCmapTable() {
-    if (!mCharacterMap && !mShmemCharacterMap) {
-      ReadCMAP();
-      NS_ASSERTION(mCharacterMap || mShmemCharacterMap,
-                   "failed to initialize character map");
+  inline bool HasCharacter(uint32_t ch) MOZ_EXCLUDES(mLock) {
+    if (const auto* map = GetShmemCharacterMap()) {
+      return map->test(ch);
     }
-    return mHasCmapTable;
-  }
-
-  inline bool HasCharacter(uint32_t ch) {
-    if (mShmemCharacterMap) {
-      return GetShmemCharacterMap()->test(ch);
-    }
-    if (mCharacterMap) {
+    // Hold a strong ref locally, to ensure it can't be freed before we return
+    // even if mCharacterMap is cleared.
+    RefPtr<gfxCharacterMap> map = GetCharacterMapAddRefed();
+    if (map) {
       if (mShmemFace && TrySetShmemCharacterMap()) {
-        // Forget our temporary local copy, now we can use the shared cmap
-        auto* oldCmap = mCharacterMap.exchange(nullptr);
-        NS_IF_RELEASE(oldCmap);
+        // Forget our temporary local copy, now we can use the shared cmap.
+        {
+          mozilla::AutoWriteLock lock(mLock);
+          auto* oldCmap = mCharacterMap.exchange(nullptr);
+          NS_IF_RELEASE(oldCmap);
+        }
         return GetShmemCharacterMap()->test(ch);
       }
-      if (GetCharacterMap()->test(ch)) {
+      if (map->test(ch)) {
         return true;
       }
     }
@@ -379,7 +376,7 @@ class gfxFontEntry {
   // Caller is responsible to call hb_blob_destroy() on the returned blob
   // (if non-nullptr) when no longer required. For transient access to a
   // table, use of AutoTable (below) is generally preferred.
-  virtual hb_blob_t* GetFontTable(uint32_t aTag);
+  virtual hb_blob_t* GetFontTable(uint32_t aTag) MOZ_EXCLUDES(mLock);
 
   // Stack-based utility to return a specified table, automatically releasing
   // the blob when the AutoTable goes out of scope.
@@ -520,7 +517,7 @@ class gfxFontEntry {
    * Font backends that don't support variations should provide empty
    * implementations.
    */
-  virtual bool HasVariations() = 0;
+  virtual bool HasVariations() MOZ_EXCLUDES(mLock) = 0;
 
   virtual void GetVariationAxes(
       nsTArray<gfxFontVariationAxis>& aVariationAxes) = 0;
@@ -528,12 +525,12 @@ class gfxFontEntry {
   virtual void GetVariationInstances(
       nsTArray<gfxFontVariationInstance>& aInstances) = 0;
 
-  bool HasBoldVariableWeight();
-  bool HasItalicVariation();
-  bool HasSlantVariation();
-  bool HasOpticalSize();
+  bool HasBoldVariableWeight() MOZ_EXCLUDES(mLock);
+  bool HasItalicVariation() MOZ_EXCLUDES(mLock);
+  bool HasSlantVariation() MOZ_EXCLUDES(mLock);
+  bool HasOpticalSize() MOZ_EXCLUDES(mLock);
 
-  void CheckForVariationAxes();
+  void CheckForVariationAxes() MOZ_EXCLUDES(mLock);
 
   // Set up the entry's weight/stretch/style ranges according to axes found
   // by GetVariationAxes (for installed fonts; do NOT call this for user
@@ -578,8 +575,35 @@ class gfxFontEntry {
   mutable mozilla::RWLock mLock;
   mutable mozilla::Mutex mFeatureInfoLock;
 
-  mozilla::Atomic<gfxCharacterMap*> mCharacterMap;  // strong ref
-  gfxCharacterMap* GetCharacterMap() const { return mCharacterMap; }
+  // mCharacterMap is a strong ref, but stored as Atomic<> rather than RefPtr<>
+  // so that we can check for null/non-null without needing to take the lock.
+  // Holding a read lock is necessary only if actually dereferencing it.
+  mozilla::Atomic<gfxCharacterMap*> mCharacterMap MOZ_GUARDED_BY(mLock);
+
+  // Return mCharacterMap as a raw pointer.
+  // This is unsafe to dereference etc unless the caller is holding mLock to
+  // ensure it doesn't get released.
+  gfxCharacterMap* GetCharacterMapRaw() const MOZ_NO_THREAD_SAFETY_ANALYSIS {
+    // Just reading the atomic ptr doesn't require holding the lock.
+    return mCharacterMap;
+  }
+
+  // Return a new strong ref to mCharacterMap. This can safely be dereferenced
+  // by the caller as long as it keeps its reference alive.
+  already_AddRefed<gfxCharacterMap> GetCharacterMapAddRefed() const
+      MOZ_EXCLUDES(mLock) {
+    mozilla::AutoReadLock lock(mLock);
+    RefPtr map = static_cast<gfxCharacterMap*>(mCharacterMap);
+    return map.forget();
+  }
+
+  // Check for presence of either shmem or local charmap.
+  bool HasCharacterMap() const MOZ_NO_THREAD_SAFETY_ANALYSIS {
+    // Although mCharacterMap is MOZ_GUARDED_BY(mLock), we don't lock here
+    // as it is an atomic var, and we're not holding on to or dereferencing it,
+    // just checking whether it's non-null.
+    return mShmemCharacterMap || mCharacterMap;
+  }
 
   mozilla::fontlist::Face* mShmemFace = nullptr;
   const mozilla::fontlist::Family* mShmemFamily = nullptr;
@@ -684,7 +708,6 @@ class gfxFontEntry {
   bool mSkipDefaultFeatureSpaceCheck : 1;
 
   mozilla::Atomic<bool> mSVGInitialized;
-  mozilla::Atomic<bool> mHasCmapTable;
   mozilla::Atomic<bool> mGrFaceInitialized;
   mozilla::Atomic<bool> mCheckedForColorGlyph;
   mozilla::Atomic<bool> mCheckedForVariationAxes;
@@ -743,7 +766,7 @@ class gfxFontEntry {
       FontInfoData* aFontInfoData, uint32_t& aUVSOffset);
 
   // helper for HasCharacter(), which is what client code should call
-  virtual bool TestCharacterMap(uint32_t aCh);
+  virtual bool TestCharacterMap(uint32_t aCh) MOZ_EXCLUDES(mLock);
 
   // Try to set mShmemCharacterMap, based on the char map in mShmemFace;
   // return true if successful, false if it remains null (maybe the parent

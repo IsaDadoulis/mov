@@ -20,12 +20,18 @@
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/BrowsingContext.h"
 #include "mozilla/dom/CanonicalBrowsingContext.h"
+#include "mozilla/dom/WindowGlobalParent.h"
+#include "mozilla/BasePrincipal.h"
 #include "mozilla/Components.h"
+#include "mozilla/StaticPrefs_security.h"
 #include "mozilla/StaticPrefs_widget.h"
 #include "WidgetUtils.h"
 #include "nsSimpleEnumerator.h"
 #include "nsContentUtils.h"
 #include "nsThreadUtils.h"
+#ifdef MOZ_WIDGET_GTK
+#  include "mozilla/WidgetUtilsGtk.h"
+#endif
 
 #include "nsBaseFilePicker.h"
 
@@ -290,6 +296,11 @@ NS_IMETHODIMP nsBaseFilePicker::SetDisplayDirectory(nsIFile* aDirectory) {
     mDisplayDirectory = nullptr;
     return NS_OK;
   }
+
+  if (NS_WARN_IF(!IsPotentiallyReadableDirectory(*aDirectory))) {
+    return NS_OK;
+  }
+
   nsCOMPtr<nsIFile> directory;
   nsresult rv = aDirectory->Clone(getter_AddRefs(directory));
   if (NS_FAILED(rv)) {
@@ -379,6 +390,69 @@ bool nsBaseFilePicker::MaybeBlockFilePicker(
   }
 
   return true;
+}
+
+// static
+bool nsBaseFilePicker::IsWithinInputProtectionTimeRange(
+    mozilla::TimeStamp aShowTime, mozilla::TimeStamp aNow,
+    uint32_t aProtectionMs) {
+  if (!aProtectionMs || aShowTime.IsNull()) {
+    return false;
+  }
+  // TimeStamp only moves forward, so the current time should never be earlier
+  // than the shown time. We do not expect this to happen; if it ever does we
+  // want to find out and decide how to handle it, so assert on debug and
+  // Nightly builds. On other builds, fall back to "not protected" so we never
+  // block the user from confirming.
+  MOZ_DIAGNOSTIC_ASSERT(aNow >= aShowTime,
+                        "file picker shown time is in the future");
+  if (aNow < aShowTime) {
+    return false;
+  }
+  return (aNow - aShowTime).ToMilliseconds() < double(aProtectionMs);
+}
+
+// static
+bool nsBaseFilePicker::IsPotentiallyReadableDirectory(nsIFile& aDirectory) {
+#ifdef XP_MACOSX
+  // On macOS, the file picker can read directories that our own process can't.
+  return true;
+#else
+#  ifdef MOZ_WIDGET_GTK
+  if (mozilla::widget::IsRunningUnderFlatpakOrSnap()) {
+    // On Flatpak / snap, the file picker can read directories that our own
+    // process can't.
+    return true;
+  }
+#  endif
+  bool isDirectory = false;
+  bool isReadable = false;
+  return NS_SUCCEEDED(aDirectory.IsDirectory(&isDirectory)) && isDirectory &&
+         NS_SUCCEEDED(aDirectory.IsReadable(&isReadable)) && isReadable;
+#endif
+}
+
+bool nsBaseFilePicker::IsContentInitiated() const {
+  if (!mBrowsingContext || !mBrowsingContext->IsContent()) {
+    return false;
+  }
+  // Only web content is subject to input protection. Exempt trusted documents
+  // (system principal and about: pages), which run in a content browsing
+  // context but are not untrusted web content.
+  if (mozilla::dom::WindowGlobalParent* wgp =
+          mBrowsingContext->Canonical()->GetCurrentWindowGlobal()) {
+    if (nsIPrincipal* principal = wgp->DocumentPrincipal()) {
+      return !principal->IsSystemPrincipal() && !principal->SchemeIs("about");
+    }
+  }
+  return true;
+}
+
+bool nsBaseFilePicker::IsPickerInputProtected() const {
+  return IsContentInitiated() &&
+         IsWithinInputProtectionTimeRange(
+             mShowTime, mozilla::TimeStamp::Now(),
+             mozilla::StaticPrefs::security_notification_enable_delay());
 }
 
 nsresult nsBaseFilePicker::ResolveSpecialDirectory(

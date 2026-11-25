@@ -10,6 +10,7 @@
 #include "ImageContainer.h"
 #include "ImageDecoderReadRequest.h"
 #include "MediaResult.h"
+#include "jsapi.h"
 #include "mozilla/Logging.h"
 #include "mozilla/StaticPrefs_dom.h"
 #include "mozilla/dom/ImageTrack.h"
@@ -79,8 +80,11 @@ class ImageDecoder::SelectTrackMessage final
 NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE_CLASS(ImageDecoder)
 
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(ImageDecoder)
+  // Do not cancel mReadRequest here: cancellation synchronously invokes the
+  // page's UnderlyingSource.cancel() callback
   tmp->CloseWithoutRef(
-      MediaResult(NS_ERROR_DOM_ABORT_ERR, "Cycle-collected decoder"_ns));
+      MediaResult(NS_ERROR_DOM_ABORT_ERR, "Cycle-collected decoder"_ns),
+      /* aCancelReadRequest */ false);
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mParent)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mTracks)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mReadRequest)
@@ -119,7 +123,9 @@ ImageDecoder::ImageDecoder(nsCOMPtr<nsIGlobalObject>&& aParent,
 ImageDecoder::~ImageDecoder() {
   MOZ_LOG_FMT(gWebCodecsLog, LogLevel::Debug, "ImageDecoder {} ~ImageDecoder",
               fmt::ptr(this));
-  CloseWithoutRef(MediaResult(NS_ERROR_DOM_ABORT_ERR, "Destroyed decoder"_ns));
+  // Similar to CYCLE_COLLECTION_UNLINK_BEGIN above
+  CloseWithoutRef(MediaResult(NS_ERROR_DOM_ABORT_ERR, "Destroyed decoder"_ns),
+                  /* aCancelReadRequest */ false);
 }
 
 JSObject* ImageDecoder::WrapObject(JSContext* aCx,
@@ -528,6 +534,11 @@ void ImageDecoder::CheckOutstandingDecodes() {
   // 10.2.2.19.1. Perform DetachArrayBuffer on transferable
   for (const auto& buffer : aInit.mTransfer) {
     JS::Rooted<JSObject*> obj(aGlobal.Context(), buffer.Obj());
+    if (!JS_WrapObject(aGlobal.Context(), &obj)) {
+      aRv.MightThrowJSException();
+      aRv.StealExceptionFromJSContext(aGlobal.Context());
+      return nullptr;
+    }
     JS::DetachArrayBuffer(aGlobal.Context(), obj);
   }
 
@@ -589,6 +600,7 @@ void ImageDecoder::Initialize(const GlobalObject& aGlobal,
   mSourceBuffer = MakeRefPtr<image::SourceBuffer>();
 
   bool transferOwnership = false;
+  bool isBufferSource = false;
   const auto fnSourceBufferFromSpan = [&](const Span<uint8_t>& aData) {
     if (transferOwnership) {
       // 10.2.2.18.2.1 Let [[encoded data]] reference bytes in data
@@ -628,11 +640,6 @@ void ImageDecoder::Initialize(const GlobalObject& aGlobal,
         return;
       }
     }
-    mSourceBuffer->Complete(NS_OK);
-
-    // 10.2.2.18.4. Assign true to [[complete]].
-    // 10.2.2.18.5. Resolve [[completed promise]].
-    OnCompleteSuccess();
   };
 
   if (aInit.mData.IsReadableStream()) {
@@ -655,6 +662,7 @@ void ImageDecoder::Initialize(const GlobalObject& aGlobal,
     }
   } else if (aInit.mData.IsArrayBufferView()) {
     // 10.2.2.18.3.1. Assert that init.data is of type BufferSource.
+    isBufferSource = true;
     const auto& view = aInit.mData.GetAsArrayBufferView();
     bool isShared;
     JS::Rooted<JSObject*> viewObj(aGlobal.Context(), view.Obj());
@@ -687,6 +695,7 @@ void ImageDecoder::Initialize(const GlobalObject& aGlobal,
     }
   } else if (aInit.mData.IsArrayBuffer()) {
     // 10.2.2.18.3.1. Assert that init.data is of type BufferSource.
+    isBufferSource = true;
     const auto& buffer = aInit.mData.GetAsArrayBuffer();
     for (const auto& transferBuffer : aInit.mTransfer) {
       if (buffer.Obj() == transferBuffer.Obj()) {
@@ -697,6 +706,11 @@ void ImageDecoder::Initialize(const GlobalObject& aGlobal,
     if (transferOwnership) {
       JS::Rooted<JSObject*> bufferObj(aGlobal.Context(), buffer.Obj());
       size_t length = JS::GetArrayBufferByteLength(bufferObj);
+      if (!JS_WrapObject(aGlobal.Context(), &bufferObj)) {
+        aRv.MightThrowJSException();
+        aRv.StealExceptionFromJSContext(aGlobal.Context());
+        return;
+      }
       void* data = JS::StealArrayBufferContents(aGlobal.Context(), bufferObj);
       fnSourceBufferFromSpan(Span(static_cast<uint8_t*>(data), length));
     } else {
@@ -709,6 +723,21 @@ void ImageDecoder::Initialize(const GlobalObject& aGlobal,
     MOZ_ASSERT_UNREACHABLE("Unsupported data type!");
     aRv.ThrowNotSupportedError("Unsupported data type");
     return;
+  }
+
+  // For a BufferSource, the data has now been buffered and we are outside any
+  // pinned-length region established by ProcessFixedData. Resolve the promise
+  // here rather than from within the processor lambda, since resolving a
+  // promise can run script (e.g. a `then` accessor on the resolution value's
+  // prototype chain).
+  //
+  // The ReadableStream path (!isBufferSource) completes asynchronously via
+  // ImageDecoderReadRequest and is intentionally skipped.
+  if (isBufferSource) {
+    // 10.2.2.18.4. Assign true to [[complete]].
+    // 10.2.2.18.5. Resolve [[completed promise]].
+    mSourceBuffer->Complete(NS_OK);
+    OnCompleteSuccess();
   }
 
   Maybe<gfx::IntSize> desiredSize;
@@ -1049,7 +1078,8 @@ void ImageDecoder::Close(const MediaResult& aResult) {
   CloseWithoutRef(aResult);
 }
 
-void ImageDecoder::CloseWithoutRef(const MediaResult& aResult) {
+void ImageDecoder::CloseWithoutRef(const MediaResult& aResult,
+                                   bool aCancelReadRequest) {
   if (mClosed) {
     return;
   }
@@ -1070,7 +1100,7 @@ void ImageDecoder::CloseWithoutRef(const MediaResult& aResult) {
   }
 
   if (mReadRequest) {
-    mReadRequest->Destroy(/* aCancel */ true);
+    mReadRequest->Destroy(aCancelReadRequest);
     mReadRequest = nullptr;
   }
 

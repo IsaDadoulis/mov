@@ -1126,7 +1126,7 @@ class PropertyRestrictions:
 
     @staticmethod
     def webkit_text_properties():
-        props = set(
+        return set(
             [
                 # Kinda like css-text?
                 "-webkit-text-stroke-width",
@@ -1134,7 +1134,6 @@ class PropertyRestrictions:
                 "-webkit-text-stroke-color",
             ]
         )
-        return props
 
     # https://drafts.csswg.org/css-pseudo/#first-letter-styling
     @staticmethod
@@ -1208,11 +1207,14 @@ class PropertyRestrictions:
     # https://drafts.csswg.org/css-pseudo/#placeholder
     #
     # The spec says that placeholder and first-line have the same restrictions,
-    # but that's not true in Gecko and we also allow a handful other properties
-    # for ::placeholder.
+    # except those defined in css-inline.
+    # We also allow a handful other properties for ::placeholder, which is allowed by
+    # the spec.
     @staticmethod
     def placeholder(data):
         props = PropertyRestrictions.first_line(data)
+        for p in PropertyRestrictions.spec(data, "css-inline"):
+            props.discard(p)
         props.add("opacity")
         props.add("text-overflow")
         props.add("text-align")
@@ -1286,6 +1288,17 @@ class PropertyRestrictions:
             + PropertyRestrictions.shorthand(data, "outline")
             + PropertyRestrictions.shorthand(data, "font")
             + PropertyRestrictions.shorthand(data, "font-synthesis")
+        )
+
+    # https://drafts.csswg.org/css-pseudo/#highlight-pseudos
+    # https://drafts.csswg.org/css-pseudo/#highlight-styling
+    def highlight(data):
+        return set(
+            [
+                "color",
+                "background-color",
+            ]
+            + PropertyRestrictions.spec(data, "css-text-decor")
         )
 
 

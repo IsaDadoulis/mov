@@ -1580,6 +1580,13 @@ class nsContentUtils {
   static bool IsPreloadType(nsContentPolicyType aType);
 
   /**
+   * Returns true if the content policy type is any of:
+   *   * ExtContentPolicy::TYPE_IMAGE
+   *   * ExtContentPolicy::TYPE_IMAGESET
+   */
+  static bool IsImageType(ExtContentPolicy aType);
+
+  /**
    * Synchronously fire a chrome only event to notify the DevTools of the
    * removal of aRemovingNode. Only fires the event if
    * aRemovingNode.ShouldNotifyDevToolsOfNodeRemovals() returns true.
@@ -2545,6 +2552,9 @@ class nsContentUtils {
    */
   static already_AddRefed<mozilla::dom::ContentList> GetElementsByClassName(
       nsINode* aRootNode, const nsAString& aClasses);
+
+  static bool MatchClassNames(mozilla::dom::Element* aElement,
+                              int32_t aNamespaceID, nsAtom* aAtom, void* aData);
 
   /**
    * Returns a presshell for this document, if there is one. This will be
@@ -3696,8 +3706,6 @@ class nsContentUtils {
 
   static void DropFragmentParsers();
 
-  static bool MatchClassNames(mozilla::dom::Element* aElement,
-                              int32_t aNamespaceID, nsAtom* aAtom, void* aData);
   static void DestroyClassNameArray(void* aData);
   static void* AllocClassMatchingInfo(nsINode* aRootNode,
                                       const nsString* aClasses);

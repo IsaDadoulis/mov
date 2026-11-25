@@ -57,14 +57,14 @@ who = "Henri Sivonen <hsivonen@hsivonen.fi>"
 criteria = "safe-to-deploy"
 user-id = 4484 # Henri Sivonen (hsivonen)
 start = "2019-06-12"
-end = "2026-08-06"
+end = "2027-07-08"
 
 [[wildcard-audits.chardetng_c]]
 who = "Henri Sivonen <hsivonen@hsivonen.fi>"
 criteria = "safe-to-deploy"
 user-id = 4484 # Henri Sivonen (hsivonen)
 start = "2019-12-05"
-end = "2026-08-06"
+end = "2027-07-08"
 
 [[wildcard-audits.clubcard]]
 who = "John M. Schanck <jschanck@mozilla.com>"
@@ -85,7 +85,7 @@ notes = "Maintained by the CryptoEng team at Mozilla."
 [[wildcard-audits.cocoa]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2019-07-23"
 end = "2023-05-04"
 renew = false
@@ -103,7 +103,7 @@ notes = "I've reviewed every source contribution that was neither authored nor r
 [[wildcard-audits.cocoa-foundation]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2020-07-20"
 end = "2023-05-04"
 renew = false
@@ -121,7 +121,7 @@ notes = "I've reviewed every source contribution that was neither authored nor r
 [[wildcard-audits.core-foundation]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2019-11-12"
 end = "2023-05-04"
 renew = false
@@ -139,7 +139,7 @@ notes = "I've reviewed every source contribution that was neither authored nor r
 [[wildcard-audits.core-foundation-sys]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2019-11-12"
 end = "2023-05-04"
 renew = false
@@ -157,7 +157,7 @@ notes = "I've reviewed every source contribution that was neither authored nor r
 [[wildcard-audits.core-graphics]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2019-10-28"
 end = "2023-05-04"
 renew = false
@@ -175,7 +175,7 @@ notes = "I've reviewed every source contribution that was neither authored nor r
 [[wildcard-audits.core-graphics-types]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2020-07-20"
 end = "2023-05-04"
 renew = false
@@ -184,7 +184,7 @@ notes = "I've reviewed every source contribution that was neither authored nor r
 [[wildcard-audits.core-text]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2019-03-29"
 end = "2023-05-04"
 renew = false
@@ -220,8 +220,8 @@ who = "Henri Sivonen <hsivonen@hsivonen.fi>"
 criteria = "safe-to-deploy"
 user-id = 4484 # Henri Sivonen (hsivonen)
 start = "2019-02-26"
-end = "2025-10-23"
-notes = "I, Henri Sivonen, wrote encoding_rs for Gecko and have reviewed contributions by others. There are two caveats to the certification: 1) The crate does things that are documented to be UB but that do not appear to actually be UB due to integer types differing from the general rule; https://github.com/hsivonen/encoding_rs/issues/79 . 2) It would be prudent to re-review the code that reinterprets buffers of integers as SIMD vectors; see https://github.com/hsivonen/encoding_rs/issues/87 ."
+end = "2027-09-07"
+notes = "I, Henri Sivonen, wrote encoding_rs for Gecko and have reviewed contributions by others."
 
 [[wildcard-audits.etagere]]
 who = "Nicolas Silva <nical@fastmail.com>"
@@ -250,7 +250,7 @@ notes = "This crate is written and solely maintained by a mozilla employee."
 [[wildcard-audits.freetype]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2020-02-28"
 end = "2023-05-04"
 renew = false
@@ -268,7 +268,7 @@ notes = "All code written or reviewed by Mozilla."
 [[wildcard-audits.gleam]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2019-03-18"
 end = "2023-05-04"
 renew = false
@@ -331,7 +331,7 @@ notes = "Hawk is written and maintained by mozilla employees."
 [[wildcard-audits.io-surface]]
 who = "Bobby Holley <bobbyholley@gmail.com>"
 criteria = "safe-to-deploy"
-user-id = 2396 # Josh Matthews (jdm)
+user-id = 2396 # Josh Bowman-Matthews (jdm)
 start = "2019-07-23"
 end = "2023-05-04"
 renew = false
@@ -415,6 +415,14 @@ criteria = "safe-to-deploy"
 user-id = 83100 # Max Inden (mxinden)
 start = "2025-01-29"
 end = "2026-09-24"
+
+[[wildcard-audits.multiversion_no_op]]
+who = "Henri Sivonen <hsivonen@hsivonen.fi>"
+criteria = "safe-to-deploy"
+user-id = 4484 # Henri Sivonen (hsivonen)
+start = "2026-07-30"
+end = "2027-08-06"
+notes = "I, Henri Sivonen, am the sole author of multiversion_no_op (which is a trivial crate)."
 
 [[wildcard-audits.ohttp]]
 who = "Martin Thomson <mt@lowentropy.net>"
@@ -798,6 +806,11 @@ delta = "1.0.62 -> 1.0.68"
 who = "Mike Hommey <mh+mozilla@glandium.org>"
 criteria = "safe-to-deploy"
 delta = "1.0.68 -> 1.0.69"
+
+[[audits.anyhow]]
+who = "Jan-Erik Rediger <jrediger@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.95 -> 1.0.103"
 
 [[audits.app_units]]
 who = "Emilio Cobos Álvarez <emilio@crisal.io>"
@@ -1347,6 +1360,11 @@ criteria = "safe-to-deploy"
 delta = "0.1.1 -> 0.2.1"
 notes = "Very minor changes."
 
+[[audits.cfg_aliases]]
+who = "Erich Gubler <erichdongubler@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.1 -> 0.2.2"
+
 [[audits.cgl]]
 who = "Sotaro Ikeda <sotaro.ikeda.g@gmail.com>"
 criteria = "safe-to-deploy"
@@ -1539,6 +1557,11 @@ who = "Erich Gubler <erichdongubler@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "20.1.0 -> 21.0.0"
 
+[[audits.core_detect]]
+who = "Henri Sivonen <hsivonen@hsivonen.fi>"
+criteria = "safe-to-deploy"
+version = "1.0.0"
+
 [[audits.core_maths]]
 who = "Makoto Kato <m_kato@ga2.so-net.ne.jp>"
 criteria = "safe-to-deploy"
@@ -1652,6 +1675,11 @@ delta = "0.9.10 -> 0.9.13"
 who = "Mike Hommey <mh+mozilla@glandium.org>"
 criteria = "safe-to-deploy"
 delta = "0.9.13 -> 0.9.14"
+
+[[audits.crossbeam-epoch]]
+who = "Jan-Erik Rediger <jrediger@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "0.9.14 -> 0.9.15"
 
 [[audits.crossbeam-queue]]
 who = "Matthew Gregan <kinetik@flim.org>"
@@ -2433,7 +2461,7 @@ delta = "0.8.31 -> 0.8.32"
 [[audits.encoding_rs]]
 who = "Henri Sivonen <hsivonen@hsivonen.fi>"
 criteria = "safe-to-deploy"
-delta = "0.8.35 -> 0.8.35@git:1236d1bc423e6ba35a06485f74a6304db2d703b5"
+delta = "0.8.35 -> 0.8.35@git:a4f2911cece3997c46da56785782b60dc0e5ab17"
 importable = false
 
 [[audits.enum-map]]
@@ -4282,6 +4310,11 @@ who = "Mike Hommey <mh+mozilla@glandium.org>"
 criteria = "safe-to-deploy"
 delta = "0.8.0 -> 0.9.3"
 
+[[audits.memmap2]]
+who = "Jan-Erik Rediger <jrediger@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "0.9.3 -> 0.9.11"
+
 [[audits.memoffset]]
 who = "Gabriele Svelto <gsvelto@mozilla.com>"
 criteria = "safe-to-deploy"
@@ -4706,6 +4739,16 @@ criteria = "safe-to-deploy"
 delta = "0.4.1 -> 0.4.1@git:18832752db4700df4bdbb26f655b675931b234ac"
 importable = false
 
+[[audits.multiversion]]
+who = "Henri Sivonen <hsivonen@hsivonen.fi>"
+criteria = "safe-to-deploy"
+version = "0.8.0"
+
+[[audits.multiversion-macros]]
+who = "Henri Sivonen <hsivonen@hsivonen.fi>"
+criteria = "safe-to-deploy"
+version = "0.8.0"
+
 [[audits.naga]]
 who = "Dzmitry Malyshau <kvark@fastmail.com>"
 criteria = "safe-to-deploy"
@@ -4830,7 +4873,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "29.0.0 -> 29.0.0@git:1ff557ddf68731c825bcc9f74a30fe519e968089"
+delta = "29.0.0 -> 29.0.0@git:259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
 importable = false
 
 [[audits.net2]]
@@ -6389,6 +6432,12 @@ criteria = "safe-to-run"
 version = "1.4.8"
 notes = "Well-maintained crate for low-level OS signal handling, used via tokio's signal feature."
 
+[[audits.simdutf8]]
+who = "Henri Sivonen <hsivonen@hsivonen.fi>"
+criteria = "safe-to-deploy"
+version = "0.1.5"
+notes = "Confidence in correctness of the algorithm is based on fuzzing the SSE 4.2 and AVX2 implementations rather than working through the logic of the code. Audit of aarch64 and Wasm is by comparing the code with the SSE 4.2 case."
+
 [[audits.siphasher]]
 who = "Emilio Cobos Álvarez <emilio@crisal.io>"
 criteria = "safe-to-deploy"
@@ -6555,6 +6604,11 @@ who = "Alex Franchuk <afranchuk@mozilla.com>"
 criteria = "safe-to-deploy"
 version = "0.3.1"
 notes = "Succinct and easily-verified unsafe code."
+
+[[audits.target-features]]
+who = "Henri Sivonen <hsivonen@hsivonen.fi>"
+criteria = "safe-to-deploy"
+version = "0.1.6"
 
 [[audits.tempfile]]
 who = "Mike Hommey <mh+mozilla@glandium.org>"
@@ -7696,7 +7750,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "29.0.0 -> 29.0.0@git:1ff557ddf68731c825bcc9f74a30fe519e968089"
+delta = "29.0.0 -> 29.0.0@git:259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
 importable = false
 
 [[audits.wgpu-core-deps-apple]]
@@ -7746,7 +7800,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "29.0.0 -> 29.0.0@git:1ff557ddf68731c825bcc9f74a30fe519e968089"
+delta = "29.0.0 -> 29.0.0@git:259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
 importable = false
 
 [[audits.wgpu-core-deps-windows-linux-android]]
@@ -7796,7 +7850,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "29.0.0 -> 29.0.0@git:1ff557ddf68731c825bcc9f74a30fe519e968089"
+delta = "29.0.0 -> 29.0.0@git:259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
 importable = false
 
 [[audits.wgpu-hal]]
@@ -7924,7 +7978,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "29.0.0 -> 29.0.0@git:1ff557ddf68731c825bcc9f74a30fe519e968089"
+delta = "29.0.0 -> 29.0.0@git:259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
 importable = false
 
 [[audits.wgpu-naga-bridge]]
@@ -7944,7 +7998,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "29.0.0 -> 29.0.0@git:1ff557ddf68731c825bcc9f74a30fe519e968089"
+delta = "29.0.0 -> 29.0.0@git:259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
 importable = false
 
 [[audits.wgpu-types]]
@@ -8067,7 +8121,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "29.0.0 -> 29.0.0@git:1ff557ddf68731c825bcc9f74a30fe519e968089"
+delta = "29.0.0 -> 29.0.0@git:259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
 importable = false
 
 [[audits.whatsys]]

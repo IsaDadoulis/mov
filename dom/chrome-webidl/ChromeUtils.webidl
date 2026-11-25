@@ -428,6 +428,14 @@ namespace ChromeUtils {
   double now();
 
   /**
+   * Return a fractional number of milliseconds measured with a monotonic
+   * clock that only advances while the system is awake, so time spent
+   * suspended is not counted. The origin is unspecified; only differences
+   * between two values are meaningful.
+   */
+  double awakeNow();
+
+  /**
    * Defines a getter on a specified object that will be created upon first
    * use.
    *
@@ -982,6 +990,13 @@ partial namespace ChromeUtils {
   [Throws]
   UTF8String? predictRemoteTypeForURI(UTF8String uriString,
                                       optional PredictRemoteTypeOptions options = {});
+
+  boolean isBlobURLValid(Principal principal, UTF8String uriString);
+  /*
+   * Validates the given service worker scope and throws an exception when invalid.
+   */
+  [Throws]
+  undefined validateServiceWorkerScope(Principal principal, URI uri);
 };
 
 /*

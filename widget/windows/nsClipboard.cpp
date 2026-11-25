@@ -160,6 +160,55 @@ mozilla::Maybe<UINT> nsClipboard::GetSecondaryFormat(const char* aMimeStr) {
   return mozilla::Nothing();
 }
 
+template <typename CharT>
+static bool HasValidDropFilesList(DROPFILES* aDropFiles, size_t aBufferSize) {
+  // The file list offset has to be at least past the DROPFILES metadata and
+  // has to contain at least room for the double-NUL terminator.
+  if (aDropFiles->pFiles < sizeof(DROPFILES) ||
+      aDropFiles->pFiles > aBufferSize ||
+      aBufferSize - aDropFiles->pFiles < 2 * sizeof(CharT)) {
+    return false;
+  }
+
+  const BYTE* list =
+      reinterpret_cast<const BYTE*>(aDropFiles) + aDropFiles->pFiles;
+  const CharT* charList = reinterpret_cast<const CharT*>(list);
+  // Whether the size evenly divides by sizeof(CharT) is irrelevant.
+  const CharT* endCharList =
+      charList + ((aBufferSize - aDropFiles->pFiles) / sizeof(CharT));
+
+  while (charList <= endCharList - 2) {
+    if (charList[0] == CharT(0) && charList[1] == CharT(0)) {
+      return true;
+    }
+    ++charList;
+  }
+  return false;
+}
+
+/* static */
+bool nsClipboard::IsValidDropFilesData(HGLOBAL aHGlobal) {
+  if (!aHGlobal) {
+    return false;
+  }
+
+  size_t size = ::GlobalSize(aHGlobal);
+  if (size < sizeof(DROPFILES)) {
+    return false;
+  }
+
+  ScopedOLELock<DROPFILES*> dropFiles(aHGlobal);
+  if (!dropFiles) {
+    return false;
+  }
+
+  if (dropFiles->fWide) {
+    return HasValidDropFilesList<WCHAR>(dropFiles.get(), size);
+  }
+
+  return HasValidDropFilesList<CHAR>(dropFiles.get(), size);
+}
+
 //-------------------------------------------------------------------------
 // static
 nsresult nsClipboard::CreateNativeDataObject(
@@ -227,6 +276,9 @@ nsresult nsClipboard::SetupNativeDataObject(
   nsTArray<nsCString> flavors;
   aTransferable->FlavorsTransferableCanExport(flavors);
 
+  bool hasText = false;
+  bool hasFilePromise = false;
+
   // Walk through flavors that contain data and register them
   // into the DataObj as supported flavors
   for (uint32_t i = 0; i < flavors.Length(); i++) {
@@ -243,6 +295,11 @@ nsresult nsClipboard::SetupNativeDataObject(
     SET_FORMATETC(fe, format, 0, DVASPECT_CONTENT, -1, TYMED_HGLOBAL);
     dObj->AddDataFlavor(flavorStr.get(), &fe);
 
+    if (flavorStr.EqualsLiteral(kFilePromiseMime) ||
+        flavorStr.EqualsLiteral(kFilePromiseURLMime)) {
+      hasFilePromise = true;
+    }
+
     // Do various things internal to the implementation, like map one
     // flavor to another or add additional flavors based on what's required
     // for the win32 impl.
@@ -252,9 +309,7 @@ nsresult nsClipboard::SetupNativeDataObject(
       FORMATETC textFE;
       SET_FORMATETC(textFE, CF_TEXT, 0, DVASPECT_CONTENT, -1, TYMED_HGLOBAL);
       dObj->AddDataFlavor(kTextMime, &textFE);
-      if (aMightNeedToFlush) {
-        *aMightNeedToFlush = MightNeedToFlush::Yes;
-      }
+      hasText = true;
     } else if (flavorStr.EqualsLiteral(kHTMLMime)) {
       // if we find text/html, also advertise win32's html flavor (which we will
       // convert on our own in nsDataObj::GetText().
@@ -328,6 +383,18 @@ nsresult nsClipboard::SetupNativeDataObject(
     }
   }
 
+  if (aMightNeedToFlush) {
+    // We flush in order to stop Windows Suggested Actions walking the a11y
+    // tree, which it only does for text (bug 1774285).  Rendering a file
+    // promise, however, fetches the promised URL under a nested event loop, so
+    // a transferable carrying both would trade the tree walk for a main-thread
+    // network fetch.  We choose the tree-walk penalty instead, in this case.
+    // This means that bug 1774285 reappears for that combination.  However,
+    // the combination would naturally be very rare (clipboard ops including
+    *aMightNeedToFlush = hasText && !hasFilePromise ? MightNeedToFlush::Yes
+                                                    : MightNeedToFlush::No;
+  }
+
   if (!mozilla::StaticPrefs::
           clipboard_copyPrivateDataToClipboardCloudOrHistory()) {
     // Let Clipboard know that data is sensitive and must not be copied to
@@ -337,7 +404,6 @@ nsresult nsClipboard::SetupNativeDataObject(
       nsresult rv =
           StoreValueInDataObject(dObj, TEXT("CanUploadToCloudClipboard"), 0);
       NS_ENSURE_SUCCESS(rv, rv);
-      rv =
           StoreValueInDataObject(dObj, TEXT("CanIncludeInClipboardHistory"), 0);
       NS_ENSURE_SUCCESS(rv, rv);
       rv = StoreValueInDataObject(
@@ -738,7 +804,7 @@ nsresult nsClipboard::GetNativeDataOffClipboard(IDataObject* aDataObject,
   UINT const format = aFormat;
 
   FORMATETC fe;
-  STGMEDIUM stm;
+  STGMEDIUM stm{};
   HRESULT hres = FillSTGMedium(aDataObject, format, &fe, &stm, TYMED_HGLOBAL);
 
   // If the format is CF_HDROP and we haven't found any files we can try looking
@@ -861,6 +927,10 @@ nsresult nsClipboard::GetNativeDataOffClipboard(IDataObject* aDataObject,
       // single data object. In order to match mozilla's D&D apis, we
       // just pull out the file at the requested index, pretending as
       // if there really are multiple drag items.
+      if (!IsValidDropFilesData(stm.hGlobal)) {
+        return NS_ERROR_INVALID_ARG;
+      }
+
       ScopedOLELock<HDROP> dropFiles(stm.hGlobal);
 
       UINT numFiles = ::DragQueryFileW(dropFiles.get(), 0xFFFFFFFF, nullptr, 0);

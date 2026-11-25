@@ -33,7 +33,7 @@ use crate::render_backend::{DataStores, ScratchBuffer};
 use crate::render_task_graph::RenderTaskGraphBuilder;
 use crate::resource_cache::ResourceCache;
 use crate::scene::SceneProperties;
-use crate::space::{SpaceMapper, SpaceSnapper};
+use crate::space::SpaceMapper;
 use crate::util::MaxRect;
 
 pub struct FrameVisibilityContext<'a> {
@@ -221,9 +221,10 @@ pub struct PrimitiveDrawHeader {
     pub compositor_surface_kind: CompositorSurfaceKind,
 
     /// Local-space rect of the primitive after device-pixel snapping has
-    /// been applied. Populated for every prim each frame by the visibility
-    /// pass (snapping `PrimitiveInstance.unsnapped_prim_rect` against the
-    /// surface raster node) before any visibility / prepare consumer reads it.
+    /// been applied. Populated for every prim each frame by
+    /// `frame_snap::snap_frame_rects` (snapping
+    /// `PrimitiveInstance.unsnapped_prim_rect` against the current spatial
+    /// tree) before any visibility / prepare consumer reads it.
     pub snapped_local_rect: LayoutRect,
 }
 
@@ -328,15 +329,6 @@ pub fn update_prim_visibility(
     );
     let visibility_spatial_node_index = surface.visibility_spatial_node_index;
 
-    // Snappers into this surface's raster space (the space its content is
-    // rasterized in), reused across all clusters/prims in this surface (and a
-    // no-op for surfaces that don't snap). `snapper` is re-targeted once per
-    // cluster and snaps prim/clip-leaf rects (all prims in a cluster share its
-    // spatial node, so it stays a cache hit); `clip_snapper` snaps the per-prim
-    // clip chain.
-    let mut snapper = SpaceSnapper::new(surface, frame_context.spatial_tree);
-    let mut clip_snapper = snapper.clone();
-
     for cluster in &pic.prim_list.clusters {
         profile_scope!("cluster");
 
@@ -368,29 +360,7 @@ pub fn update_prim_visibility(
             frame_context.spatial_tree,
         );
 
-        // Snap each prim's rect and clip-leaf rect from this cluster's
-        // spatial-node space into the surface's raster space, before any
-        // visibility / prepare / batch consumer reads them.
-        snapper.set_target_spatial_node(cluster.spatial_node_index, frame_context.spatial_tree);
-
         for prim_instance_index in cluster.prim_range() {
-            let snapped_local_rect = snapper.snap_rect(
-                &frame_state.prim_instances[prim_instance_index].unsnapped_prim_rect,
-            );
-            frame_state.scratch.primitive.frame.draws[prim_instance_index].snapped_local_rect =
-                snapped_local_rect;
-
-            // Picture / tile-cache leaves carry `max_rect`; snapping `max_rect`
-            // would overflow through the snap transform, so pass those through.
-            let leaf_id = frame_state.prim_instances[prim_instance_index].clip_leaf_id;
-            let leaf = frame_state.clip_tree.get_leaf_mut(leaf_id);
-            if leaf.unsnapped_local_clip_rect == LayoutRect::max_rect() {
-                leaf.snapped_local_clip_rect = leaf.unsnapped_local_clip_rect;
-            } else {
-                let unsnapped = leaf.unsnapped_local_clip_rect;
-                leaf.snapped_local_clip_rect = snapper.snap_rect(&unsnapped);
-            }
-
             if let PrimitiveKind::Picture { pic_index, .. } = frame_state.prim_instances[prim_instance_index].kind {
                 if !store.pictures[pic_index.0].is_visible(frame_context.spatial_tree) {
                     continue;
@@ -450,7 +420,6 @@ pub fn update_prim_visibility(
                 cluster.spatial_node_index,
                 map_local_to_picture.ref_spatial_node_index,
                 visibility_spatial_node_index,
-                &mut clip_snapper,
                 prim_instance.clip_leaf_id,
                 &frame_context.spatial_tree,
                 &frame_state.data_stores.clip,
@@ -478,6 +447,26 @@ pub fn update_prim_visibility(
                     continue;
                 }
             };
+
+            let is_mix_blend_picture = |prim_instance: &PrimitiveInstance| {
+                if let PrimitiveKind::Picture { pic_index, .. } = prim_instance.kind {
+                    let pic = &store.pictures[pic_index.0];
+
+                    matches!(
+                        pic.composite_mode,
+                        Some(PictureCompositeMode::MixBlend(_))
+                    )
+                } else {
+                    false
+                }
+            };
+
+            if is_root_tile_cache && is_mix_blend_picture(prim_instance) {
+                let prim_clip_chain = &frame_state.scratch.primitive.frame.draws[prim_instance_index].clip_chain;
+                if let Some(tile_cache) = tile_cache {
+                    tile_cache.mix_blend_pic_rects.push(prim_clip_chain.pic_coverage_rect);
+                }
+            }
 
             {
                 let prim_surface_index = frame_state.surface_stack.last().unwrap().1;
@@ -552,49 +541,35 @@ pub fn update_prim_visibility(
     }
 }
 
-pub fn compute_conservative_visible_rect(
+/// The part of a primitive's local rect that the surface it is drawn into needs.
+///
+/// This is the rect to enumerate repetitions or image tiles against. For a
+/// primitive drawn straight onto a picture cache slice the surface's clipping
+/// rect is the dirty region, so only the repetitions that will be rasterized
+/// are emitted. For a surface that samples outside of its own footprint (a
+/// blur) it is the inflated region that surface needs, so the repetitions
+/// feeding the blur's margin are kept even though they fall outside the dirty
+/// region (bug 2064321).
+///
+/// `bounds` is the primitive's own extent: the result never exceeds it, and it
+/// is the fallback if the primitive's transform cannot be inverted.
+pub fn compute_surface_visible_rect(
+    surface: &SurfaceInfo,
     clip_chain: &ClipChainInstance,
-    culling_rect: VisRect,
-    visibility_node_index: SpatialNodeIndex,
     prim_spatial_node_index: SpatialNodeIndex,
+    bounds: &LayoutRect,
     spatial_tree: &SpatialTree,
 ) -> LayoutRect {
-    // Mapping from picture space -> world space
-    let map_pic_to_vis: SpaceMapper<PicturePixel, VisPixel> = SpaceMapper::new_with_target(
-        visibility_node_index,
-        clip_chain.pic_spatial_node_index,
-        culling_rect,
-        spatial_tree,
-    );
-
-    // Mapping from local space -> picture space
-    let map_local_to_pic: SpaceMapper<LayoutPixel, PicturePixel> = SpaceMapper::new_with_target(
-        clip_chain.pic_spatial_node_index,
+    let map_prim_to_surface: SpaceMapper<LayoutPixel, PicturePixel> = SpaceMapper::new_with_target(
+        surface.surface_spatial_node_index,
         prim_spatial_node_index,
         PictureRect::max_rect(),
         spatial_tree,
     );
 
-    // Unmap the world culling rect from world -> picture space. If this mapping fails due
-    // to matrix weirdness, best we can do is use the clip chain's local clip rect.
-    let pic_culling_rect = match map_pic_to_vis.unmap(&culling_rect) {
-        Some(rect) => rect,
-        None => return clip_chain.local_clip_rect,
-    };
-
-    // Intersect the unmapped world culling rect with the primitive's clip chain rect that
-    // is in picture space (the clip-chain already takes into account the bounds of the
-    // primitive local_rect and local_clip_rect). If there is no intersection here, the
-    // primitive is not visible at all.
-    let pic_culling_rect = match pic_culling_rect.intersection(&clip_chain.pic_coverage_rect) {
-        Some(rect) => rect,
-        None => return LayoutRect::zero(),
-    };
-
-    // Unmap the picture culling rect from picture -> local space. If this mapping fails due
-    // to matrix weirdness, best we can do is use the clip chain's local clip rect.
-    match map_local_to_pic.unmap(&pic_culling_rect) {
-        Some(rect) => rect,
-        None => clip_chain.local_clip_rect,
-    }
+    surface.clipping_rect
+        .intersection(&clip_chain.pic_coverage_rect)
+        .and_then(|rect| map_prim_to_surface.unmap(&rect))
+        .unwrap_or(*bounds)
+        .intersection_unchecked(bounds)
 }

@@ -275,6 +275,17 @@ const tests = [
 ];
 
 add_setup(async function () {
+  // Tests get no default Top Sites, and the view is opened on an empty
+  // string here, which would otherwise leave it closed with no results.
+  await SpecialPowers.pushPrefEnv({
+    set: [
+      [
+        "browser.newtabpage.activity-stream.default.sites",
+        "https://example.com/",
+      ],
+    ],
+  });
+
   gURLBar.inputField.style.font = "14px monospace";
   registerCleanupFunction(() => {
     gURLBar.inputField.style.font = null;
@@ -286,7 +297,7 @@ add_task(async function https() {
 });
 
 add_task(async function http() {
-  // eslint-disable-next-line @microsoft/sdl/no-insecure-url
+  // eslint-disable-next-line sdl/no-insecure-url
   await doTest("http://example.com/test/other/page.htm");
 });
 

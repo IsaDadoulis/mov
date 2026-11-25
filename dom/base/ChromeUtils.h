@@ -336,6 +336,8 @@ class ChromeUtils {
 
   static double Now(GlobalObject&);
 
+  static double AwakeNow(GlobalObject&);
+
   static void EnsureJSOracleStarted(GlobalObject&);
 
   static unsigned AliveUtilityProcesses(const GlobalObject&);
@@ -371,6 +373,13 @@ class ChromeUtils {
                                       const PredictRemoteTypeOptions& aOptions,
                                       nsACString& aRemoteType,
                                       ErrorResult& aRv);
+
+  static bool IsBlobURLValid(GlobalObject& aGlobal, nsIPrincipal* aPrincipal,
+                             const nsACString& aURIString);
+
+  static void ValidateServiceWorkerScope(GlobalObject&,
+                                         nsIPrincipal* aPrincipal,
+                                         nsIURI* aScopeURI, ErrorResult& aRv);
 
 #ifdef MOZ_WMF_CDM
   static already_AddRefed<Promise> GetWMFContentDecryptionModuleInformation(

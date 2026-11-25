@@ -26,7 +26,6 @@
 #include "mozilla/ProfilerLabels.h"
 #include "mozilla/SVGImageContext.h"
 #include "mozilla/ScrollContainerFrame.h"
-#include "mozilla/StaticPrefs_layout.h"
 #include "mozilla/StaticPtr.h"
 #include "mozilla/css/ImageLoader.h"
 #include "mozilla/dom/DocumentInlines.h"
@@ -3909,8 +3908,7 @@ static sk_sp<const SkTextBlob> CreateTextBlob(
       // if it's detailed, potentially add multiple into run.glyphs
       uint32_t count = aCompressedGlyph[currIndex].GetGlyphCount();
       if (count > 0) {
-        gfxTextRun::DetailedGlyph* detailGlyph =
-            aTextRun->GetDetailedGlyphs(currIndex);
+        const auto* detailGlyph = aTextRun->GetDetailedGlyphs(currIndex, count);
         for (uint32_t d = isRTL ? count - 1 : 0; count; count--, d += step) {
           MOZ_ASSERT(i < len, "glyph count error!");
           AddDetailedGlyph(run, detailGlyph[d], i, aAppUnitsPerDevPixel,
@@ -4049,20 +4047,7 @@ void nsCSSRendering::PaintDecorationLine(
   NS_ASSERTION(aParams.style != StyleTextDecorationStyle::None,
                "aStyle is none");
 
-  mozilla::layout::TextDrawTarget* textDrawer = nullptr;
-  if (aDrawTarget.GetBackendType() == BackendType::WEBRENDER_TEXT) {
-    textDrawer = static_cast<mozilla::layout::TextDrawTarget*>(&aDrawTarget);
-  }
-
-  // Under layout.disable-pixel-alignment, the WebRender text path device-snaps
-  // the decoration at frame time, so leave the geometry unsnapped here. Without
-  // that path (software / non-WebRender-text drawing such as drawSnapshot)
-  // there is no later snap, so pre-snap the geometry as usual (bug 2004666).
-  const bool snapToPixels =
-      !StaticPrefs::layout_disable_pixel_alignment() || !textDrawer;
-
-  Rect rect =
-      ToRect(GetTextDecorationRectInternal(aParams.pt, aParams, snapToPixels));
+  Rect rect = ToRect(GetTextDecorationRectInternal(aParams.pt, aParams));
   if (rect.IsEmpty() || !rect.Intersects(aParams.dirtyRect)) {
     return;
   }
@@ -4473,9 +4458,7 @@ Rect nsCSSRendering::DecorationLineToPath(
 
   Rect path;  // To benefit from RVO, we return this from all return points
 
-  Rect rect =
-      ToRect(GetTextDecorationRectInternal(aParams.pt, aParams,
-                                           /* aSnapToDevicePixels */ true));
+  Rect rect = ToRect(GetTextDecorationRectInternal(aParams.pt, aParams));
   if (rect.IsEmpty() || !rect.Intersects(aParams.dirtyRect)) {
     return path;
   }
@@ -4513,8 +4496,7 @@ nsRect nsCSSRendering::GetTextDecorationRect(
   NS_ASSERTION(aParams.style != StyleTextDecorationStyle::None,
                "aStyle is none");
 
-  gfxRect rect = GetTextDecorationRectInternal(Point(0, 0), aParams,
-                                               /* aSnapToDevicePixels */ true);
+  gfxRect rect = GetTextDecorationRectInternal(Point(0, 0), aParams);
   // The rect values are already rounded to nearest device pixels.
   nsRect r;
   r.x = aPresContext->GfxUnitsToAppUnits(rect.X());
@@ -4525,8 +4507,7 @@ nsRect nsCSSRendering::GetTextDecorationRect(
 }
 
 gfxRect nsCSSRendering::GetTextDecorationRectInternal(
-    const Point& aPt, const DecorationRectParams& aParams,
-    bool aSnapToDevicePixels) {
+    const Point& aPt, const DecorationRectParams& aParams) {
   NS_ASSERTION(aParams.style <= StyleTextDecorationStyle::Wavy,
                "Invalid aStyle value");
 
@@ -4543,20 +4524,8 @@ gfxRect nsCSSRendering::GetTextDecorationRectInternal(
   // they will actually become top and bottom of the rendered line.
   // Similarly, aLineSize.width and .height are actually length and thickness
   // of the line, which runs horizontally or vertically according to aVertical.
-  // With pixel alignment disabled, don't pre-snap the decoration's inline
-  // position when it will be device-snapped downstream by WebRender's
-  // frame-time pass (`aSnapToDevicePixels == false`): leaving it fractional
-  // lets that pass snap it against the live (post-sticky/scroll-normalization)
-  // transform. Pre-snapping here bakes in an integer local position that maps
-  // to a different world position as the spatial tree flips between paints, so
-  // the frame-time snap rounds it inconsistently and the line jitters
-  // (bug 2004666). When there is no such pass (software / non-WebRender-text
-  // drawing, e.g. drawSnapshot), the caller asks us to pre-snap as before.
-  const bool snapToPixels = aSnapToDevicePixels;
-  const gfxFloat left = snapToPixels ? floor(iCoord + 0.5) : iCoord,
-                 right = snapToPixels
-                             ? floor(iCoord + aParams.lineSize.width + 0.5)
-                             : iCoord + aParams.lineSize.width;
+  const gfxFloat left = floor(iCoord + 0.5),
+                 right = floor(iCoord + aParams.lineSize.width + 0.5);
 
   // We compute |r| as if for a horizontal text run, and then swap vertical
   // and horizontal coordinates at the end if vertical was requested.
@@ -4624,8 +4593,7 @@ gfxRect nsCSSRendering::GetTextDecorationRectInternal(
     }
   }
 
-  gfxFloat baseline = snapToPixels ? floor(bCoord + aParams.ascent + 0.5)
-                                   : bCoord + aParams.ascent;
+  gfxFloat baseline = floor(bCoord + aParams.ascent + 0.5);
 
   // Calculate adjusted offset based on writing-mode/orientation and thickness
   // of decoration line. The input value aParams.offset is the nominal position

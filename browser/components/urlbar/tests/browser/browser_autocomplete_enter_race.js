@@ -9,7 +9,7 @@
 
 // The order of these tests matters!
 
-// eslint-disable-next-line @microsoft/sdl/no-insecure-url
+// eslint-disable-next-line sdl/no-insecure-url
 const DEFAULT_URL_SCHEME = "http://";
 
 add_setup(async function () {
@@ -28,6 +28,12 @@ add_setup(async function () {
     set: [
       ["dom.security.https_first", false],
       ["dom.security.https_first_schemeless", false],
+      // Tests get no default Top Sites, and the empty-string openings below
+      // would otherwise leave the view closed with no results.
+      [
+        "browser.newtabpage.activity-stream.default.sites",
+        "https://example.com/",
+      ],
     ],
   });
   // Needs at least one success.

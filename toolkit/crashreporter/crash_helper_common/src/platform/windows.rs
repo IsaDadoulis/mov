@@ -65,14 +65,16 @@ pub enum PlatformError {
     AcceptFailed(WIN32_ERROR),
     #[error("Broken pipe")]
     BrokenPipe,
-    #[error("Failed to duplicate handle: {0}")]
-    DuplicateHandleFailed(WIN32_ERROR),
     #[error("Could not create event: {0}")]
     CreateEventFailed(WIN32_ERROR),
     #[error("Could not create or add an I/O completion port: {0}")]
     CreateIoCompletionPortFailed(WIN32_ERROR),
     #[error("Could not create a pipe: {0}")]
     CreatePipeFailure(WIN32_ERROR),
+    #[error("Failed to duplicate handle: {0}")]
+    DuplicateHandleFailed(WIN32_ERROR),
+    #[error("Attempted to duplicate a pseudo-handle")]
+    DuplicatePseudoHandle,
     #[error("Malformed string cannot be converted")]
     InvalidString,
     #[error("I/O error: {0}")]
@@ -366,8 +368,19 @@ impl OverlappedOperation {
         Self::sched_recv_internal(handle, None, expected_size)
     }
 
-    pub(crate) fn collect_recv(mut self) -> Vec<u8> {
-        self.buffer.take().expect("Missing receive buffer")
+    pub(crate) fn collect_recv(mut self, len: usize) -> Vec<u8> {
+        let mut buffer = self.buffer.take().expect("Missing receive buffer");
+
+        // We assert here because if this happens then we've hit a logic bug in
+        // our code. The size of the receive operation and buffer length are
+        // tied together so this should never happen.
+        assert!(
+            len <= buffer.len(),
+            "More bytes received than the buffer would allow"
+        );
+
+        buffer.truncate(len);
+        buffer
     }
 
     pub(crate) fn send(

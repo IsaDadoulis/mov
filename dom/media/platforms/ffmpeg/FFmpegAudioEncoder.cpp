@@ -69,7 +69,21 @@ MediaResult FFmpegAudioEncoder<LIBAV_VER>::InitEncoder() {
   // Find a compatible input rate for the codec, update the encoder config, and
   // note the rate at which this instance was configured.
   mInputSampleRate = AssertedCast<int>(mConfig.mSampleRate);
-  if (codec->supported_samplerates) {
+  const int* supportedSampleRatesList = nullptr;
+#if LIBAVCODEC_VERSION_MAJOR >= 63
+  // FFmpeg 63 replaced AVCodec::supported_samplerates with this query API.
+  if (mLib->avcodec_get_supported_config) {
+    const void* configs = nullptr;
+    if (mLib->avcodec_get_supported_config(mCodecContext, codec,
+                                           AV_CODEC_CONFIG_SAMPLE_RATE, 0,
+                                           &configs, nullptr) >= 0) {
+      supportedSampleRatesList = static_cast<const int*>(configs);
+    }
+  }
+#else
+  supportedSampleRatesList = codec->supported_samplerates;
+#endif
+  if (supportedSampleRatesList) {
     // Ensure the sample-rate list is sorted, iterate and either find that the
     // sample rate is supported, or pick the same rate just above the audio
     // input sample-rate (as to not lose information). If the audio is higher
@@ -77,7 +91,7 @@ MediaResult FFmpegAudioEncoder<LIBAV_VER>::InitEncoder() {
     // sample-rate supported by the codec. This is the case when encoding high
     // samplerate audio to opus.
     AutoTArray<int, 16> supportedSampleRates;
-    IterateZeroTerminated(codec->supported_samplerates,
+    IterateZeroTerminated(supportedSampleRatesList,
                           [&supportedSampleRates](int aRate) mutable {
                             supportedSampleRates.AppendElement(aRate);
                           });
@@ -378,7 +392,11 @@ Result<MediaDataEncoder::EncodedData, MediaResult> FFmpegAudioEncoder<
   EncodedData output;
   MediaResult rv = NS_OK;
 
-  mPacketizer->Input(audio.data(), audio.Length() / mConfig.mNumberOfChannels);
+  nsresult inputRv = mPacketizer->Input(
+      audio.data(), audio.Length() / mConfig.mNumberOfChannels);
+  if (NS_FAILED(inputRv)) {
+    return Err(MediaResult(inputRv, "Failed to feed the audio packetizer"_ns));
+  }
 
   // Dequeue and encode each packet
   while (mPacketizer->PacketsAvailable() && rv.Code() == NS_OK) {

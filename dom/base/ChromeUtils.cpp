@@ -21,6 +21,7 @@
 #include "js/Value.h"  // JS::Value, JS::StringValue
 #include "jsfriendapi.h"
 #include "mozJSModuleLoader.h"
+#include "mozilla/AwakeTimeStamp.h"
 #include "mozilla/Base64.h"
 #include "mozilla/Components.h"
 #include "mozilla/ControllerCommand.h"
@@ -42,6 +43,7 @@
 #include "mozilla/SpinEventLoopUntil.h"
 #include "mozilla/TimeStamp.h"
 #include "mozilla/WheelHandlingHelper.h"
+#include "mozilla/dom/BlobURLProtocolHandler.h"
 #include "mozilla/dom/ContentParent.h"
 #include "mozilla/dom/IdleDeadline.h"
 #include "mozilla/dom/InProcessParent.h"
@@ -53,6 +55,7 @@
 #include "mozilla/dom/Promise.h"
 #include "mozilla/dom/Record.h"
 #include "mozilla/dom/ReportingHeader.h"
+#include "mozilla/dom/ServiceWorkerUtils.h"
 #include "mozilla/dom/SharedScriptCache.h"
 #include "mozilla/dom/UnionTypes.h"
 #include "mozilla/dom/WindowBinding.h"  // For IdleRequestCallback/Options
@@ -2680,6 +2683,12 @@ double ChromeUtils::Now(GlobalObject&) {
 }
 
 /* static */
+double ChromeUtils::AwakeNow(GlobalObject&) {
+  static const AwakeTimeStamp sOrigin = AwakeTimeStamp::Now();
+  return (AwakeTimeStamp::Now() - sOrigin).ToMilliseconds();
+}
+
+/* static */
 void ChromeUtils::EnsureJSOracleStarted(GlobalObject&) {
   if (StaticPrefs::browser_opaqueResponseBlocking_javascriptValidator()) {
     JSOracleParent::WithJSOracle([](JSOracleParent* aParent) {});
@@ -3044,6 +3053,19 @@ void ChromeUtils::PredictRemoteTypeForURI(
   }
 
   PredictRemoteTypeForURI(aGlobal, preferredURI, newOptions, aRemoteType, aRv);
+}
+
+bool ChromeUtils::IsBlobURLValid(GlobalObject& aGlobal,
+                                 nsIPrincipal* aPrincipal,
+                                 const nsACString& aURIString) {
+  return BlobURLProtocolHandler::IsBlobURLValid(aPrincipal, aURIString);
+}
+
+void ChromeUtils::ValidateServiceWorkerScope(GlobalObject&,
+                                             nsIPrincipal* aPrincipal,
+                                             nsIURI* aScopeURI,
+                                             ErrorResult& aRv) {
+  ServiceWorkerScopeIsValid(aPrincipal, aScopeURI, aRv);
 }
 
 }  // namespace mozilla::dom

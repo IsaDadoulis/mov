@@ -1485,6 +1485,8 @@ skip-if = [
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && socketprocess_networking",
 ]
 
+["test_proxy_auth_securityInfo.js"]
+
 ["test_proxy_cancel.js"]
 run-sequentially = ["true"] # node server exceptions dont replay well
 
@@ -1864,6 +1866,8 @@ skip-if = [
 skip-if = [
   "true",
 ]
+
+["test_trr_proxy_channel_filter.js"]
 
 ["test_trr_strict_mode.js"]
 

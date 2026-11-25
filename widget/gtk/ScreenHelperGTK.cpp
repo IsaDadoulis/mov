@@ -67,20 +67,25 @@ static uint32_t GetGTKPixelDepth() {
 #ifdef MOZ_WAYLAND
 static already_AddRefed<Screen> MakeDummyScreen(unsigned int aMonitor) {
   LOG_SCREEN("MakeScreenGtk() create dummy screen for monitor [%d]", aMonitor);
-  return MakeAndAddRef<Screen>(LayoutDeviceIntRect(), LayoutDeviceIntRect(), 0,
-                               0, 0, DesktopToLayoutDeviceScale(1.0),
-                               CSSToLayoutDeviceScale(1.0), 1,
-                               Screen::IsPseudoDisplay::No, Screen::IsHDR(0));
+  return MakeAndAddRef<Screen>(
+      LayoutDeviceIntRect(), LayoutDeviceIntRect(), 0, 0, 0,
+      DesktopToLayoutDeviceScale(1.0), CSSToLayoutDeviceScale(1.0), 1,
+      Screen::IsPseudoDisplay::No, Screen::IsHDR(0), 80.0f, 80.0f);
 }
 #endif
 
 static already_AddRefed<Screen> MakeScreenGtk(unsigned int aMonitor,
-                                              bool aIsHDR) {
+                                              bool aIsHDR,
+                                              float aSDRContentBrightness,
+                                              float aHDRPeakBrightness) {
   gint geometryScaleFactor =
       ScreenHelperGTK::GetGTKMonitorScaleFactor(aMonitor);
 
-  LOG_SCREEN("MakeScreenGtk() Monitor [%d] scale %d aIsHDR %d", aMonitor,
-             geometryScaleFactor, aIsHDR);
+  LOG_SCREEN(
+      "MakeScreenGtk() Monitor [%d] scale %d aIsHDR %d aSDRContentBrightness "
+      "%f aHDRPeakBrightness %f",
+      aMonitor, geometryScaleFactor, aIsHDR, aSDRContentBrightness,
+      aHDRPeakBrightness);
 
   GdkRectangle workarea;
   GdkScreen* defaultScreen = gdk_screen_get_default();
@@ -184,7 +189,8 @@ static already_AddRefed<Screen> MakeScreenGtk(unsigned int aMonitor,
       contentsScale.scale, defaultCssScale.scale, dpi, refreshRate, aIsHDR);
   return MakeAndAddRef<Screen>(
       rect, availRect, pixelDepth, pixelDepth, refreshRate, contentsScale,
-      defaultCssScale, dpi, Screen::IsPseudoDisplay::No, Screen::IsHDR(aIsHDR));
+      defaultCssScale, dpi, Screen::IsPseudoDisplay::No, Screen::IsHDR(aIsHDR),
+      aSDRContentBrightness, aHDRPeakBrightness);
 }
 
 #ifdef MOZ_WAYLAND
@@ -197,7 +203,12 @@ class WaylandMonitor {
 
   unsigned int GetMonitor() const { return mMonitor; }
 
-  void SetHDR(bool aIsHDR) { mIsHDR = aIsHDR; }
+  void SetHDR(bool aIsHDR, float aSDRContentBrightness,
+              float aHDRPeakBrightness) {
+    mIsHDR = aIsHDR;
+    mSDRContentBrightness = aSDRContentBrightness;
+    mHDRPeakBrightness = aHDRPeakBrightness;
+  }
 
   void ImageDescriptionReady();
   void ImageDescriptionDone();
@@ -212,8 +223,11 @@ class WaylandMonitor {
 
   wp_color_management_output_v1* mOutput = nullptr;
   wp_image_description_v1* mDescription = nullptr;
+  wp_image_description_info_v1* mInfo = nullptr;
 
   bool mIsHDR = false;
+  float mSDRContentBrightness = 80.0f;
+  float mHDRPeakBrightness = 80.0f;
 };
 #endif
 
@@ -244,10 +258,9 @@ class ScreenGetterGtk final {
 void image_description_info_done(
     void* data,
     struct wp_image_description_info_v1* wp_image_description_info_v1) {
-  // Done is the latest event, unref WaylandMonitor
-  RefPtr monitor = dont_AddRef(static_cast<WaylandMonitor*>(data));
+  RefPtr monitor = static_cast<WaylandMonitor*>(data);
   LOG_SCREEN("WaylandMonitor() [%p] image_description_info_done monitor %d",
-             (void*)monitor, monitor->GetMonitor());
+             monitor.get(), monitor->GetMonitor());
   monitor->ImageDescriptionDone();
 }
 
@@ -350,13 +363,12 @@ void image_description_info_luminances(
     void* data,
     struct wp_image_description_info_v1* wp_image_description_info_v1,
     uint32_t min_lum, uint32_t max_lum, uint32_t reference_lum) {
-  // Although WaylandMonitor is RefPtr here we don't want to unref it
-  // we'll do that at image_description_info_done.
-  auto* monitor = static_cast<WaylandMonitor*>(data);
+  RefPtr monitor = static_cast<WaylandMonitor*>(data);
   LOG_SCREEN(
       "WaylandMonitor() [%p] num [%d] Luminance min %d max %d reference %d",
-      monitor, monitor->GetMonitor(), min_lum, max_lum, reference_lum);
-  monitor->SetHDR(max_lum > reference_lum);
+      monitor.get(), monitor->GetMonitor(), min_lum, max_lum, reference_lum);
+  monitor->SetHDR(max_lum > reference_lum, static_cast<float>(reference_lum),
+                  static_cast<float>(max_lum));
 }
 /**
  * target primaries as chromaticity coordinates
@@ -454,12 +466,17 @@ static const struct wp_image_description_info_v1_listener
                                     image_description_info_target_max_fall};
 
 void WaylandMonitor::ImageDescriptionDone() {
-  LOG_SCREEN("WaylandMonitor() [%p] ImageDescriptionDone HDR %d", this, mIsHDR);
+  LOG_SCREEN(
+      "WaylandMonitor() [%p] ImageDescriptionDone HDR %d reference_lum %f "
+      "max_lum %f",
+      this, mIsHDR, mSDRContentBrightness, mHDRPeakBrightness);
   if (mScreenGetter) {
     // Don't create proper screen if it's thrown away anyway.
     bool dummyScreen = !mScreenGetter->CheckGetterSerial();
     mScreenGetter->AddScreen(dummyScreen ? MakeDummyScreen(mMonitor)
-                                         : MakeScreenGtk(mMonitor, mIsHDR));
+                                         : MakeScreenGtk(mMonitor, mIsHDR,
+                                                         mSDRContentBrightness,
+                                                         mHDRPeakBrightness));
   }
 }
 
@@ -467,27 +484,24 @@ void WaylandMonitor::ImageDescriptionReady() {
   LOG_SCREEN("WaylandMonitor() [%p] ImageDescriptionReady monitor %d", this,
              GetMonitor());
 
-  // Ref WaylandMonitor to stay here until image_description_info_done
-  // callback.
-  AddRef();
+  mInfo = wp_image_description_v1_get_information(mDescription);
   wp_image_description_info_v1_add_listener(
-      wp_image_description_v1_get_information(mDescription),
-      &image_description_info_listener, this);
+      mInfo, &image_description_info_listener, this);
 }
 
 void image_description_failed(void* aData,
                               struct wp_image_description_v1* aImageDescription,
                               uint32_t aCause, const char* aMsg) {
   LOG_SCREEN("imageDescriptionFailed [%p]", aData);
-  RefPtr waylandMonitor = dont_AddRef(static_cast<WaylandMonitor*>(aData));
-  waylandMonitor->ImageDescriptionDone();
+  RefPtr monitor = static_cast<WaylandMonitor*>(aData);
+  monitor->ImageDescriptionDone();
 }
 
 void image_description_ready(void* aData,
                              struct wp_image_description_v1* aImageDescription,
                              uint32_t aIdentity) {
-  RefPtr waylandMonitor = dont_AddRef(static_cast<WaylandMonitor*>(aData));
-  waylandMonitor->ImageDescriptionReady();
+  RefPtr monitor = static_cast<WaylandMonitor*>(aData);
+  monitor->ImageDescriptionReady();
 }
 
 WaylandMonitor::WaylandMonitor(ScreenGetterGtk* aScreenGetter,
@@ -512,8 +526,6 @@ WaylandMonitor::WaylandMonitor(ScreenGetterGtk* aScreenGetter,
       }};
   wp_color_management_output_v1_add_listener(mOutput, &listener, this);
 
-  // AddRef this to keep it live until callback
-  AddRef();
   mDescription = wp_color_management_output_v1_get_image_description(mOutput);
 
   static const struct wp_image_description_v1_listener
@@ -526,19 +538,13 @@ WaylandMonitor::WaylandMonitor(ScreenGetterGtk* aScreenGetter,
 void WaylandMonitor::Finish() {
   LOG_SCREEN("WaylandMonitor::Finish() [%p]", this);
 
+  // Retire every listener that holds this monitor. None of them owns a
+  // reference, so once these are gone nothing can call back into us and
+  // ScreenGetterGtk is free to drop the last one.
   MozClearPointer(mOutput, wp_color_management_output_v1_destroy);
   MozClearPointer(mDescription, wp_image_description_v1_destroy);
+  MozClearPointer(mInfo, wp_image_description_info_v1_destroy);
 
-  // We need to wait with WaylandMonitor release until mOutput/mDescription
-  // are deleted.
-  AddRef();
-  static const struct wl_callback_listener listener{
-      [](void* aData, struct wl_callback* callback, uint32_t time) {
-        RefPtr monitor = dont_AddRef(static_cast<WaylandMonitor*>(aData));
-        LOG_SCREEN("WaylandMonitor::FinishCallback() [%p] ", aData);
-      }};
-  wl_callback_add_listener(wl_display_sync(WaylandDisplayGetWLDisplay()),
-                           &listener, this);
   mScreenGetter = nullptr;
 }
 
@@ -548,6 +554,7 @@ WaylandMonitor::~WaylandMonitor() {
   MOZ_DIAGNOSTIC_ASSERT(!mScreenGetter);
   MOZ_DIAGNOSTIC_ASSERT(!mDescription);
   MOZ_DIAGNOSTIC_ASSERT(!mOutput);
+  MOZ_DIAGNOSTIC_ASSERT(!mInfo);
 }
 
 bool ScreenGetterGtk::AddScreenHDRAsync(unsigned int aMonitor) {
@@ -704,7 +711,7 @@ ScreenGetterGtk::ScreenGetterGtk(int aSerial, bool aHDRInfoOnly)
       }
     }
 #endif
-    AddScreen(MakeScreenGtk(i, /* aIsHDR */ false));
+    AddScreen(MakeScreenGtk(i, /* aIsHDR */ false, 80.0f, 80.0f));
   }
 }
 
@@ -829,7 +836,8 @@ ScreenHelperGTK::ScreenHelperGTK() {
   AutoTArray<RefPtr<Screen>, 4> screenList;
   gint numScreens = gdk_screen_get_n_monitors(defaultScreen);
   for (gint i = 0; i < numScreens; i++) {
-    screenList.AppendElement(MakeScreenGtk(i, /* aIsHDR */ false));
+    screenList.AppendElement(
+        MakeScreenGtk(i, /* aIsHDR */ false, 80.0f, 80.0f));
   }
   ScreenManager::Refresh(std::move(screenList));
 

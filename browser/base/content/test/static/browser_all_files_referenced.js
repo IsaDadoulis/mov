@@ -70,7 +70,7 @@ var gExceptionPaths = [
 
   // Points to theme preview images, which are defined in browser/ but only used
   // in toolkit/mozapps/extensions/content/aboutaddons.js.
-  "resource://usercontext-content/builtin-themes/",
+  "resource://builtin-themes/",
 
   // Page data schemas are referenced programmatically.
   "chrome://browser/content/pagedata/schemas/",
@@ -133,6 +133,11 @@ var gExceptionPaths = [
   // Remote Settings.
   "chrome://browser/skin/illustrations/yelpRealtime-opt-in.svg",
 ];
+
+if (AppConstants.platform == "win") {
+  // Referenced via resource://gfxsanity/
+  gExceptionPaths.push("resource://gre-resources/gfxsanity/");
+}
 
 // These are not part of the omni.ja file, so we find them only when running
 // the test on a non-packaged build.
@@ -999,8 +1004,9 @@ add_task(async function checkAllTheFiles() {
     "chrome://devtools",
     "moz-src:///devtools/",
     "resource://devtools/",
-    "resource://devtools-shared-images/",
     "resource://devtools-highlighter-styles/",
+    "resource://devtools-shared-images/",
+    "resource://devtools-webextension-fallback/",
     "resource://app/modules/devtools",
     "resource://gre/modules/devtools",
     "resource://app/localization/en-US/startup/aboutDevTools.ftl",

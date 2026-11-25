@@ -9661,7 +9661,7 @@ static bool FindFirstLetterRange(const CharacterDataBuffer& aBuffer,
   // after the virama would be acceptable). So results may be imperfect,
   // depending how the font has chosen to implement visible viramas.
   if (usesIndicHalfForms) {
-    while (i + 1 < length &&
+    while (i + 1 < length && iter.GetSkippedOffset() < aTextRun->GetLength() &&
            !aTextRun->IsLigatureGroupStart(iter.GetSkippedOffset())) {
       char32_t c = aBuffer.ScalarValueAt(AssertedCast<uint32_t>(aOffset + i));
       if (intl::UnicodeProperties::GetCombiningClass(c) ==
@@ -9941,7 +9941,7 @@ void nsTextFrame::AddInlineMinISizeForFlow(gfxContext* aRenderingContext,
           wordAdvance += g->GetSimpleAdvance();
         } else if (!hasSpacing) {
           if (uint32_t count = g->GetGlyphCount()) {
-            const auto* details = textRun->GetDetailedGlyphs(g - glyphs);
+            const auto* details = textRun->GetDetailedGlyphs(g - glyphs, count);
             while (count--) {
               wordAdvance += details->mAdvance;
               ++details;
@@ -9992,7 +9992,7 @@ void nsTextFrame::AddInlineMinISizeForFlow(gfxContext* aRenderingContext,
         wordAdvance = 0;
         if (!preformattedNewline && !preformattedTab && !hasSpacing) {
           if (uint32_t count = g->GetGlyphCount()) {
-            const auto* details = textRun->GetDetailedGlyphs(g - glyphs);
+            const auto* details = textRun->GetDetailedGlyphs(g - glyphs, count);
             while (count--) {
               wordAdvance += details->mAdvance;
               ++details;
@@ -10257,7 +10257,7 @@ void nsTextFrame::AddInlinePrefISizeForFlow(gfxContext* aRenderingContext,
       // PropertyProvider; we'll call textRun->GetAdvanceWidth instead.
       if (canUseSimpleAdvance) {
         if (uint32_t count = g->GetGlyphCount()) {
-          const auto* details = textRun->GetDetailedGlyphs(g - glyphs);
+          const auto* details = textRun->GetDetailedGlyphs(g - glyphs, count);
           while (count--) {
             runAdvance += details->mAdvance;
             ++details;

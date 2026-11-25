@@ -1461,7 +1461,8 @@ var SessionStoreInternal = {
 
     if (
       ss.sessionType == ss.RESUME_SESSION &&
-      !this._prefBranch.getBoolPref("sessionstore.resume_session_once")
+      !this._prefBranch.getBoolPref("sessionstore.resume_session_once") &&
+      !ss.previousSessionCrashed
     ) {
       this._isUserConfiguredRestore = true;
     }
@@ -2281,6 +2282,11 @@ var SessionStoreInternal = {
           let state = { windows: [newWindowState] };
           let options = { overwriteTabs: this._isCmdLineEmpty(aWindow, state) };
           this.restoreWindow(aWindow, newWindowState, options);
+          // Unlike #restoreWindowsFeaturesAndTabs, we restore into the window
+          // directly, so notify here as well. Consumers such as
+          // SidebarController wait for this to know that the state we handed
+          // them is all they are going to get.
+          Services.obs.notifyObservers(aWindow, NOTIFY_SINGLE_WINDOW_RESTORED);
         }
       }
       // we actually restored the session just now.
@@ -7834,7 +7840,10 @@ var SessionStoreInternal = {
   },
 
   maybeOpenNewTabAfterRestore() {
+    this._log.debug("Possibly adding new tab after restore");
+
     if (!this._isUserConfiguredRestore) {
+      this._log.debug("Exiting early, restore is not user configured");
       return;
     }
 
@@ -7850,6 +7859,8 @@ var SessionStoreInternal = {
     );
 
     if (!newTabOnRestore || !showSetting) {
+      this._log.debug("Exiting early, this feature is disabled");
+
       Glean.sessionRestore.startupSessionAutoRestored.record({
         new_tab_action: "disabled",
       });
@@ -7857,6 +7868,10 @@ var SessionStoreInternal = {
     }
 
     if (this._cmdLineHadURLOnStartup) {
+      this._log.debug(
+        "Exiting early, this window was opened with a cmdline prompt"
+      );
+
       Glean.sessionRestore.startupSessionAutoRestored.record({
         new_tab_action: "preempted",
       });
@@ -7881,6 +7896,11 @@ var SessionStoreInternal = {
         Glean.sessionRestore.startupSessionAutoRestored.record({
           new_tab_action: "reused",
         });
+
+        this._log.debug(
+          "Exiting early, the user is already focused on a new tab"
+        );
+
         return;
       }
 
@@ -7890,6 +7910,9 @@ var SessionStoreInternal = {
         Glean.sessionRestore.startupSessionAutoRestored.record({
           new_tab_action: "reused",
         });
+
+        this._log.debug("Exiting early, the last tab is a new tab already");
+
         return;
       }
     }
@@ -7902,6 +7925,8 @@ var SessionStoreInternal = {
     Glean.sessionRestore.startupSessionAutoRestored.record({
       new_tab_action: "opened",
     });
+
+    this._log.debug("Successfully injected a new tab to the session");
   },
 
   /**

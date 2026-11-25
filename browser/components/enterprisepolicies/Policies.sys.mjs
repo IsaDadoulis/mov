@@ -31,17 +31,29 @@ ChromeUtils.defineESModuleGetters(lazy, {
   ExtensionPermissions: "resource://gre/modules/ExtensionPermissions.sys.mjs",
   setEnterpriseGuards: "resource://gre/modules/ExtensionPermissions.sys.mjs",
   FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
+  HomePage: "resource:///modules/HomePage.sys.mjs",
   ProxyPolicies: "resource:///modules/policies/ProxyPolicies.sys.mjs",
   SearchService: "moz-src:///toolkit/components/search/SearchService.sys.mjs",
   QuickSuggest: "moz-src:///browser/components/urlbar/QuickSuggest.sys.mjs",
   WebsiteFilter: "resource:///modules/policies/WebsiteFilter.sys.mjs",
+  addPolicyPermission: "resource://gre/modules/PoliciesHelpers.sys.mjs",
+  describePreferenceFailure: "resource://gre/modules/PoliciesHelpers.sys.mjs",
+  reportFailure: "resource://gre/modules/PoliciesHelpers.sys.mjs",
 });
 
 const PREF_LOGLEVEL = "browser.policies.loglevel";
 const BROWSER_DOCUMENT_URL = AppConstants.BROWSER_CHROME_URL;
 const ABOUT_CONTRACT = "@mozilla.org/network/protocol/about;1?what=";
 
-const isXpcshell = Services.env.exists("XPCSHELL_TEST_PROFILE_DIR");
+// The only prefs read when clearing at shutdown.
+const CLEAR_ON_SHUTDOWN_PREFS = {
+  BrowsingHistoryAndDownloads:
+    "privacy.clearOnShutdown_v2.browsingHistoryAndDownloads",
+  CookiesAndStorage: "privacy.clearOnShutdown_v2.cookiesAndStorage",
+  Cache: "privacy.clearOnShutdown_v2.cache",
+  FormData: "privacy.clearOnShutdown_v2.formdata",
+  SiteSettings: "privacy.clearOnShutdown_v2.siteSettings",
+};
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   let { ConsoleAPI } = ChromeUtils.importESModule(
@@ -87,23 +99,23 @@ export var Policies = {
   // Use the same timing that you used for setting up the policy.
   _cleanup: {
     onBeforeAddons() {
-      if (Cu.isInAutomation || isXpcshell) {
+      if (Cu.isInAutomation) {
         console.log("_cleanup from onBeforeAddons");
         clearBlockedAboutPages();
       }
     },
     onProfileAfterChange() {
-      if (Cu.isInAutomation || isXpcshell) {
+      if (Cu.isInAutomation) {
         console.log("_cleanup from onProfileAfterChange");
       }
     },
     onBeforeUIStartup() {
-      if (Cu.isInAutomation || isXpcshell) {
+      if (Cu.isInAutomation) {
         console.log("_cleanup from onBeforeUIStartup");
       }
     },
     onAllWindowsRestored() {
-      if (Cu.isInAutomation || isXpcshell) {
+      if (Cu.isInAutomation) {
         console.log("_cleanup from onAllWindowsRestored");
       }
     },
@@ -453,7 +465,9 @@ export var Policies = {
 
   Bookmarks: {
     onAllWindowsRestored(manager, param) {
-      lazy.BookmarksPolicies.processBookmarks(param);
+      // Returned so that the engine can report a failure of the bookmark
+      // processing against this policy.
+      return lazy.BookmarksPolicies.processBookmarks(param);
     },
   },
 
@@ -562,13 +576,19 @@ export var Policies = {
             try {
               file = await File.createFromNsIFile(certfile);
             } catch (e) {
-              lazy.log.error(`Unable to find certificate - ${certfilename}`);
+              lazy.reportFailure(
+                "Certificates",
+                `Unable to find certificate - ${certfilename}`
+              );
               continue;
             }
             let reader = new FileReader();
             reader.onloadend = function () {
               if (reader.readyState != reader.DONE) {
-                lazy.log.error(`Unable to read certificate - ${certfile.path}`);
+                lazy.reportFailure(
+                  "Certificates",
+                  `Unable to read certificate - ${certfile.path}`
+                );
                 return;
               }
               let certFile = reader.result;
@@ -589,9 +609,9 @@ export var Policies = {
                     pemToBase64(certFile)
                   );
                 } catch (ex) {
-                  lazy.log.error(
-                    `Unable to add certificate - ${certfile.path}`,
-                    ex
+                  lazy.reportFailure(
+                    "Certificates",
+                    `Unable to add certificate - ${certfile.path} - ${ex}`
                   );
                 }
               }
@@ -609,17 +629,49 @@ export var Policies = {
                 try {
                   lazy.gCertDB.addCert(certFile, "CT,CT,");
                 } catch (e) {
-                  // It might be PEM instead of DER.
-                  lazy.gCertDB.addCertFromBase64(
-                    pemToBase64(certFile),
-                    "CT,CT,"
-                  );
+                  try {
+                    // It might be PEM instead of DER.
+                    lazy.gCertDB.addCertFromBase64(
+                      pemToBase64(certFile),
+                      "CT,CT,"
+                    );
+                  } catch (ex) {
+                    lazy.reportFailure(
+                      "Certificates",
+                      `Unable to add certificate - ${certfile.path} - ${ex}`
+                    );
+                  }
                 }
               }
             };
             reader.readAsBinaryString(file);
           }
-        })();
+        })().catch(e =>
+          lazy.reportFailure(
+            "Certificates",
+            `Unable to import certificates - ${e}`
+          )
+        );
+      }
+    },
+  },
+
+  ClearOnShutdown: {
+    onBeforeUIStartup(manager, param) {
+      if (typeof param === "boolean") {
+        setAndLockPref("privacy.sanitize.sanitizeOnShutdown", param);
+        for (const pref of Object.values(CLEAR_ON_SHUTDOWN_PREFS)) {
+          setAndLockPref(pref, param);
+        }
+        return;
+      }
+
+      // Named categories are enforced; the rest are left to the user.
+      setAndLockPref("privacy.sanitize.sanitizeOnShutdown", true);
+      for (const [member, pref] of Object.entries(CLEAR_ON_SHUTDOWN_PREFS)) {
+        if (member in param) {
+          setAndLockPref(pref, param[member]);
+        }
       }
     },
   },
@@ -793,16 +845,14 @@ export var Policies = {
       if (param.AllowSession) {
         for (let origin of param.AllowSession) {
           try {
-            Services.perms.addFromPrincipal(
-              Services.scriptSecurityManager.createContentPrincipalFromOrigin(
-                origin
-              ),
+            lazy.addPolicyPermission(
+              origin,
               "cookie",
-              Ci.nsICookiePermission.ACCESS_SESSION,
-              Ci.nsIPermissionManager.EXPIRE_POLICY
+              Ci.nsICookiePermission.ACCESS_SESSION
             );
           } catch (ex) {
-            lazy.log.error(
+            lazy.reportFailure(
+              "Cookies",
               `Unable to add cookie session permission - ${origin.href}`
             );
           }
@@ -894,6 +944,17 @@ export var Policies = {
     },
   },
 
+  DefaultBrowserSettingEnabled: {
+    onBeforeAddons(manager, param) {
+      if (param) {
+        setAndLockPref("browser.shell.checkDefaultBrowser", true);
+      } else {
+        manager.disallowFeature("setDefaultBrowser");
+        setAndLockPref("browser.shell.checkDefaultBrowser", false);
+      }
+    },
+  },
+
   DefaultDownloadDirectory: {
     onBeforeAddons(manager, param) {
       PoliciesUtils.setDefaultPref(
@@ -964,7 +1025,11 @@ export var Policies = {
             "application/pdf",
             "pdf"
           );
-          processMIMEInfo({ action: "handleInternally" }, pdfMIMEInfo);
+          processMIMEInfo(
+            { action: "handleInternally" },
+            pdfMIMEInfo,
+            "DisableBuiltinPDFViewer"
+          );
         });
         return;
       }
@@ -972,7 +1037,11 @@ export var Policies = {
         "application/pdf",
         "pdf"
       );
-      processMIMEInfo({ action: "useSystemDefault" }, pdfMIMEInfo);
+      processMIMEInfo(
+        { action: "useSystemDefault" },
+        pdfMIMEInfo,
+        "DisableBuiltinPDFViewer"
+      );
     },
   },
 
@@ -1029,6 +1098,8 @@ export var Policies = {
       if (param) {
         setAndLockPref("devtools.policy.disabled", true);
         setAndLockPref("devtools.chrome.enabled", false);
+        // Covers Marionette and the Remote Agent.
+        setAndLockPref("remote.policy.disabled", true);
 
         manager.disallowFeature("devtools");
         blockAboutPage(manager, "about:debugging");
@@ -1479,56 +1550,51 @@ export var Policies = {
 
   Extensions: {
     onBeforeUIStartup(manager, param) {
-      let uninstallingPromise = Promise.resolve();
+      let uninstallingPromise = Promise.resolve(false);
+      let installingPromise = Promise.resolve();
       if ("Uninstall" in param) {
-        uninstallingPromise = runOncePerModification(
-          "extensionsUninstall",
-          JSON.stringify(param.Uninstall),
-          async () => {
-            // If we're uninstalling add-ons, re-run the extensionsInstall runOnce even if it hasn't
-            // changed, which will allow add-ons to be updated.
-            Services.prefs.clearUserPref(
-              "browser.policies.runOncePerModification.extensionsInstall"
-            );
-            let addons = await lazy.AddonManager.getAddonsByIDs(
-              param.Uninstall
-            );
-            for (let addon of addons) {
-              if (addon) {
-                try {
-                  await addon.uninstall();
-                } catch (e) {
-                  // This can fail for add-ons that can't be uninstalled.
-                  lazy.log.debug(
-                    `Add-on ID (${addon.id}) couldn't be uninstalled.`
-                  );
-                }
-              }
-            }
-          }
+        uninstallingPromise = uninstallListedAddons(
+          param.Uninstall,
+          param.Install
         );
       }
       if ("Install" in param) {
-        runOncePerModification(
-          "extensionsInstall",
-          JSON.stringify(param.Install),
-          async () => {
-            await uninstallingPromise;
-            for (let location of param.Install) {
-              let uri;
-              try {
-                // We need to try as a file first because
-                // Windows paths are valid URIs.
-                // This is done for legacy support (old API)
-                let xpiFile = new lazy.FileUtils.File(location);
-                uri = Services.io.newFileURI(xpiFile);
-              } catch (e) {
-                uri = Services.io.newURI(location);
-              }
-              installAddonFromURL(uri.spec);
-            }
+        installingPromise = uninstallingPromise.then(uninstallListChanged => {
+          if (uninstallListChanged) {
+            // Re-run the install even if its list hasn't changed, which is how
+            // an add-on listed in both Uninstall and Install gets updated.
+            clearRunOnceModification("extensionsInstall");
           }
-        );
+          return runOncePerModification(
+            "extensionsInstall",
+            JSON.stringify(param.Install),
+            () => {
+              for (let location of param.Install) {
+                let uri;
+                try {
+                  // We need to try as a file first because
+                  // Windows paths are valid URIs.
+                  // This is done for legacy support (old API)
+                  let xpiFile = new lazy.FileUtils.File(location);
+                  uri = Services.io.newFileURI(xpiFile);
+                } catch (e) {
+                  try {
+                    uri = Services.io.newURI(location);
+                  } catch (ex) {
+                    // Keep going so that one bad location doesn't discard the
+                    // add-ons that come after it.
+                    lazy.reportFailure(
+                      "Extensions",
+                      `Invalid add-on location (${location})`
+                    );
+                    continue;
+                  }
+                }
+                installAddonFromURL(uri.spec, null, null, "Extensions");
+              }
+            }
+          );
+        });
       }
       if ("Locked" in param) {
         for (let ID of param.Locked) {
@@ -1536,6 +1602,9 @@ export var Policies = {
           manager.disallowFeature(`disable-extension:${ID}`);
         }
       }
+      // Returned so that the engine can report a failure of the
+      // uninstall/install steps against this policy.
+      return Promise.all([uninstallingPromise, installingPromise]);
     },
   },
 
@@ -1544,12 +1613,16 @@ export var Policies = {
       try {
         manager.setExtensionSettings(param);
       } catch (e) {
-        lazy.log.error("Invalid ExtensionSettings");
+        lazy.reportFailure(
+          "ExtensionSettings",
+          `Some ExtensionSettings could not be applied: ${e.message}`
+        );
       }
       try {
         applyExtensionGuards(param);
       } catch (e) {
-        lazy.log.error(
+        lazy.reportFailure(
+          "ExtensionSettings",
           `Invalid runtime_blocked_hosts/runtime_allowed_hosts in ` +
             `ExtensionSettings: ${e.message}`
         );
@@ -1607,10 +1680,11 @@ export var Policies = {
               installAddonFromURL(
                 extensionSettings[extensionID].install_url,
                 extensionID,
-                existingAddon
+                existingAddon,
+                "ExtensionSettings"
               );
             } else if (!existingAddon) {
-              installAddonFromRepository(extensionID);
+              installAddonFromRepository(extensionID, "ExtensionSettings");
             }
             manager.disallowFeature(`uninstall-extension:${extensionID}`);
             if (
@@ -1816,6 +1890,26 @@ export var Policies = {
           param.Locked
         );
       }
+      if (param.Widgets) {
+        if ("Enabled" in param.Widgets) {
+          PoliciesUtils.setDefaultPref(
+            "browser.newtabpage.activity-stream.widgets.enabled",
+            param.Widgets.Enabled,
+            param.Locked
+          );
+        }
+        // Blocked always locks, regardless of the Locked property: the lock is
+        // what blocks the widget, and it is enough on its own whatever the
+        // widget's system pref is set to. IDs aren't validated, so one policy
+        // file stays valid across versions that add or remove widgets.
+        for (let id of param.Widgets.Blocked ?? []) {
+          PoliciesUtils.setDefaultPref(
+            `browser.newtabpage.activity-stream.widgets.${id}.enabled`,
+            false,
+            true
+          );
+        }
+      }
     },
   },
 
@@ -1907,35 +2001,61 @@ export var Policies = {
   Handlers: {
     onBeforeAddons(manager, param) {
       if ("mimeTypes" in param) {
-        for (let mimeType in param.mimeTypes) {
-          let mimeInfo = param.mimeTypes[mimeType];
-          let realMIMEInfo = lazy.gMIMEService.getFromTypeAndExtension(
-            mimeType,
-            ""
-          );
-          processMIMEInfo(mimeInfo, realMIMEInfo);
+        for (const mimeType in param.mimeTypes) {
+          const mimeInfo = param.mimeTypes[mimeType];
+          if (!mimeType) {
+            lazy.reportFailure("Handlers", "Invalid MIME type (empty)");
+            continue;
+          }
+          try {
+            const realMIMEInfo = lazy.gMIMEService.getFromTypeAndExtension(
+              mimeType,
+              ""
+            );
+            processMIMEInfo(mimeInfo, realMIMEInfo, "Handlers");
+          } catch (e) {
+            lazy.reportFailure(
+              "Handlers",
+              `Invalid MIME type (${mimeType}): ${e}`
+            );
+          }
         }
       }
       if ("extensions" in param) {
-        for (let extension in param.extensions) {
-          let mimeInfo = param.extensions[extension];
+        for (const extension in param.extensions) {
+          const mimeInfo = param.extensions[extension];
+          if (!extension) {
+            lazy.reportFailure("Handlers", "Invalid file extension (empty)");
+            continue;
+          }
           try {
-            let realMIMEInfo = lazy.gMIMEService.getFromTypeAndExtension(
+            const realMIMEInfo = lazy.gMIMEService.getFromTypeAndExtension(
               "",
               extension
             );
-            processMIMEInfo(mimeInfo, realMIMEInfo);
+            processMIMEInfo(mimeInfo, realMIMEInfo, "Handlers");
           } catch (e) {
-            lazy.log.error(`Invalid file extension (${extension})`);
+            lazy.reportFailure(
+              "Handlers",
+              `Invalid file extension (${extension}): ${e}`
+            );
           }
         }
       }
       if ("schemes" in param) {
-        for (let scheme in param.schemes) {
-          let handlerInfo = param.schemes[scheme];
-          let realHandlerInfo =
-            lazy.gExternalProtocolService.getProtocolHandlerInfo(scheme);
-          processMIMEInfo(handlerInfo, realHandlerInfo);
+        for (const scheme in param.schemes) {
+          const handlerInfo = param.schemes[scheme];
+          if (!scheme) {
+            lazy.reportFailure("Handlers", "Invalid scheme (empty)");
+            continue;
+          }
+          try {
+            const realHandlerInfo =
+              lazy.gExternalProtocolService.getProtocolHandlerInfo(scheme);
+            processMIMEInfo(handlerInfo, realHandlerInfo, "Handlers");
+          } catch (e) {
+            lazy.reportFailure("Handlers", `Invalid scheme (${scheme}): ${e}`);
+          }
         }
       }
     },
@@ -1950,6 +2070,26 @@ export var Policies = {
   },
 
   Homepage: {
+    // People set URL to a pipe-separated list, the way
+    // |browser.startup.homepage| stores it. Additional does the same thing,
+    // so move the extra ones there.
+    migrateLegacySyntax(param) {
+      if (typeof param?.URL != "string" || !param.URL.includes("|")) {
+        return param;
+      }
+      const [url, ...additional] = lazy.HomePage.parseCustomHomepageURLs(
+        param.URL
+      );
+      if (!url) {
+        return param;
+      }
+      return {
+        ...param,
+        URL: url,
+        Additional: [...additional, ...(param.Additional ?? [])],
+      };
+    },
+
     onBeforeUIStartup(manager, param) {
       if ("StartPage" in param && param.StartPage == "none") {
         // For blank startpage, we use about:blank rather
@@ -2500,14 +2640,16 @@ export var Policies = {
 
       for (let preference in param) {
         if (blockedPrefs.includes(preference)) {
-          lazy.log.error(
+          lazy.reportFailure(
+            "Preferences",
             `Unable to set preference ${preference}. Preference not allowed for security reasons.`
           );
           continue;
         }
         if (preference.startsWith("security.")) {
           if (!allowedSecurityPrefs.includes(preference)) {
-            lazy.log.error(
+            lazy.reportFailure(
+              "Preferences",
               `Unable to set preference ${preference}. Preference not allowed for security reasons.`
             );
             continue;
@@ -2515,14 +2657,24 @@ export var Policies = {
         } else if (
           !allowedPrefixes.some(prefix => preference.startsWith(prefix))
         ) {
-          lazy.log.error(
+          lazy.reportFailure(
+            "Preferences",
             `Unable to set preference ${preference}. Preference not allowed for stability reasons.`
           );
           continue;
         }
         if (typeof param[preference] != "object") {
           // Legacy policy preferences
-          setAndLockPref(preference, param[preference]);
+          try {
+            setAndLockPref(preference, param[preference]);
+          } catch (e) {
+            // Keep going so that one bad preference doesn't discard the
+            // preferences that come after it.
+            lazy.reportFailure(
+              "Preferences",
+              lazy.describePreferenceFailure(preference, param[preference], e)
+            );
+          }
         } else {
           if (param[preference].Status == "clear") {
             Services.prefs.clearUserPref(preference);
@@ -2581,8 +2733,13 @@ export var Policies = {
                 break;
             }
           } catch (e) {
-            lazy.log.error(
-              `Unable to set preference ${preference}. Probable type mismatch.`
+            lazy.reportFailure(
+              "Preferences",
+              lazy.describePreferenceFailure(
+                preference,
+                param[preference].Value,
+                e
+              )
             );
           }
 
@@ -2668,7 +2825,10 @@ export var Policies = {
           restartTimeOfDay.Hour = timeOfDay.hour;
           restartTimeOfDay.Minute = timeOfDay.minute;
         } catch (ex) {
-          lazy.log.error("Incorrect format for RestartTimeOfDay");
+          lazy.reportFailure(
+            "RelaunchRequired",
+            "Incorrect format for RestartTimeOfDay"
+          );
         }
       }
       setAndLockPref(
@@ -2703,6 +2863,12 @@ export var Policies = {
 
   SanitizeOnShutdown: {
     onBeforeUIStartup(manager, param) {
+      if (manager.getActivePolicies().ClearOnShutdown) {
+        lazy.log.error(
+          "SanitizeOnShutdown is ignored when ClearOnShutdown is also set."
+        );
+        return;
+      }
       if (typeof param === "boolean") {
         setAndLockPref("privacy.sanitize.sanitizeOnShutdown", param);
         setAndLockPref("privacy.clearOnShutdown.cache", param);
@@ -2912,7 +3078,9 @@ export var Policies = {
       }
     },
     onAllWindowsRestored(manager, param) {
-      lazy.SearchService.init().then(async () => {
+      // Returned so that the engine can report a failure of any of these
+      // steps against this policy.
+      return lazy.SearchService.init().then(async () => {
         // Adding of engines is handled by the SearchService in the init().
         // Remove can happen after those are added - no engines are allowed
         // to replace the application provided engines, even if they have been
@@ -2932,7 +3100,10 @@ export var Policies = {
                       lazy.SearchService.CHANGE_REASON.ENTERPRISE
                     );
                   } catch (ex) {
-                    lazy.log.error("Unable to remove the search engine", ex);
+                    lazy.reportFailure(
+                      "SearchEngines",
+                      `Unable to remove the search engine ${engineName} - ${ex}`
+                    );
                   }
                 }
               }
@@ -2953,11 +3124,11 @@ export var Policies = {
                   throw new Error("No engine by that name could be found");
                 }
               } catch (ex) {
-                lazy.log.error(
+                lazy.reportFailure(
+                  "SearchEngines",
                   `Search engine lookup failed when attempting to set ` +
                     `the default engine. Requested engine was ` +
-                    `"${param.Default}".`,
-                  ex
+                    `"${param.Default}" - ${ex}`
                 );
               }
               if (defaultEngine) {
@@ -2967,7 +3138,10 @@ export var Policies = {
                     lazy.SearchService.CHANGE_REASON.ENTERPRISE
                   );
                 } catch (ex) {
-                  lazy.log.error("Unable to set the default search engine", ex);
+                  lazy.reportFailure(
+                    "SearchEngines",
+                    `Unable to set the default search engine - ${ex}`
+                  );
                 }
               }
             }
@@ -2987,11 +3161,11 @@ export var Policies = {
                   throw new Error("No engine by that name could be found");
                 }
               } catch (ex) {
-                lazy.log.error(
+                lazy.reportFailure(
+                  "SearchEngines",
                   `Search engine lookup failed when attempting to set ` +
                     `the default private engine. Requested engine was ` +
-                    `"${param.DefaultPrivate}".`,
-                  ex
+                    `"${param.DefaultPrivate}" - ${ex}`
                 );
               }
               if (defaultPrivateEngine) {
@@ -3001,9 +3175,9 @@ export var Policies = {
                     lazy.SearchService.CHANGE_REASON.ENTERPRISE
                   );
                 } catch (ex) {
-                  lazy.log.error(
-                    "Unable to set the default private search engine",
-                    ex
+                  lazy.reportFailure(
+                    "SearchEngines",
+                    `Unable to set the default private search engine - ${ex}`
                   );
                 }
               }
@@ -3067,24 +3241,24 @@ export var Policies = {
             0
           );
         } catch (ex) {
-          lazy.log.error(`Unable to add security device ${deviceName}`);
+          lazy.reportFailure(
+            "SecurityDevices",
+            `Unable to add security device ${deviceName}`
+          );
           lazy.log.debug(ex);
         }
       }
     },
 
     onProfileAfterChange(manager, param) {
-      this._onProfileAfterChangeImpl(manager, param)
-        .then(() => {
-          Services.obs.notifyObservers(
-            null,
-            "test-enterprisepolicies-securitydevices"
-          );
-        })
-        .catch(ex => {
-          lazy.log.error(`Error running SecurityDevices.onProfileAfterChange`);
-          lazy.log.debug(ex);
-        });
+      // Returned so that the engine can report a failure of the impl
+      // against this policy.
+      return this._onProfileAfterChangeImpl(manager, param).then(() => {
+        Services.obs.notifyObservers(
+          null,
+          "test-enterprisepolicies-securitydevices"
+        );
+      });
     },
   },
 
@@ -3535,11 +3709,10 @@ function addAllowDenyPermissions(permissionName, allowList, blockList) {
 
   for (let origin of allowList) {
     try {
-      Services.perms.addFromPrincipal(
-        Services.scriptSecurityManager.createContentPrincipalFromOrigin(origin),
+      lazy.addPolicyPermission(
+        origin,
         permissionName,
-        Ci.nsIPermissionManager.ALLOW_ACTION,
-        Ci.nsIPermissionManager.EXPIRE_POLICY
+        Ci.nsIPermissionManager.ALLOW_ACTION
       );
     } catch (ex) {
       // It's possible if the origin was invalid, we'll have a string instead of an origin.
@@ -3552,11 +3725,10 @@ function addAllowDenyPermissions(permissionName, allowList, blockList) {
   }
 
   for (let origin of blockList) {
-    Services.perms.addFromPrincipal(
-      Services.scriptSecurityManager.createContentPrincipalFromOrigin(origin),
+    lazy.addPolicyPermission(
+      origin,
       permissionName,
-      Ci.nsIPermissionManager.DENY_ACTION,
-      Ci.nsIPermissionManager.EXPIRE_POLICY
+      Ci.nsIPermissionManager.DENY_ACTION
     );
   }
 }
@@ -3594,6 +3766,11 @@ export function runOnce(actionName, callback) {
  * If the callback that was passed is an async function, you can await on this
  * function to await for the callback.
  *
+ * The last applied value is stored in an unlocked user pref, so this helper
+ * only suits settings the user is allowed to change afterwards. A policy that
+ * enforces something must instead check the state it controls at every
+ * startup.
+ *
  * @param {string} actionName
  *        A given name which will be used to track if this callback has run.
  *        This string will be part of a pref name.
@@ -3607,19 +3784,60 @@ export function runOnce(actionName, callback) {
  * @returns {Promise}
  *        A promise that will resolve once the callback finishes running.
  */
-async function runOncePerModification(actionName, policyValue, callback) {
+export async function runOncePerModification(
+  actionName,
+  policyValue,
+  callback
+) {
   // Stringify the value so that it matches what we'd get from getStringPref.
   policyValue = policyValue + "";
-  let prefName = `browser.policies.runOncePerModification.${actionName}`;
-  let oldPolicyValue = Services.prefs.getStringPref(prefName, undefined);
-  if (policyValue === oldPolicyValue) {
+  if (isRunOnceModificationApplied(actionName, policyValue)) {
     lazy.log.debug(
       `Not running action ${actionName} again because the policy's value is unchanged`
     );
     return Promise.resolve();
   }
-  Services.prefs.setStringPref(prefName, policyValue);
+  setRunOnceModificationApplied(actionName, policyValue);
   return callback();
+}
+
+/**
+ * setRunOnceModificationApplied
+ *
+ * Records a value as the one runOncePerModification last applied for this
+ * action, without running anything. A policy that has to act on every
+ * startup uses this to record its list while still doing the work itself.
+ *
+ * @param {string} actionName
+ *        The name given to runOncePerModification for the action.
+ * @param {string} policyValue
+ *        The value to record, in the same form that is given to
+ *        runOncePerModification.
+ */
+export function setRunOnceModificationApplied(actionName, policyValue) {
+  let prefName = `browser.policies.runOncePerModification.${actionName}`;
+  Services.prefs.setStringPref(prefName, policyValue + "");
+}
+
+/**
+ * isRunOnceModificationApplied
+ *
+ * Whether runOncePerModification has already applied this value for this
+ * action, which is when it would skip its callback. A policy can use this to
+ * find out whether one of its lists changed before it reaches the
+ * runOncePerModification step for that list.
+ *
+ * @param {string} actionName
+ *        The name given to runOncePerModification for the action.
+ * @param {string} policyValue
+ *        The value to compare with the last applied one, in the same form
+ *        that is given to runOncePerModification.
+ * @returns {boolean}
+ *        Whether the value is the last applied one.
+ */
+export function isRunOnceModificationApplied(actionName, policyValue) {
+  let prefName = `browser.policies.runOncePerModification.${actionName}`;
+  return Services.prefs.getStringPref(prefName, undefined) === policyValue + "";
 }
 
 /**
@@ -3627,7 +3845,7 @@ async function runOncePerModification(actionName, policyValue, callback) {
  *
  * Helper function that clears a runOnce policy.
  */
-function clearRunOnceModification(actionName) {
+export function clearRunOnceModification(actionName) {
   let prefName = `browser.policies.runOncePerModification.${actionName}`;
   Services.prefs.clearUserPref(prefName);
 }
@@ -3672,6 +3890,10 @@ function validateExtensionGuardPatterns(patterns) {
  *
  * Throws if any pattern is malformed; the caller logs and skips applying
  * guards in that case.
+ *
+ * @param {object} extensionSettings
+ *        An object mapping extension ID to settings. Settings are defining
+ *        runtime_blocked_hosts and runtime_allowed_hosts properties.
  */
 function applyExtensionGuards(extensionSettings) {
   let guards = {};
@@ -3691,19 +3913,36 @@ function applyExtensionGuards(extensionSettings) {
   lazy.setEnterpriseGuards(guards);
 }
 
-function installAddonFromRepository(extensionID) {
+/**
+ * installAddonFromRepository
+ *
+ * Helper function that installs an addon from addons.mozilla.org.
+ *
+ * @param {string} extensionID The extension ID that is to be installed.
+ * @param {string} [policyName] The policy requesting the installation.
+ */
+function installAddonFromRepository(extensionID, policyName) {
   lazy.AddonRepository.getAddonsByIDs([extensionID])
     .then(repoAddons => {
       if (!repoAddons[0]?.sourceURI) {
-        lazy.log.error(
+        lazy.reportFailure(
+          policyName,
           `No XPI URL found on AMO for ${extensionID}. Please use install_url for add-ons not listed on addons.mozilla.org.`
         );
         return;
       }
-      installAddonFromURL(repoAddons[0].sourceURI.spec, extensionID, null);
+      installAddonFromURL(
+        repoAddons[0].sourceURI.spec,
+        extensionID,
+        null,
+        policyName
+      );
     })
     .catch(err => {
-      lazy.log.error(`Failed to retrieve ${extensionID} from AMO: ${err}`);
+      lazy.reportFailure(
+        policyName,
+        `Failed to retrieve ${extensionID} from AMO: ${err}`
+      );
     });
 }
 
@@ -3712,8 +3951,13 @@ function installAddonFromRepository(extensionID) {
  *
  * Helper function that installs an addon from a URL
  * and verifies that the addon ID matches.
+ *
+ * @param {string} url The URL to install from.
+ * @param {string} extensionID The extension ID that is to be installed.
+ * @param {object|null} addon Object representing the addon.
+ * @param {string} [policyName] The policy requesting the installation.
  */
-function installAddonFromURL(url, extensionID, addon) {
+function installAddonFromURL(url, extensionID, addon, policyName) {
   if (
     addon &&
     addon.sourceURI &&
@@ -3725,92 +3969,182 @@ function installAddonFromURL(url, extensionID, addon) {
   }
   lazy.AddonManager.getInstallForURL(url, {
     telemetryInfo: { source: "enterprise-policy" },
-  }).then(install => {
-    if (install.addon && install.addon.appDisabled) {
-      lazy.log.error(`Incompatible add-on - ${install.addon.id}`);
-      install.cancel();
-      return;
-    }
-    let listener = {
-      /* eslint-disable-next-line no-shadow */
-      onDownloadEnded: install => {
-        // Install failed, error will be reported elsewhere.
-        if (!install.addon) {
-          return;
-        }
-        if (extensionID && install.addon.id != extensionID) {
-          lazy.log.error(
-            `Add-on downloaded from ${url} had unexpected id (got ${install.addon.id} expected ${extensionID})`
-          );
-          install.removeListener(listener);
-          install.cancel();
-        }
-        if (install.addon.appDisabled) {
-          lazy.log.error(`Incompatible add-on - ${url}`);
-          install.removeListener(listener);
-          install.cancel();
-        }
-        if (
-          addon &&
-          Services.vc.compare(addon.version, install.addon.version) == 0
-        ) {
-          lazy.log.debug(
-            "Installation cancelled because versions are the same"
-          );
-          install.removeListener(listener);
-          install.cancel();
-        }
-
-        // Cancel install if the addon version downloaded is detected
-        // to be a downgrade compared to the version already installed.
-        if (
-          addon &&
-          Services.vc.compare(addon.version, install.addon.version) > 0
-        ) {
-          lazy.log.warn(
-            `Installation cancelled because installed version ${addon.version} is greater than ${install.addon.version} downloaded from ${url}`
-          );
-          install.removeListener(listener);
-          install.cancel();
-        }
-      },
-      onDownloadFailed: () => {
-        install.removeListener(listener);
-        lazy.log.error(
-          `Download failed - ${lazy.AddonManager.errorToString(
-            install.error
-          )} - ${url}`
-        );
-        clearRunOnceModification("extensionsInstall");
-      },
-      onInstallFailed: () => {
-        install.removeListener(listener);
-        lazy.log.error(
-          `Installation failed - ${lazy.AddonManager.errorToString(
-            install.error
-          )} - ${url}`
-        );
-      },
-      /* eslint-disable-next-line no-shadow */
-      onInstallEnded: (install, addon) => {
-        if (addon.type == "theme") {
-          addon.enable();
-        }
-        install.removeListener(listener);
-        lazy.log.debug(`Installation succeeded - ${url}`);
-      },
-    };
-    // If it's a local file install, onDownloadEnded is never called.
-    // So we call it manually, to handle some error cases.
-    if (url.startsWith("file:")) {
-      listener.onDownloadEnded(install);
-      if (install.state == lazy.AddonManager.STATE_CANCELLED) {
+  })
+    .then(install => {
+      if (!install) {
+        lazy.reportFailure(policyName, `Unable to install add-on from ${url}`);
         return;
       }
+      if (install.addon && install.addon.appDisabled) {
+        lazy.reportFailure(
+          policyName,
+          `Incompatible add-on - ${install.addon.id}`
+        );
+        install.cancel();
+        return;
+      }
+      let listener = {
+        /* eslint-disable-next-line no-shadow */
+        onDownloadEnded: install => {
+          // Install failed, error will be reported elsewhere.
+          if (!install.addon) {
+            return;
+          }
+          if (extensionID && install.addon.id != extensionID) {
+            lazy.reportFailure(
+              policyName,
+              `Add-on downloaded from ${url} had unexpected id (got ${install.addon.id} expected ${extensionID})`
+            );
+            install.removeListener(listener);
+            install.cancel();
+            return;
+          }
+          if (install.addon.appDisabled) {
+            lazy.reportFailure(policyName, `Incompatible add-on - ${url}`);
+            install.removeListener(listener);
+            install.cancel();
+            return;
+          }
+          if (
+            addon &&
+            Services.vc.compare(addon.version, install.addon.version) == 0
+          ) {
+            lazy.log.debug(
+              "Installation cancelled because versions are the same"
+            );
+            install.removeListener(listener);
+            install.cancel();
+            return;
+          }
+
+          // Cancel install if the addon version downloaded is detected
+          // to be a downgrade compared to the version already installed.
+          if (
+            addon &&
+            Services.vc.compare(addon.version, install.addon.version) > 0
+          ) {
+            lazy.log.warn(
+              `Installation cancelled because installed version ${addon.version} is greater than ${install.addon.version} downloaded from ${url}`
+            );
+            install.removeListener(listener);
+            install.cancel();
+          }
+        },
+        onDownloadFailed: () => {
+          install.removeListener(listener);
+          lazy.reportFailure(
+            policyName,
+            `Download failed - ${lazy.AddonManager.errorToString(
+              install.error
+            )} - ${url}`
+          );
+          clearRunOnceModification("extensionsInstall");
+        },
+        onInstallFailed: () => {
+          install.removeListener(listener);
+          lazy.reportFailure(
+            policyName,
+            `Installation failed - ${lazy.AddonManager.errorToString(
+              install.error
+            )} - ${url}`
+          );
+        },
+        /* eslint-disable-next-line no-shadow */
+        onInstallEnded: (install, addon) => {
+          if (addon.type == "theme") {
+            addon.enable();
+          }
+          install.removeListener(listener);
+          lazy.log.debug(`Installation succeeded - ${url}`);
+        },
+      };
+      // If it's a local file install, onDownloadEnded is never called.
+      // So we call it manually, to handle some error cases.
+      if (url.startsWith("file:")) {
+        listener.onDownloadEnded(install);
+        if (install.state == lazy.AddonManager.STATE_CANCELLED) {
+          return;
+        }
+      }
+      install.addListener(listener);
+      install.install();
+    })
+    .catch(e => {
+      lazy.reportFailure(
+        policyName,
+        `Unable to install add-on from ${url}: ${e.message ?? e}`
+      );
+    });
+}
+
+/**
+ * Uninstalls the add-ons an Extensions.Uninstall list names whenever they are
+ * present, so a run-once marker pre-seeded in the profile cannot keep one
+ * installed. An ID that ExtensionSettings installs is reported as a conflict
+ * and skipped, whether or not it is installed yet.
+ *
+ * While neither the Uninstall list nor the Install list has changed since it
+ * was last applied, an add-on that a policy installed is left alone. That is
+ * what lets an administrator update an add-on by listing it in both Uninstall
+ * and Install without it being downloaded again at every startup. As soon as
+ * either list changes, everything listed is uninstalled, so an add-on the
+ * Install list no longer covers does not linger. Install records URLs rather
+ * than IDs, so which policy installed an add-on cannot be told: one that
+ * ExtensionSettings installed stays protected after its entry is removed.
+ *
+ * @param {string[]} ids
+ *        The IDs of the add-ons to uninstall.
+ * @param {string[]} [installList]
+ *        The policy's Install list, if it has one.
+ * @returns {Promise<boolean>}
+ *        Whether the Uninstall list changed since it was last applied.
+ */
+async function uninstallListedAddons(ids, installList = []) {
+  let uninstallList = JSON.stringify(ids);
+  let listChanged = !isRunOnceModificationApplied(
+    "extensionsUninstall",
+    uninstallList
+  );
+  setRunOnceModificationApplied("extensionsUninstall", uninstallList);
+  let keepPolicyInstalls =
+    !listChanged &&
+    !!installList.length &&
+    isRunOnceModificationApplied(
+      "extensionsInstall",
+      JSON.stringify(installList)
+    );
+  let candidates = [...new Set(ids)].filter(id => {
+    let mode = Services.policies.getExtensionSettings(id)?.installation_mode;
+    if (mode == "force_installed" || mode == "normal_installed") {
+      lazy.reportFailure(
+        "Extensions",
+        `Not uninstalling ${id} because ExtensionSettings installs it`
+      );
+      return false;
     }
-    install.addListener(listener);
-    install.install();
+    return true;
   });
+  let addons = await lazy.AddonManager.getAddonsByIDs(candidates);
+  for (let addon of addons) {
+    if (!addon) {
+      continue;
+    }
+    if (
+      keepPolicyInstalls &&
+      addon.installTelemetryInfo?.source == "enterprise-policy"
+    ) {
+      continue;
+    }
+    try {
+      await addon.uninstall();
+    } catch (e) {
+      lazy.reportFailure(
+        "Extensions",
+        `Add-on ID (${addon.id}) couldn't be uninstalled: ${e.message ?? e}`
+      );
+    }
+  }
+  return listChanged;
 }
 
 let gBlockedAboutPages = [];
@@ -3896,7 +4230,7 @@ function pemToBase64(pem) {
     .replace(/[\r\n]/g, "");
 }
 
-function processMIMEInfo(mimeInfo, realMIMEInfo) {
+function processMIMEInfo(mimeInfo, realMIMEInfo, policyName) {
   if ("handlers" in mimeInfo) {
     let firstHandler = true;
     for (let handler of mimeInfo.handlers) {
@@ -3912,15 +4246,26 @@ function processMIMEInfo(mimeInfo, realMIMEInfo) {
             ].createInstance(Ci.nsILocalHandlerApp);
             handlerApp.executable = file;
           } catch (ex) {
-            lazy.log.error(
+            lazy.reportFailure(
+              policyName,
               `Unable to create handler executable (${handler.path})`
             );
             continue;
           }
         } else if ("uriTemplate" in handler) {
-          let templateURL = new URL(handler.uriTemplate);
+          let templateURL;
+          try {
+            templateURL = new URL(handler.uriTemplate);
+          } catch (ex) {
+            lazy.reportFailure(
+              policyName,
+              `Invalid web handler URL (${handler.uriTemplate})`
+            );
+            continue;
+          }
           if (templateURL.protocol != "https:") {
-            lazy.log.error(
+            lazy.reportFailure(
+              policyName,
               `Web handler must be https (${handler.uriTemplate})`
             );
             continue;
@@ -3929,7 +4274,8 @@ function processMIMEInfo(mimeInfo, realMIMEInfo) {
             !templateURL.pathname.includes("%s") &&
             !templateURL.search.includes("%s")
           ) {
-            lazy.log.error(
+            lazy.reportFailure(
+              policyName,
               `Web handler must contain %s (${handler.uriTemplate})`
             );
             continue;
@@ -3939,7 +4285,7 @@ function processMIMEInfo(mimeInfo, realMIMEInfo) {
           ].createInstance(Ci.nsIWebHandlerApp);
           handlerApp.uriTemplate = handler.uriTemplate;
         } else {
-          lazy.log.error("Invalid handler");
+          lazy.reportFailure(policyName, "Invalid handler");
           continue;
         }
         if ("name" in handler) {
@@ -3959,7 +4305,7 @@ function processMIMEInfo(mimeInfo, realMIMEInfo) {
       action == realMIMEInfo.useHelperApp &&
       !realMIMEInfo.possibleApplicationHandlers.length
     ) {
-      lazy.log.error("useHelperApp requires a handler");
+      lazy.reportFailure(policyName, "useHelperApp requires a handler");
       return;
     }
     realMIMEInfo.preferredAction = action;

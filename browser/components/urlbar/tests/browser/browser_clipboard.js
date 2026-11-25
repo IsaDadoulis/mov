@@ -12,14 +12,20 @@ const { UrlbarProviderClipboard, CLIPBOARD_IMPRESSION_LIMIT } =
     "moz-src:///browser/components/urlbar/UrlbarProviderClipboard.sys.mjs"
   );
 
+const TEST_TOP_SITE = "https://example.com";
+
 add_setup(async function () {
   await SpecialPowers.pushPrefEnv({
     set: [
       ["browser.urlbar.clipboard.featureGate", true],
       ["browser.urlbar.scotchBonnet.enableOverride", false],
       ["browser.urlbar.suggest.clipboard", true],
+      ["browser.urlbar.suggest.topsites", true],
+      ["browser.newtabpage.activity-stream.default.sites", TEST_TOP_SITE],
     ],
   });
+
+  await updateTopSites(sites => sites?.length == 1);
 
   registerCleanupFunction(async () => {
     SpecialPowers.clipboardCopyString("");
@@ -212,7 +218,7 @@ add_task(async function testNonUrlClipboardSuggestion() {
         "ftp://example.com",
         "https://example.com[invalid]",
         // Testing http because it is considered as a valid URL.
-        // eslint-disable-next-line @microsoft/sdl/no-insecure-url
+        // eslint-disable-next-line sdl/no-insecure-url
         "http://",
         "https://example.com some text",
         "https://example.com/ some text",

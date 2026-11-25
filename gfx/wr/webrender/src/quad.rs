@@ -28,7 +28,7 @@ use crate::space::SpaceMapper;
 use crate::spatial_tree::{CoordinateSpaceMapping, SpatialNodeIndex, SpatialTree};
 use crate::transform::GpuTransformId;
 use crate::util::{extract_inner_rect_k, MaxRect, ScaleOffset};
-use crate::visibility::compute_conservative_visible_rect;
+use crate::visibility::compute_surface_visible_rect;
 
 /// This type reflects the unfortunate situation with quad coordinates where we
 /// sometimes use layout and sometimes device coordinates.
@@ -426,19 +426,28 @@ pub fn prepare_repeatable_quad(
 
     // Repeat by duplicating the primitive.
 
-    let visible_rect = compute_conservative_visible_rect(
+    let visible_rect = compute_surface_visible_rect(
+        &frame_state.surfaces[pic_context.surface_index.0],
         clip_chain,
-        frame_state.current_dirty_region().combined,
-        frame_state.current_dirty_region().visibility_spatial_node,
         transform.prim_spatial_node_index(),
+        local_clip_rect,
         frame_context.spatial_tree,
-    ).intersection_unchecked(local_clip_rect);
+    );
 
     let stride = stretch_size + tile_spacing;
     let repetitions = crate::image_tiling::repetitions(&local_rect, &visible_rect, stride);
     for tile in repetitions {
         let tile_rect = LayoutRect::from_origin_and_size(tile.origin, stretch_size);
-        let clip_rect = local_clip_rect.intersection_unchecked(&tile_rect);
+        // The last tile of each row/column typically extends past the primitive
+        // rect, so clip against it in addition to the local clip rect. We can't
+        // rely on the local clip rect bounding the primitive: some primitives
+        // (radial gradients, see `optimize_radial_gradient`) shrink their local
+        // rect without shrinking the clip rect.
+        let clip_rect =  local_clip_rect.intersection_unchecked(&tile_rect)
+            .intersection_unchecked(&local_rect);
+        if clip_rect.is_empty() {
+            continue;
+        }
         let pattern_offset = tile.origin - local_rect.min;
         let pattern = pattern_builder.build(
             None,
@@ -1404,9 +1413,12 @@ fn get_prim_render_strategy(
                     );
 
                     if let Some(clip_rect) = map_clip_to_prim.map(&clip_instance.clip_rect) {
+                        // The two spaces can be flipped with respect to one another,
+                        // in which case the mapped vector has negative components.
+                        // The nine-patch decomposition needs positive corner extents.
                         let radius = map_clip_to_prim.map_vector(
                             LayoutVector2D::new(max_corner_width, max_corner_height)
-                        );
+                        ).abs();
                         return QuadRenderStrategy::NinePatch {
                             radius,
                             clip_rect,
@@ -2306,7 +2318,7 @@ impl QuadTileClassifier {
             .min(MAX_TILES_PER_QUAD_X as f32)
             .max(1.0)
             .ceil() as usize;
-        let y_tiles = (rect.width() / MIN_QUAD_SPLIT_SIZE)
+        let y_tiles = (rect.height() / MIN_QUAD_SPLIT_SIZE)
             .min(MAX_TILES_PER_QUAD_Y as f32)
             .max(1.0)
             .ceil() as usize;

@@ -933,11 +933,16 @@ Result<EditActionResult, nsresult> HTMLEditor::HTMLWithContextInserter::Run(
     return EditActionResult::HandledResult();
   }
 
+  MOZ_ASSERT(insertNodeResult.HasCaretPointSuggestion());
+  EditorDOMPoint pointToPutCaret = insertNodeResult.UnwrapCaretPoint();
+
   if (MOZ_LIKELY(insertNodeResult.GetNewNode()->IsInComposedDoc())) {
     const auto afterLastInsertedContent =
         EditorRawDOMPoint(insertNodeResult.GetNewNode())
             .NextPointOrAfterContainer<EditorDOMPoint>();
     if (MOZ_LIKELY(afterLastInsertedContent.IsInContentNode())) {
+      AutoTrackDOMPoint trackPointToPutCaret(mHTMLEditor.RangeUpdaterRef(),
+                                             &pointToPutCaret);
       nsresult rv = mHTMLEditor.EnsureNoFollowingUnnecessaryLineBreak(
           afterLastInsertedContent,
           // When user inserting content, the web app may expect that nothing
@@ -953,15 +958,17 @@ Result<EditActionResult, nsresult> HTMLEditor::HTMLWithContextInserter::Run(
     }
   }
 
-  MOZ_ASSERT(insertNodeResult.HasCaretPointSuggestion());
-  rv = insertNodeResult.SuggestCaretPointTo(
-      mHTMLEditor, {SuggestCaret::AndIgnoreTrivialError});
-  if (NS_FAILED(rv)) {
-    NS_WARNING("CaretPoint::SuggestCaretPointTo() failed");
-    return Err(rv);
+  if (NS_WARN_IF(!pointToPutCaret.IsSetAndValidInComposedDoc())) {
+    return Err(NS_ERROR_EDITOR_UNEXPECTED_DOM_TREE);
   }
-  NS_WARNING_ASSERTION(rv != NS_SUCCESS_EDITOR_BUT_IGNORED_TRIVIAL_ERROR,
-                       "CaretPoint::SuggestCaretPointTo() failed, but ignored");
+  rv = mHTMLEditor.CollapseSelectionTo(pointToPutCaret);
+  if (MOZ_UNLIKELY(rv == NS_ERROR_EDITOR_DESTROYED)) {
+    NS_WARNING(
+        "EditorBase::CollapseSelectionTo() caused destroying the editor");
+    return Err(NS_ERROR_EDITOR_DESTROYED);
+  }
+  NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
+                       "EditorBase::CollapseSelectionTo() failed, but ignored");
 
   // If we didn't start from an `<a href>` element, we should not keep
   // caret in the link to make users type something outside the link.
@@ -975,13 +982,17 @@ Result<EditActionResult, nsresult> HTMLEditor::HTMLWithContextInserter::Run(
       return EditActionResult::HandledResult();
     }
 
-    nsresult rv =
-        MoveCaretOutsideOfLink(*linkElement, insertNodeResult.CaretPointRef());
-    if (NS_FAILED(rv)) {
-      NS_WARNING(
-          "HTMLEditor::HTMLWithContextInserter::MoveCaretOutsideOfLink() "
-          "failed");
-      return Err(rv);
+    // Note that the caret point may be outside the found link. So, let's check
+    // it before trying to split the link.
+    if (linkElement->IsInclusiveDescendantOf(pointToPutCaret.GetContainer()))
+        [[likely]] {
+      nsresult rv = MoveCaretOutsideOfLink(*linkElement, pointToPutCaret);
+      if (NS_FAILED(rv)) {
+        NS_WARNING(
+            "HTMLEditor::HTMLWithContextInserter::MoveCaretOutsideOfLink() "
+            "failed");
+        return Err(rv);
+      }
     }
   }
 
@@ -1248,9 +1259,6 @@ HTMLEditor::HTMLWithContextInserter::InsertContents(
                             : EditorDOMPoint::AtEndOf(std::move(parentNode));
             MOZ_ASSERT(pointToInsert.IsSetAndValidInComposedDoc());
           }
-          NS_WARNING(nsPrintfCString("%s into %s", ToString(*child).c_str(),
-                                     ToString(pointToInsert).c_str())
-                         .get());
           Result<CreateContentResult, nsresult> moveChildResult =
               mHTMLEditor
                   .InsertNodeIntoProperAncestorWithTransaction<nsIContent>(
@@ -1396,13 +1404,9 @@ nsresult HTMLEditor::HTMLWithContextInserter::MoveCaretOutsideOfLink(
       mHTMLEditor.SplitNodeDeepWithTransaction(
           aLinkElement, aPointToPutCaret,
           SplitAtEdges::eDoNotCreateEmptyContainer);
-  if (MOZ_UNLIKELY(splitLinkResult.isErr())) {
-    if (splitLinkResult.inspectErr() == NS_ERROR_EDITOR_DESTROYED) {
-      NS_WARNING("HTMLEditor::SplitNodeDeepWithTransaction() failed");
-      return NS_ERROR_EDITOR_DESTROYED;
-    }
-    NS_WARNING(
-        "HTMLEditor::SplitNodeDeepWithTransaction() failed, but ignored");
+  if (splitLinkResult.isErr()) [[unlikely]] {
+    NS_WARNING("HTMLEditor::SplitNodeDeepWithTransaction() failed");
+    return splitLinkResult.unwrapErr();
   }
 
   if (nsIContent* previousContentOfSplitPoint =
@@ -1552,8 +1556,10 @@ void HTMLEditor::HTMLTransferablePreparer::AddDataFlavorsInBestOrder(
   // Create the desired DataFlavor for the type of data
   // we want to get out of the transferable
   // This should only happen in html editors, not plaintext
-  // Note that if you add more flavors here you will need to add them
-  // to DataTransfer::GetExternalClipboardFormats as well.
+  // NOTE: If you change the order or flavors, you need to modify
+  // HTMLEditor::InsertFromDataTransfer() too.
+  // NOTE: If you add more flavors here you will need to add them to
+  // DataTransfer::GetExternalClipboardFormats as well.
   if (!mHTMLEditor.IsPlaintextMailComposer() &&
       !(mEditingHost && mEditingHost->IsContentEditablePlainTextOnly())) {
     DebugOnly<nsresult> rvIgnored =
@@ -2316,47 +2322,130 @@ nsresult HTMLEditor::InsertFromDataTransfer(
     return error.StealNSResult();
   }
 
-  const bool hasPrivateHTMLFlavor =
-      types->Contains(NS_LITERAL_STRING_FROM_CSTRING(kHTMLContext));
-
   const bool isPlaintextEditor = IsPlaintextMailComposer() ||
                                  aEditingHost.IsContentEditablePlainTextOnly();
-  const SafeToInsertData safeToInsertData =
-      IsSafeToInsertData(aSourcePrincipal);
-
-  uint32_t length = types->Length();
-  for (uint32_t i = 0; i < length; i++) {
+  enum class FlavorType {
+    NativeHTML,
+    HTML,
+    File,
+    Image,
+    URLData,
+    Text,
+    MozTextInternal,
+    Unsupported,
+  };
+  AutoTArray<FlavorType, 8> flavors;
+  for (const uint32_t i : IntegerRange(types->Length())) {
     nsAutoString type;
     types->Item(i, type);
-
-    if (!isPlaintextEditor) {
-      if (type.EqualsLiteral(kFileMime) || type.EqualsLiteral(kJPEGImageMime) ||
+    if (type.IsEmpty()) {
+      flavors.AppendElement(FlavorType::Unsupported);
+      continue;
+    }
+    if (StringBeginsWith(type, u"image/"_ns)) {
+      if (type.EqualsLiteral(kJPEGImageMime) ||
           type.EqualsLiteral(kJPGImageMime) ||
           type.EqualsLiteral(kPNGImageMime) ||
           type.EqualsLiteral(kGIFImageMime)) {
+        flavors.AppendElement(FlavorType::Image);
+      } else {
+        flavors.AppendElement(FlavorType::Unsupported);
+      }
+      continue;
+    }
+    if (StringBeginsWith(type, u"text/"_ns)) {
+      if (type.EqualsLiteral(kHTMLMime)) {
+        flavors.AppendElement(FlavorType::HTML);
+      } else if (type.EqualsLiteral(kTextMime)) {
+        flavors.AppendElement(FlavorType::Text);
+      } else if (type.EqualsLiteral(kMozTextInternal)) {
+        flavors.AppendElement(FlavorType::MozTextInternal);
+      } else if (type.EqualsLiteral(kURLDataMime)) {
+        flavors.AppendElement(FlavorType::URLData);
+      } else {
+        flavors.AppendElement(FlavorType::Unsupported);
+      }
+      continue;
+    }
+    if (type.EqualsLiteral(kFileMime)) {
+      flavors.AppendElement(FlavorType::File);
+    } else if (type.EqualsLiteral(kNativeHTMLMime)) {
+      flavors.AppendElement(FlavorType::NativeHTML);
+    } else {
+      flavors.AppendElement(FlavorType::Unsupported);
+    }
+  }
+  AutoTArray<uint32_t, 8> preferredIndices;
+  {
+    // The DataTransfer may be not created by AddDataFlavorsInBestOrder.
+    // Therefore, we may need to reorder the flavors better.
+    // NOTE: If you touch here, you need to maintain
+    // HTMLTransferablePreparer::AddDataFlavorsInBestOrder() too.
+    const auto AppendIndexOf = [&](FlavorType aFlavorType) {
+      const auto index = flavors.IndexOf(aFlavorType);
+      if (index != decltype(flavors)::NoIndex) {
+        preferredIndices.AppendElement(index);
+        return true;
+      }
+      return false;
+    };
+    if (!isPlaintextEditor) {
+      AppendIndexOf(FlavorType::NativeHTML);
+      AppendIndexOf(FlavorType::HTML);
+      AppendIndexOf(FlavorType::File);
+      for (const uint32_t i : IntegerRange(flavors.Length())) {
+        if (flavors[i] == FlavorType::Image) {
+          preferredIndices.AppendElement(i);
+        }
+      }
+    }
+    for (const uint32_t i : IntegerRange(flavors.Length())) {
+      if (flavors[i] == FlavorType::URLData || flavors[i] == FlavorType::Text ||
+          flavors[i] == FlavorType::MozTextInternal) {
+        preferredIndices.AppendElement(i);
+        // We won't fallback to the others once we reach these types.
+        break;
+      }
+    }
+  }
+
+  const SafeToInsertData safeToInsertData =
+      IsSafeToInsertData(aSourcePrincipal);
+  for (const uint32_t i : preferredIndices) {
+    switch (flavors[i]) {
+      case FlavorType::File:
+      case FlavorType::Image: {
+        nsAutoString type;
+        types->Item(i, type);
         nsCOMPtr<nsIVariant> variant;
         DebugOnly<nsresult> rvIgnored = aDataTransfer->GetDataAtNoSecurityCheck(
             type, aIndex, getter_AddRefs(variant));
-        if (variant) {
-          NS_WARNING_ASSERTION(
-              NS_SUCCEEDED(rvIgnored),
-              "DataTransfer::GetDataAtNoSecurityCheck() failed, but ignored");
-          nsCOMPtr<nsISupports> object;
-          rvIgnored = variant->GetAsISupports(getter_AddRefs(object));
-          NS_WARNING_ASSERTION(
-              NS_SUCCEEDED(rvIgnored),
-              "nsIVariant::GetAsISupports() failed, but ignored");
-          nsresult rv = InsertObject(NS_ConvertUTF16toUTF8(type), object,
-                                     safeToInsertData, aDroppedAt,
-                                     aDeleteSelectedContent, aEditingHost);
-          NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
-                               "HTMLEditor::InsertObject() failed");
-          return rv;
+        if (!variant) {
+          continue;
         }
-      } else if (type.EqualsLiteral(kNativeHTMLMime)) {
+        NS_WARNING_ASSERTION(
+            NS_SUCCEEDED(rvIgnored),
+            "DataTransfer::GetDataAtNoSecurityCheck() failed, but ignored");
+        nsCOMPtr<nsISupports> object;
+        rvIgnored = variant->GetAsISupports(getter_AddRefs(object));
+        NS_WARNING_ASSERTION(
+            NS_SUCCEEDED(rvIgnored),
+            "nsIVariant::GetAsISupports() failed, but ignored");
+        nsresult rv =
+            InsertObject(NS_ConvertUTF16toUTF8(type), object, safeToInsertData,
+                         aDroppedAt, aDeleteSelectedContent, aEditingHost);
+        NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
+                             "HTMLEditor::InsertObject() failed");
+        return rv;
+      }
+      case FlavorType::NativeHTML: {
         // Windows only clipboard parsing.
+        const nsDependentString kUTF16NativeHTMLMime(
+            u"application/x-moz-nativehtml");
+        MOZ_ASSERT(kUTF16NativeHTMLMime.EqualsLiteral(kNativeHTMLMime));
         nsAutoString text;
-        GetStringFromDataTransfer(aDataTransfer, type, aIndex, text);
+        GetStringFromDataTransfer(aDataTransfer, kUTF16NativeHTMLMime, aIndex,
+                                  text);
         NS_ConvertUTF16toUTF8 cfhtml(text);
 
         nsString cfcontext, cffragment,
@@ -2364,83 +2453,94 @@ nsresult HTMLEditor::InsertFromDataTransfer(
 
         nsresult rv = ParseCFHTML(cfhtml, getter_Copies(cffragment),
                                   getter_Copies(cfcontext));
-        if (NS_SUCCEEDED(rv) && !cffragment.IsEmpty()) {
-          if (hasPrivateHTMLFlavor) {
-            // If we have our private HTML flavor, we will only use the fragment
-            // from the CF_HTML. The rest comes from the clipboard.
-            nsAutoString contextString, infoString;
-            GetStringFromDataTransfer(
-                aDataTransfer, NS_LITERAL_STRING_FROM_CSTRING(kHTMLContext),
-                aIndex, contextString);
-            GetStringFromDataTransfer(aDataTransfer,
-                                      NS_LITERAL_STRING_FROM_CSTRING(kHTMLInfo),
-                                      aIndex, infoString);
-            AutoPlaceholderBatch treatAsOneTransaction(
-                *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
-            nsresult rv = InsertHTMLWithContextAsSubAction(
-                cffragment, contextString, infoString, type, safeToInsertData,
-                aDroppedAt, aDeleteSelectedContent,
-                InlineStylesAtInsertionPoint::Clear, aEditingHost);
-            NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
-                                 "HTMLEditor::InsertHTMLWithContextAsSubAction("
-                                 "InlineStylesAtInsertionPoint::Clear) failed");
-            return rv;
-          }
+        if (NS_FAILED(rv) || cffragment.IsEmpty()) {
+          continue;
+        }
+        if (types->Contains(NS_LITERAL_STRING_FROM_CSTRING(kHTMLContext))) {
+          // If we have our private HTML flavor, we will only use the fragment
+          // from the CF_HTML. The rest comes from the clipboard.
+          nsAutoString contextString, infoString;
+          GetStringFromDataTransfer(
+              aDataTransfer, NS_LITERAL_STRING_FROM_CSTRING(kHTMLContext),
+              aIndex, contextString);
+          GetStringFromDataTransfer(aDataTransfer,
+                                    NS_LITERAL_STRING_FROM_CSTRING(kHTMLInfo),
+                                    aIndex, infoString);
           AutoPlaceholderBatch treatAsOneTransaction(
               *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
           nsresult rv = InsertHTMLWithContextAsSubAction(
-              cffragment, cfcontext, cfselection, type, safeToInsertData,
-              aDroppedAt, aDeleteSelectedContent,
+              cffragment, contextString, infoString, kUTF16NativeHTMLMime,
+              safeToInsertData, aDroppedAt, aDeleteSelectedContent,
               InlineStylesAtInsertionPoint::Clear, aEditingHost);
           NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
                                "HTMLEditor::InsertHTMLWithContextAsSubAction("
                                "InlineStylesAtInsertionPoint::Clear) failed");
           return rv;
         }
-      } else if (type.EqualsLiteral(kHTMLMime)) {
+        AutoPlaceholderBatch treatAsOneTransaction(
+            *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
+        rv = InsertHTMLWithContextAsSubAction(
+            cffragment, cfcontext, cfselection, kUTF16NativeHTMLMime,
+            safeToInsertData, aDroppedAt, aDeleteSelectedContent,
+            InlineStylesAtInsertionPoint::Clear, aEditingHost);
+        NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
+                             "HTMLEditor::InsertHTMLWithContextAsSubAction("
+                             "InlineStylesAtInsertionPoint::Clear) failed");
+        return rv;
+      }
+      case FlavorType::HTML: {
+        const nsDependentString kUTF16HTMLMime(u"text/html");
+        MOZ_ASSERT(kUTF16HTMLMime.EqualsLiteral(kHTMLMime));
         nsAutoString text, contextString, infoString;
-        GetStringFromDataTransfer(aDataTransfer, type, aIndex, text);
+        GetStringFromDataTransfer(aDataTransfer, kUTF16HTMLMime, aIndex, text);
         GetStringFromDataTransfer(aDataTransfer,
                                   NS_LITERAL_STRING_FROM_CSTRING(kHTMLContext),
                                   aIndex, contextString);
         GetStringFromDataTransfer(aDataTransfer,
                                   NS_LITERAL_STRING_FROM_CSTRING(kHTMLInfo),
                                   aIndex, infoString);
-        if (type.EqualsLiteral(kHTMLMime)) {
-          AutoPlaceholderBatch treatAsOneTransaction(
-              *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
-          nsresult rv = InsertHTMLWithContextAsSubAction(
-              text, contextString, infoString, type, safeToInsertData,
-              aDroppedAt, aDeleteSelectedContent,
-              InlineStylesAtInsertionPoint::Clear, aEditingHost);
-          NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
-                               "HTMLEditor::InsertHTMLWithContextAsSubAction("
-                               "InlineStylesAtInsertionPoint::Clear) failed");
-          return rv;
-        }
-      } else if (type.EqualsLiteral(kURLDataMime)) {
-        // Handle URL data before text so HTML editors insert a link here.
-        nsAutoString url;
-        GetStringFromDataTransfer(aDataTransfer, type, aIndex, url);
         AutoPlaceholderBatch treatAsOneTransaction(
             *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
-        nsresult rv =
-            InsertURLAsLinkInternal(url, aDroppedAt, aDeleteSelectedContent);
-        NS_WARNING_ASSERTION(NS_SUCCEEDED(rv), "InsertURLAsLink() failed");
+        nsresult rv = InsertHTMLWithContextAsSubAction(
+            text, contextString, infoString, kUTF16HTMLMime, safeToInsertData,
+            aDroppedAt, aDeleteSelectedContent,
+            InlineStylesAtInsertionPoint::Clear, aEditingHost);
+        NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
+                             "HTMLEditor::InsertHTMLWithContextAsSubAction("
+                             "InlineStylesAtInsertionPoint::Clear) failed");
         return rv;
       }
-    }
-
-    if (type.EqualsLiteral(kTextMime) || type.EqualsLiteral(kMozTextInternal) ||
-        type.EqualsLiteral(kURLDataMime)) {
-      nsAutoString text;
-      GetStringFromDataTransfer(aDataTransfer, type, aIndex, text);
-      AutoPlaceholderBatch treatAsOneTransaction(
-          *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
-      nsresult rv = InsertTextAt(text, aDroppedAt, aDeleteSelectedContent);
-      NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
-                           "EditorBase::InsertTextAt() failed");
-      return rv;
+      case FlavorType::URLData:
+        if (!isPlaintextEditor) {
+          const nsDependentString kUTF16URLDataMime(u"text/x-moz-url-data");
+          MOZ_ASSERT(kUTF16URLDataMime.EqualsLiteral(kURLDataMime));
+          // Handle URL data before text so HTML editors insert a link here.
+          nsAutoString url;
+          GetStringFromDataTransfer(aDataTransfer, kUTF16URLDataMime, aIndex,
+                                    url);
+          AutoPlaceholderBatch treatAsOneTransaction(
+              *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
+          nsresult rv =
+              InsertURLAsLinkInternal(url, aDroppedAt, aDeleteSelectedContent);
+          NS_WARNING_ASSERTION(NS_SUCCEEDED(rv), "InsertURLAsLink() failed");
+          return rv;
+        }
+        [[fallthrough]];
+      case FlavorType::Text:
+      case FlavorType::MozTextInternal: {
+        nsAutoString type;
+        types->Item(i, type);
+        nsAutoString text;
+        GetStringFromDataTransfer(aDataTransfer, type, aIndex, text);
+        AutoPlaceholderBatch treatAsOneTransaction(
+            *this, ScrollSelectionIntoView::Yes, __FUNCTION__);
+        nsresult rv = InsertTextAt(text, aDroppedAt, aDeleteSelectedContent);
+        NS_WARNING_ASSERTION(NS_SUCCEEDED(rv),
+                             "EditorBase::InsertTextAt() failed");
+        return rv;
+      }
+      case FlavorType::Unsupported:
+        continue;
     }
   }
 
@@ -4012,8 +4112,8 @@ bool HTMLEditor::HTMLWithContextInserter::FragmentFromPasteCreator::
   return false;
 }
 
-class MOZ_STACK_CLASS HTMLEditor::HTMLWithContextInserter::FragmentParser
-    final {
+class MOZ_STACK_CLASS
+HTMLEditor::HTMLWithContextInserter::FragmentParser final {
  public:
   FragmentParser(const Document& aDocument, SafeToInsertData aSafeToInsertData);
 

@@ -218,6 +218,19 @@ already_AddRefed<CanonicalBrowsingContext> CanonicalBrowsingContext::Cast(
   return aContext.downcast<CanonicalBrowsingContext>();
 }
 
+bool CanonicalBrowsingContext::IsKnownInSubTree(uint64_t aProcessId) {
+  bool isKnownInTree = false;
+  PreOrderWalk([&](BrowsingContext* aContext) {
+    if (aContext->Canonical()->IsOwnedByProcess(aProcessId)) {
+      isKnownInTree = true;
+      return WalkFlag::Stop;
+    }
+    return WalkFlag::Next;
+  });
+
+  return isKnownInTree;
+}
+
 ContentParent* CanonicalBrowsingContext::GetContentParent() const {
   if (mProcessId == 0) {
     return nullptr;
@@ -3698,10 +3711,11 @@ bool CanonicalBrowsingContext::StartApzAutoscroll(float aAnchorX,
 
   mozilla::layers::ScrollableLayerGuid guid(layersId, aPresShellId, aScrollId);
 
-  return widget->StartAsyncAutoscroll(
+  widget->StartAsyncAutoscroll(
       ViewAs<ScreenPixel>(
           anchor, PixelCastJustification::LayoutDeviceIsScreenForBounds),
       guid);
+  return true;
 }
 
 void CanonicalBrowsingContext::StopApzAutoscroll(nsViewID aScrollId,
