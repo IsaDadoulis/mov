@@ -19,10 +19,4 @@ FINAL_TARGET_FILES.browser.components.pouli.bin += [
     "bin/llama-server.exe",
 ]
 
-# Strictly alphabetical: '3b' comes before '7b'
-FINAL_TARGET_FILES.browser.components.pouli.models += [
-    "models/qwen2.5-3b-instruct-q4_k_m.gguf",
-    "models/qwen2.5-7b-instruct-q4_k_m.gguf",
-]
-
 JAR_MANIFESTS += ["jar.mn"]

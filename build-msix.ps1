@@ -58,6 +58,22 @@ Ok "$freeGB GB free on $($drive.Name):"
 
 Set-Location $Src
 
+# 0b. Make sure Pouli's engine is in the build output. A clobber can leave it
+#     out, and mach package then fails with "Missing file(s): .../pouli/bin/*".
+Step "Checking Pouli's engine in the build output"
+$engineSrc = Join-Path $Src "browser\components\pouli\bin"
+$engineDst = Join-Path $Src "$ObjDir\dist\bin\browser\components\pouli\bin"
+if (-not (Test-Path (Join-Path $engineSrc "llama-server.exe"))) { Fail "llama-server.exe not found in $engineSrc" }
+$srcCount = (Get-ChildItem $engineSrc -File).Count
+$dstCount = if (Test-Path $engineDst) { (Get-ChildItem $engineDst -File).Count } else { 0 }
+if ($dstCount -lt $srcCount) {
+  New-Item -ItemType Directory -Force -Path $engineDst | Out-Null
+  Copy-Item (Join-Path $engineSrc "*") $engineDst -Force
+  Ok "Copied $srcCount engine files into the build output"
+} else {
+  Ok "Engine present ($dstCount files)"
+}
+
 # 1. Fresh package from the current build
 if (-not $SkipPackage) {
   Step "Packaging the current build (mach package)"
