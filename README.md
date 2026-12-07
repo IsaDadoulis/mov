@@ -1,18 +1,84 @@
-![Firefox Browser](./docs/readme/readme-banner.svg)
+<p align="center">
+  <img src="browser/branding/unofficial/default256.png" width="128" alt="Mov Browser logo">
+</p>
 
-[Firefox](https://firefox.com/) is a fast, reliable and private web browser from the non-profit [Mozilla organization](https://mozilla.org/).
+<h1 align="center">Mov Browser</h1>
 
-### Contributing
+<p align="center">
+  A private, Firefox-based web browser for Windows with <b>Pouli Mou</b>, an AI assistant that runs entirely on your own PC.<br>
+  <a href="https://movbrowser.com">movbrowser.com</a> · <a href="https://apps.microsoft.com/detail/9NC4TR7X6WXC">Microsoft Store</a>
+</p>
 
-To learn how to contribute to Firefox read the [Firefox Contributors' Quick Reference document](https://firefox-source-docs.mozilla.org/contributing/contribution_quickref.html).
+---
 
-We use [bugzilla.mozilla.org](https://bugzilla.mozilla.org/) as our issue tracker, please file bugs there.
+## What is Mov?
 
-### Resources
+Mov is an independent web browser built on **Firefox ESR 153** (currently 153.5.1). It keeps Firefox's engine, security updates and extension support, and adds:
 
-* [Firefox Source Docs](https://firefox-source-docs.mozilla.org/) is our primary documentation repository
-* Nightly development builds can be downloaded from [Firefox Nightly page](https://www.mozilla.org/firefox/channel/desktop/#nightly)
+- **Pouli Mou** ("my little bird" in Greek): a built-in AI assistant in the sidebar. It chats, summarizes the current page, reads PDFs, understands images, renders math, and remembers what you ask it to remember. **Everything runs locally** on your GPU or CPU through [llama.cpp](https://github.com/ggml-org/llama.cpp). Nothing you type, read or upload is sent to a server.
+- **Built-in ad and tracker blocking**, using Firefox's own adblock-rust engine with EasyList bundled in the browser.
+- **Privacy by default**: telemetry, studies, experiments, sponsored content and promotional services are switched off.
+- **Mov's own identity**: a permanent sidebar, the Mov bird and its own branding throughout.
 
-If you have a question about developing Firefox, and can't find the solution
-on [Firefox Source Docs](https://firefox-source-docs.mozilla.org/), you can try asking your question on Matrix at
-chat.mozilla.org in the [Introduction channel](https://chat.mozilla.org/#/room/#introduction:mozilla.org).
+## Pouli Mou
+
+| Mode | Model | Notes |
+|---|---|---|
+| ⚡ Fast | Pouli Mou 4B | Quick answers |
+| 🧠 Deep | Pouli Mou 4B | Thinks before answering |
+| 🔬 Extended | Pouli Mou 9B | Larger model, answers directly |
+
+The Pouli Mou models are built on [Qwen 3.5](https://huggingface.co/Qwen) (Apache 2.0) and published at [huggingface.co/MovPouli](https://huggingface.co/MovPouli). Both include vision support.
+
+The engine (`llama-server.exe`) runs as a child process bound to `127.0.0.1` only, with a random key per session. It uses Vulkan, so it works on NVIDIA, AMD and Intel GPUs, and falls back to the CPU.
+
+Source: [`browser/components/pouli/`](browser/components/pouli/)
+
+## Install
+
+The easiest way is the **[Microsoft Store](https://apps.microsoft.com/detail/9NC4TR7X6WXC)**. The package includes the browser, the engine and all models. Windows 10/11, x64. A GPU with 4 GB+ VRAM is recommended; 16 GB of RAM or more is recommended for Extended mode.
+
+## Build from source
+
+Mov builds like Firefox. You need Windows 10/11 x64, Visual Studio 2022 (Desktop C++), [MozillaBuild](https://wiki.mozilla.org/MozillaBuild) and roughly 60 GB of free disk space.
+
+```powershell
+git clone https://github.com/IsaDadoulis/mov.git
+cd mov
+./mach bootstrap        # choose "Firefox for Desktop"
+./mach build
+./mach run
+```
+
+**Pouli's engine is not stored in git.** Download the llama.cpp Windows Vulkan x64 release (build `b11026`) from the [llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) and extract `llama-server.exe` and its `.dll` files into `browser/components/pouli/bin/`.
+
+**Models** are downloaded separately (see [huggingface.co/MovPouli](https://huggingface.co/MovPouli)) into `%LOCALAPPDATA%\Mov\pouli\models\`.
+
+To build the Microsoft Store package, see [`build-msix.ps1`](build-msix.ps1).
+
+## Where Mov's changes live
+
+Mov is a fork of [mozilla-firefox/firefox](https://github.com/mozilla-firefox/firefox). To see everything Mov changes on top of Firefox:
+
+```powershell
+git log --oneline FIREFOX_153_5_1esr_RELEASE..main
+git diff --stat FIREFOX_153_5_1esr_RELEASE main
+```
+
+Main areas: `browser/components/pouli/` (Pouli Mou), `browser/branding/unofficial/` (branding), `browser/app/profile/firefox.js` and `browser/app/mov.cfg` (privacy defaults), `toolkit/components/content-classifier/` (ad blocking), `browser/components/preferences/` (settings).
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Mov follows Firefox ESR security releases.
+
+## License
+
+Mov is released under the [Mozilla Public License 2.0](LICENSE), like Firefox. Third-party components keep their own licenses; see [NOTICE.md](NOTICE.md).
+
+"Mov", "Mov Browser", "Pouli Mou" and the Mov bird logo are trademarks of Mov Pouli; see [TRADEMARKS.md](TRADEMARKS.md).
+
+Mov is not affiliated with or endorsed by Mozilla. Firefox is a trademark of the Mozilla Foundation.
+
+---
+
+Made in Istanbul by [Issa Dahdouli](https://github.com/IsaDadoulis). Support Mov on [Patreon](https://www.patreon.com/cw/MovBrowser/membership).

@@ -1,22 +1,25 @@
-# Firefox Security FAQ
+# Security Policy
 
-General information about security at Mozilla is available at [https://www.mozilla.org/en-US/security/](https://www.mozilla.org/en-US/security/).
+## Supported versions
 
-## I want to report a security bug\!
+Only the latest Mov release is supported. Mov follows the **Firefox ESR** security releases and is currently based on **Firefox ESR 153.5.1**.
 
-Please report Firefox bugs in our Bugzilla instance by using [our bug bounty form](https://bugzilla.mozilla.org/form.client.bounty). Be aware that your e-mail address will be made public. See our [Bugzilla etiquette](https://bugzilla.mozilla.org/page.cgi?id=etiquette.html) for more.
+## Reporting a vulnerability
 
-## Do you have a bounty program?
+Please **do not open a public issue** for security problems.
 
-We have two:
+Email **issa@movbrowser.com** with:
+- what you found and where (a file, a page, a feature)
+- steps to reproduce it
+- the Mov version (Menu → Help → About Mov)
 
-* Firefox browsers fall under the [Firefox bug bounty program](https://www.mozilla.org/en-US/security/client-bug-bounty/) which is handled on Bugzilla.
-* The general [Mozilla Security Bug Bounty Program](https://www.mozilla.org/en-US/security/bug-bounty/) also covers other products and services and is on HackerOne.
+You'll get a reply within 7 days.
 
-## I have a question\! Who can help?
+## What belongs where
 
-Questions regarding security bugs or our bounty programs can be directed to [security@mozilla.com](mailto:security@mozilla.com). An encryption key for sending [GPG encrypted mails](https://www.mozilla.org/en-US/security/#pgpkey) is also available.
+- **Bugs in Mov's own code** (Pouli Mou, `browser/components/pouli/`, Mov's settings, branding or build scripts): report to Mov at the address above.
+- **Bugs in the underlying Firefox engine** (Gecko, SpiderMonkey, networking, the sandbox): report them to Mozilla through their [bug bounty program](https://www.mozilla.org/security/client-bug-bounty/) as well. Mov picks up Mozilla's fixes with each ESR update.
 
-## Where can I find security advisories?
+## Pouli Mou
 
-We publish [Firefox security advisories](https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/) for all released versions of Firefox Desktop. For other products including Firefox for iOS and Android please refer to the [overview](https://www.mozilla.org/en-US/security/advisories/).
+Pouli's engine (`llama-server.exe`) listens on `127.0.0.1` only and requires a random key that changes each session. Reports about anything that could let a web page or another program reach the engine, read Pouli's memory, or make Pouli act without the user's consent are especially welcome.
