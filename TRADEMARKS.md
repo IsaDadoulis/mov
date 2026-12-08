@@ -22,3 +22,15 @@ Questions: **issa@movbrowser.com**
 ---
 
 Mov is not affiliated with or endorsed by Mozilla. "Firefox" and the Firefox logos are trademarks of the Mozilla Foundation, and Mov does not use them as its own branding.
+
+## Super Mov
+
+"Super Mov", "Super Mov Browser", "Pouli Mou Super" and the gold bird logo
+(the artwork in `browser/branding/super/`) are trademarks of Mov Pouli
+(Issa Dahdouli). They identify the official paid edition of Mov Browser,
+sold only by Mov Pouli.
+
+The files in `browser/branding/super/` are published under the Mozilla
+Public License 2.0, which does not grant any trademark rights (MPL 2.0,
+section 2.3). You may not use these names or this artwork in builds you
+distribute. If you build from this repository, use your own branding.
