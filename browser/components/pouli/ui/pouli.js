@@ -1115,7 +1115,8 @@ function applyEdition() {
   for (const btn of tierSelector?.querySelectorAll(".tier-btn") ?? []) {
     const tier = btn.dataset.tier;
     if (!Pouli.tiers.includes(tier)) {
-      btn.hidden = true;
+      // Removed, not hidden: .tier-btn's display rule would override [hidden].
+      btn.remove();
       continue;
     }
     const info = Pouli.tierInfo(tier);
