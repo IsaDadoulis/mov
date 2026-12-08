@@ -8,6 +8,7 @@ with Files("**"):
 EXTRA_JS_MODULES += [
     "Pouli.sys.mjs",
     "PouliDocuments.sys.mjs",
+    "PouliEdition.sys.mjs",
     "PouliGuardrails.sys.mjs",
     "PouliMemory.sys.mjs",
     "PouliNative.sys.mjs",

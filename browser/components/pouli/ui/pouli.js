@@ -21,6 +21,9 @@ const { PouliDocuments } = ChromeUtils.importESModule(
 const { PouliGuardrails } = ChromeUtils.importESModule(
   "resource:///modules/PouliGuardrails.sys.mjs"
 );
+const { PouliEdition, tierConfig, modelConfig } = ChromeUtils.importESModule(
+  "resource:///modules/PouliEdition.sys.mjs"
+);
 const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
   "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
 );
@@ -502,9 +505,7 @@ const SLOW_TIERS = new Set(["deep", "extended"]);
 
 function waitingText(tier, prefix = "", question = "") {
   if (!PouliNative.isReadyFor(tier)) {
-    return tier === "extended"
-      ? `${prefix}🔬 Loading the 9B model (about 20 seconds)…`
-      : `${prefix}Loading the model…`;
+    return `${prefix}${modelConfig(tier).loadingText || "Loading the model…"}`;
   }
   if (tier === "extended") {
     return `${prefix}🔬 Writing with the 9B model…`;
@@ -1085,6 +1086,43 @@ memoryBtn?.addEventListener("click", () => {
   }
 });
 
+/** "Fast/Deep (4B)", "Extended (9B)": the modes sharing a tier's model. */
+function engineName(tier) {
+  const model = tierConfig(tier).model;
+  const modes = Pouli.tiers
+    .filter(t => tierConfig(t).model === model)
+    .map(t => Pouli.tierInfo(t).label)
+    .join("/");
+  const label = PouliEdition.models[model]?.label;
+  return label ? `${modes} (${label})` : modes;
+}
+
+/** Header logo and name, and only this edition's mode buttons. */
+function applyEdition() {
+  if (PouliEdition.id === "standard") {
+    return; // The page is written for the standard edition.
+  }
+  const logo = document.querySelector(".header .logo");
+  if (logo) {
+    logo.src = PouliEdition.logo;
+    logo.alt = PouliEdition.name;
+  }
+  const title = document.querySelector(".header h2");
+  if (title) {
+    title.textContent = PouliEdition.name;
+  }
+  document.title = PouliEdition.name;
+  for (const btn of tierSelector?.querySelectorAll(".tier-btn") ?? []) {
+    const tier = btn.dataset.tier;
+    if (!Pouli.tiers.includes(tier)) {
+      btn.hidden = true;
+      continue;
+    }
+    const info = Pouli.tierInfo(tier);
+    btn.title = `${info.label} mode: ${info.description}`;
+  }
+}
+
 // ── Tier Selector ────────────────────────────────────────────────
 function initTierSelector() {
   if (!tierSelector) return;
@@ -1109,8 +1147,8 @@ function initTierSelector() {
       // Check if another Mov instance has the other model locked
       const conflict = await PouliNative.getLockConflict(targetTier);
       if (conflict && conflict.hasConflict) {
-        const activeName = conflict.activeTier === "extended" ? "Extended (9B)" : "Fast/Deep (4B)";
-        const targetName = targetTier === "extended" ? "Extended (9B)" : "Fast/Deep (4B)";
+        const activeName = engineName(conflict.activeTier);
+        const targetName = engineName(targetTier);
         showNotice(
           `Engine is locked to ${activeName} by another Mov window. To switch to ${targetName}, please close other Mov windows.`
         );
@@ -1176,19 +1214,26 @@ function truncate(text, maxChars = 3200) {
 // ── Engine init ──────────────────────────────────────────────────
 async function initEngine() {
   updateDot("loading");
+  applyEdition();
   initTierSelector();
   refreshMemoryState();
-  addSystem("Starting Pouli Mou engine... (initializing local model)");
+  addSystem(`Starting ${PouliEdition.name} engine... (initializing local model)`);
 
   try {
     await Pouli.init();
     updateDot("ready");
     clearNotice();
-    addSystem("Pouli Mou is ready. Ask me anything!");
+    addSystem(`${PouliEdition.name} is ready. Ask me anything!`);
+    if (await PouliNative.isOtherEditionEngineRunning()) {
+      showNotice(
+        "Another Mov edition on this PC is using the AI engine, so replies may be slower. " +
+          "Closing Pouli there frees the memory (it also unloads after 3 idle minutes)."
+      );
+    }
   } catch (e) {
     updateDot("error");
     if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
-      const activeName = e.activeTier === "extended" ? "Extended (9B)" : "Fast/Deep (4B)";
+      const activeName = engineName(e.activeTier);
       showNotice(`Shared with another window running ${activeName}. Close other windows to change models.`);
     } else {
       // Show the real reason (missing model, load timeout, crash…).

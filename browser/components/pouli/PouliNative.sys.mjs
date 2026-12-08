@@ -4,6 +4,7 @@
 
 const { classes: Cc, interfaces: Ci } = Components;
 import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
+import { PouliEdition, tierConfig } from "resource:///modules/PouliEdition.sys.mjs";
 
 const lazy = {};
 XPCOMUtils.defineLazyServiceGetter(
@@ -37,38 +38,31 @@ ChromeUtils.defineESModuleGetters(lazy, {
   Subprocess: "resource://gre/modules/Subprocess.sys.mjs",
 });
 
-const PORT = 18420;
+// Each edition has its own port so two Mov editions can run side by side.
+const PORT = PouliEdition.port;
 const HOST = "127.0.0.1";
 const BASE_URL = `http://${HOST}:${PORT}`;
 const EVICTION_TIMEOUT_MS = 3 * 60 * 1000;
 
 /**
  * Context window per tier, in tokens. llama-server is started with these,
- * and every prompt is budgeted against them, so this is the one place to
- * change it. The 7B's cache at 4096 is ~230 MB (about 130 MB on the GPU
- * with -ngl 16); if a 4 GB card ever runs out of memory, lower it to 2048
- * and everything else adapts.
+ * and every prompt is budgeted against them. Set per mode in
+ * PouliEdition.sys.mjs.
  */
-export const CONTEXT_SIZE = Object.freeze({ fast: 8192, deep: 8192, extended: 8192 });
+export const CONTEXT_SIZE = Object.freeze(
+  Object.fromEntries(Object.entries(PouliEdition.tiers).map(([tier, t]) => [tier, t.contextSize]))
+);
 
 /**
- * Which model file each tier runs (Qwen 3.5, Apache 2.0). Fast and Deep
- * share the small model, so switching between them is instant; Deep thinks
- * before answering. Extended (9B) answers directly: on 4 GB GPUs it runs at
- * ~7 tokens/s, too slow for long reasoning.
+ * Which model files each model key runs, and its vision ("mmproj") file —
+ * optional; without it, no images. Newest first. See PouliEdition.sys.mjs.
  */
-const MODEL_FILES = Object.freeze({
-  // Pouli Mou models (v1 = Qwen 3.5, unmodified; Apache 2.0). Older
-  // Qwen-named files are still accepted so existing setups keep working.
-  small: ["pouli-mou-4b-v1-q4_k_m.gguf", "qwen3.5-4b-q4_k_m.gguf"],
-  large: ["pouli-mou-9b-v1-q4_k_m.gguf", "qwen3.5-9b-q4_k_m.gguf"],
-});
-
-/** Vision ("mmproj") file for each model; optional — without it, no images. */
-const VISION_FILES = Object.freeze({
-  small: ["pouli-mou-4b-v1-mmproj-f16.gguf", "mmproj-qwen3.5-4b-f16.gguf"],
-  large: ["pouli-mou-9b-v1-mmproj-f16.gguf", "mmproj-qwen3.5-9b-f16.gguf"],
-});
+const MODEL_FILES = Object.freeze(
+  Object.fromEntries(Object.entries(PouliEdition.models).map(([key, m]) => [key, m.files]))
+);
+const VISION_FILES = Object.freeze(
+  Object.fromEntries(Object.entries(PouliEdition.models).map(([key, m]) => [key, m.vision || []]))
+);
 
 /** User switch: Image understanding on/off (Pouli Memory page). */
 export const PREF_VISION = "browser.pouli.vision.enabled";
@@ -80,12 +74,12 @@ const IMAGE_MAX_TOKENS = 1024;
 export const IMAGE_TOKEN_ESTIMATE = 1100;
 
 export function modelKeyForTier(tier) {
-  return tier === "extended" ? "large" : "small";
+  return tierConfig(tier).model;
 }
 
-/** Tiers that reason before answering (Qwen 3.5 "thinking"). */
+/** Tiers that reason before answering. */
 export function tierThinks(tier) {
-  return tier === "deep";
+  return !!tierConfig(tier).thinks;
 }
 
 // Integrated GPUs share system RAM and are usually slower than a dedicated
@@ -234,7 +228,9 @@ const FIT_MARGIN_MIB = 256;
 // How long a model may take to load before we give up. Loading reads the
 // whole file from disk (5.4 GB for the 9B), which after a reboot or on a slow
 // drive can take well over a minute. A crash still fails immediately.
-const HEALTH_POLL_TIMEOUT_MS = Object.freeze({ small: 90_000, large: 180_000 });
+const HEALTH_POLL_TIMEOUT_MS = Object.freeze(
+  Object.fromEntries(Object.entries(PouliEdition.models).map(([key, m]) => [key, m.loadTimeoutMs ?? 180_000]))
+);
 
 export class PouliNativeManager {
   #process = null;
@@ -274,7 +270,7 @@ export class PouliNativeManager {
       if (envLocal) {
         const dir = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
         dir.initWithPath(envLocal);
-        dir.append("Mov");
+        dir.append(PouliEdition.sharedDirName);
         dir.append("pouli");
         if (!dir.exists()) {
           dir.create(Ci.nsIFile.DIRECTORY_TYPE, 0o755);
@@ -391,7 +387,7 @@ export class PouliNativeManager {
       if (envLocal) {
         const localAppDir = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
         localAppDir.initWithPath(envLocal);
-        localAppDir.append("Mov");
+        localAppDir.append(PouliEdition.sharedDirName);
         localAppDir.append("pouli");
         localAppDir.append("models");
         localAppDir.append(fileName);
@@ -484,7 +480,7 @@ export class PouliNativeManager {
         messages: [{ role: "user", content: `Reply with OK.\n\n${filler}` }],
         max_tokens: 1,
         stream: false,
-        chat_template_kwargs: { enable_thinking: false },
+        chat_template_kwargs: PouliEdition.chatTemplateKwargs(false),
       }),
     }).catch(() => {});
   }
@@ -676,7 +672,7 @@ export class PouliNativeManager {
           "-m", modelFile.path,
           // Vision on the GPU needs ~250 MB of working room on top of the model.
           "--fit-target", String(visionOnGpu ? FIT_MARGIN_MIB * 2 : FIT_MARGIN_MIB),
-          "-c", String(CONTEXT_SIZE[tier] ?? CONTEXT_SIZE.fast),
+          "-c", String(CONTEXT_SIZE[tier] ?? tierConfig(tier).contextSize),
           "-np", "1",
           "--jinja",
           "--port", String(PORT),
@@ -703,7 +699,7 @@ export class PouliNativeManager {
         this.#currentModelTier = targetModel;
         this.#visionLoaded = !!visionFile;
 
-        await this.#pollHealth(HEALTH_POLL_TIMEOUT_MS[targetModel] ?? HEALTH_POLL_TIMEOUT_MS.large);
+        await this.#pollHealth(HEALTH_POLL_TIMEOUT_MS[targetModel] ?? 180_000);
         this.#warmUp();
       } finally {
         this.#isStarting = false;
@@ -809,14 +805,9 @@ export class PouliNativeManager {
           temperature,
           max_tokens: maxTokens,
           stream: !!onDelta,
-          chat_template_kwargs: { enable_thinking: !!thinking },
-          // Qwen's recommended sampling. The presence penalty stops small
-          // quantized models from looping ("Wait, let me check again…")
-          // while thinking.
-          top_p: thinking ? 0.95 : 0.8,
-          top_k: 20,
-          min_p: 0,
-          presence_penalty: thinking ? 1.5 : 0.5,
+          chat_template_kwargs: PouliEdition.chatTemplateKwargs(!!thinking),
+          // Per-model sampling (PouliEdition.sys.mjs).
+          ...PouliEdition.sampling(!!thinking),
         },
         signal
       );
@@ -867,7 +858,7 @@ export class PouliNativeManager {
     onDelta = null,
     detailed = false,
   }) {
-    const contextSize = CONTEXT_SIZE[tier] ?? CONTEXT_SIZE.fast;
+    const contextSize = CONTEXT_SIZE[tier] ?? tierConfig(tier).contextSize;
     // Thinking needs much more room: the reasoning counts against the reply.
     const replyTokens = Math.min(maxTokens, Math.floor(contextSize * (thinking ? 0.55 : 0.35)));
     const margin = 48;
@@ -923,6 +914,27 @@ export class PouliNativeManager {
     this.#apiKey = null;
     this.#currentModelTier = null;
     this.#visionLoaded = false;
+  }
+
+  /**
+   * Is another Mov edition's engine running on this PC? It shares the GPU, so
+   * this edition's model may run slower until it unloads (after 3 idle
+   * minutes). /health needs no key. Resolves false when there's nothing to
+   * watch or nothing answers.
+   */
+  async isOtherEditionEngineRunning() {
+    if (!PouliEdition.watchPort) {
+      return false;
+    }
+    try {
+      const res = await fetch(`http://${HOST}:${PouliEdition.watchPort}/health`, {
+        signal: AbortSignal.timeout(600),
+      });
+      // 200 = ready, 503 = still loading; both mean a model is in memory.
+      return res.status === 200 || res.status === 503;
+    } catch (_) {
+      return false;
+    }
   }
 
   /** True if the model for `tier` is already loaded, so replies start right away. */

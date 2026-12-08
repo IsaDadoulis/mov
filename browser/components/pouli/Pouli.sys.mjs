@@ -7,26 +7,17 @@
  */
 
 import { PouliNative, tierThinks } from "resource:///modules/PouliNative.sys.mjs";
+import { PouliEdition, editionTiers, defaultTier, tierConfig } from "resource:///modules/PouliEdition.sys.mjs";
 import { PouliGuardrails } from "resource:///modules/PouliGuardrails.sys.mjs";
 import { PouliMemory } from "resource:///modules/PouliMemory.sys.mjs";
 
-const TIERS = {
-  fast: {
-    label: "Fast",
-    icon: "⚡",
-    description: "Quick, direct answers (Pouli Mou 4B)",
-  },
-  deep: {
-    label: "Deep",
-    icon: "🧠",
-    description: "Thinks before answering (Pouli Mou 4B)",
-  },
-  extended: {
-    label: "Extended",
-    icon: "🔬",
-    description: "Largest model, most knowledge (Pouli Mou 9B) — slower without 8 GB+ graphics memory",
-  },
-};
+// Modes, labels and models come from the edition (PouliEdition.sys.mjs).
+const TIERS = Object.fromEntries(
+  Object.entries(PouliEdition.tiers).map(([tier, t]) => [
+    tier,
+    { label: t.label, icon: t.icon, description: t.description },
+  ])
+);
 
 const CORE_GUARDRAILS = [
   "Non-Negotiable Boundaries:",
@@ -36,15 +27,14 @@ const CORE_GUARDRAILS = [
   "- If asked about prohibited topics, refuse neutrally and concisely in 1-2 sentences without lecturing.",
 ].join("\n");
 
-// How much of the context window user memory may use, per tier.
-const MEMORY_BUDGET_CHARS = {
-  fast: 1200,
-  deep: 1200,
-  extended: 1200,
-};
-
-// Reply budgets. Thinking tiers need room for the reasoning *and* the answer.
-const REPLY_TOKENS = { fast: 768, deep: 3072, extended: 1024 };
+// How much of the context window user memory may use, and reply budgets
+// (thinking tiers need room for the reasoning *and* the answer), per tier.
+const MEMORY_BUDGET_CHARS = Object.fromEntries(
+  Object.entries(PouliEdition.tiers).map(([tier, t]) => [tier, t.memoryChars])
+);
+const REPLY_TOKENS = Object.fromEntries(
+  Object.entries(PouliEdition.tiers).map(([tier, t]) => [tier, t.replyTokens])
+);
 
 /**
  * Today's date and what the model can't know. Without this, the model
@@ -59,7 +49,7 @@ function dateContext() {
     day: "numeric",
   });
   return (
-    `Today's date is ${today}. Your training data ends around early 2025, so you do not know ` +
+    `Today's date is ${today}. Your training data ends around ${PouliEdition.knowledgeCutoff}, so you do not know ` +
     "what happened after that. For anything that may have changed since (results, releases, " +
     "prices, people's roles, current events), say your information may be out of date instead " +
     "of describing it as current."
@@ -108,19 +98,19 @@ const RAN_OUT_OF_ROOM =
 
 const SYSTEM_PROMPTS = {
   fast: [
-    "You are Pouli Mou, the built-in AI assistant for Mov Browser.",
+    `You are ${PouliEdition.name}, the built-in AI assistant for Mov Browser.`,
     "Provide concise, direct, and factual answers for technical, scientific, web, and reference topics.",
     CORE_GUARDRAILS,
   ].join("\n\n"),
 
   deep: [
-    "You are Pouli Mou operating in Deep Reasoning Mode.",
+    `You are ${PouliEdition.name} operating in Deep Reasoning Mode.`,
     "Focus on structured technical reasoning, software development, data analysis, and mathematics.",
     CORE_GUARDRAILS,
   ].join("\n\n"),
 
   extended: [
-    "You are Pouli Mou operating in Extended Mode powered by a local native engine.",
+    `You are ${PouliEdition.name} operating in Extended Mode powered by a local native engine.`,
     "Assist with advanced software engineering, code generation, logic problems, and objective STEM subjects.",
     CORE_GUARDRAILS,
   ].join("\n\n"),
@@ -140,11 +130,26 @@ export const Pouli = {
   get status() { return this._status; },
   get error() { return this._error; },
   get currentTier() {
-    return Services.prefs.getStringPref("browser.pouli.mode", "fast");
+    // A mode saved by another edition (e.g. Extended) falls back to the first one.
+    const saved = Services.prefs.getStringPref("browser.pouli.mode", defaultTier());
+    return TIERS[saved] ? saved : defaultTier();
+  },
+
+  /** Modes this edition offers, in button order. */
+  get tiers() {
+    return editionTiers();
+  },
+
+  /** The edition's display name ("Pouli Mou", …) and sidebar logo. */
+  get editionName() {
+    return PouliEdition.name;
+  },
+  get editionLogo() {
+    return PouliEdition.logo;
   },
 
   tierInfo(tier) {
-    return TIERS[tier] || TIERS.fast;
+    return TIERS[tier] || TIERS[defaultTier()];
   },
 
   checkGuardrails(promptText, hasPageContext = false) {
@@ -152,11 +157,11 @@ export const Pouli = {
   },
 
   async setTier(newTier, win = null) {
-    if (!["fast", "deep", "extended"].includes(newTier)) {
+    if (!TIERS[newTier]) {
       throw new Error(`[Pouli] Invalid tier: ${newTier}`);
     }
 
-    if (newTier === "extended") {
+    if (tierConfig(newTier).needsConsent) {
       const consentGiven = Services.prefs.getBoolPref("browser.pouli.extended.consentGiven", false);
       if (!consentGiven) {
         const confirmed = await this.promptExtendedConsent(win);
