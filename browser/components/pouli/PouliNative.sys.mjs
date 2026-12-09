@@ -336,6 +336,18 @@ export class PouliNativeManager {
   }
 
   #resolveLlamaServerExe() {
+    // An edition may ship its own engine build in <edition folder>/bin
+    // (e.g. a newer llama.cpp for a newer model), leaving Mov's untouched.
+    if (PouliEdition.ownEngine && PouliEdition.folderPath) {
+      try {
+        const own = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+        own.initWithPath(PouliEdition.folderPath);
+        own.append("bin");
+        own.append("llama-server.exe");
+        if (own.exists()) return own;
+      } catch (_) {}
+    }
+
     try {
       const directExe = lazy.dirsvc.get("GreD", Ci.nsIFile);
       directExe.append("pouli");
@@ -683,6 +695,8 @@ export class PouliNativeManager {
         if (device) {
           args.push("--device", device);
         }
+        // Edition-specific engine options (none for the standard edition).
+        args.push(...(PouliEdition.serverArgs?.(tier) ?? []));
         if (visionFile) {
           args.push("--mmproj", visionFile.path, "--image-max-tokens", String(IMAGE_MAX_TOKENS));
           if (!visionOnGpu) {
@@ -833,6 +847,30 @@ export class PouliNativeManager {
         }
       }
       return splitReasoning(state.content, state.reasoning, state.finishReason);
+    } finally {
+      this.#resetIdleTimer();
+    }
+  }
+
+  /**
+   * One non-streaming request with caller-supplied fields (e.g. tools), using
+   * the edition's sampling and thinking settings unless the body overrides
+   * them. Returns llama-server's JSON reply as is.
+   */
+  async completeRaw(body, { tier = "fast", signal = null } = {}) {
+    await this.ensureRunning(tier);
+    try {
+      const response = await this.#post(
+        {
+          chat_template_kwargs: PouliEdition.chatTemplateKwargs(false),
+          ...PouliEdition.sampling(false),
+          ...body,
+          messages: normalizeMessages(body.messages),
+          stream: false,
+        },
+        signal
+      );
+      return await response.json();
     } finally {
       this.#resetIdleTimer();
     }

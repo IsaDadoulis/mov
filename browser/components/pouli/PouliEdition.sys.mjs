@@ -161,7 +161,8 @@ function loadEdition() {
       }
     }
     console.log(`[Pouli] Edition: ${edition.name || edition.id}`);
-    return Object.freeze({ ...STANDARD, ...edition });
+    // folderPath: where the edition's own files live (engine, extra modules).
+    return Object.freeze({ ...STANDARD, ...edition, folderPath: dir.path });
   } catch (err) {
     console.error("[Pouli] Couldn't load the edition in", dir.path, "- using the standard edition:", err);
     return STANDARD;

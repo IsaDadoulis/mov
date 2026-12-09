@@ -1112,6 +1112,10 @@ function applyEdition() {
     title.textContent = PouliEdition.name;
   }
   document.title = PouliEdition.name;
+  if (tierSelector && Pouli.tiers.length <= 1) {
+    // One mode: nothing to choose.
+    tierSelector.style.display = "none";
+  }
   for (const btn of tierSelector?.querySelectorAll(".tier-btn") ?? []) {
     const tier = btn.dataset.tier;
     if (!Pouli.tiers.includes(tier)) {
@@ -1467,5 +1471,39 @@ clearBtn.addEventListener("click", () => {
   inputEl.focus();
 });
 
+// ── Edition extras ───────────────────────────────────────────────
+// An edition may add its own controls to this panel (Super Mov: voice).
+// It gets a small, stable set of the panel's helpers.
+function attachEditionUI() {
+  if (typeof PouliEdition.attachUI !== "function") {
+    return;
+  }
+  try {
+    PouliEdition.attachUI({
+      window,
+      document,
+      inputArea: document.querySelector(".input-area"),
+      quickActions: document.querySelector(".quick-actions"),
+      addMessage,
+      addSystem,
+      showNotice,
+      clearNotice,
+      showToast,
+      formatMarkdown,
+      addMetrics,
+      updateDot,
+      setBusy,
+      isBusy: () => busy,
+      pushHistory: (role, content) => history.push({ role, content }),
+      getActiveTabText,
+      summarizeTab: () => sumBtn.click(),
+      hostWindow,
+    });
+  } catch (err) {
+    console.error("[Pouli] Edition UI failed to attach:", err);
+  }
+}
+
 // ── Start ────────────────────────────────────────────────────────
+attachEditionUI();
 initEngine();
