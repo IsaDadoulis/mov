@@ -25,7 +25,7 @@ Mov is not affiliated with or endorsed by Mozilla. "Firefox" and the Firefox log
 
 ## Super Mov
 
-"Super Mov", "Super Mov Browser", "Pouli Mou Super" and the gold bird logo
+"Super Mov", "Super Mov Browser", "Super Pouli Mou", "Pouli Mou Super" and the gold bird logo
 (the artwork in `browser/branding/super/`) are trademarks of Mov Pouli
 (Issa Dahdouli). They identify the official paid edition of Mov Browser,
 sold only by Mov Pouli.
