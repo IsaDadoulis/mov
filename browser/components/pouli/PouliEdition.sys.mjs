@@ -22,6 +22,8 @@ const { classes: Cc, interfaces: Ci } = Components;
 const STANDARD = {
   id: "standard",
   name: "Pouli Mou",
+  // The browser's name, as the assistant refers to it.
+  browserName: "Mov",
   // The engine listens on 127.0.0.1 only. Editions that may run side by side
   // need different ports.
   port: 18420,
@@ -33,6 +35,13 @@ const STANDARD = {
   knowledgeCutoff: "early 2025",
   // Another edition's engine to look out for (it shares the GPU). Null: none.
   watchPort: null,
+
+  // Speech-to-text (whisper.cpp server). Model files newest first, looked up
+  // in the shared models folder and next to the browser.
+  voice: {
+    port: 18430,
+    modelFiles: ["pouli-voice-v1-q5_0.bin", "ggml-large-v3-turbo-q5_0.bin"],
+  },
 
   models: {
     small: {
@@ -120,8 +129,10 @@ function findSuperFolder() {
     installed.append("components");
     installed.append(SUPER_FOLDER);
     candidates.push(installed);
-    if (gre.path.includes("obj-")) {
-      // Dev build: GreD is <src>/obj-…/dist/bin.
+    // Dev build of Super (mozconfig-super → obj-super): GreD is
+    // <src>/obj-super/dist/bin and the folder is in the source tree. Only
+    // there: the normal Mov dev build shares that source tree.
+    if (/[\\/]obj-super[\\/]/i.test(gre.path)) {
       const src = gre.parent.parent.parent;
       src.append("browser");
       src.append("components");

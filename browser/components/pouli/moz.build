@@ -7,17 +7,28 @@ with Files("**"):
 
 EXTRA_JS_MODULES += [
     "Pouli.sys.mjs",
+    "PouliAgent.sys.mjs",
     "PouliDocuments.sys.mjs",
     "PouliEdition.sys.mjs",
     "PouliGuardrails.sys.mjs",
     "PouliMemory.sys.mjs",
     "PouliNative.sys.mjs",
+    "PouliReaderChild.sys.mjs",
+    "PouliVoice.sys.mjs",
+    "PouliVoiceUI.sys.mjs",
 ]
 
 # Strictly alphabetical: '*' comes before 'l'
 FINAL_TARGET_FILES.browser.components.pouli.bin += [
     "bin/*.dll",
     "bin/llama-server.exe",
+]
+
+# Speech-to-text engine (whisper.cpp). Its own folder: its ggml DLLs are a
+# different build from llama.cpp's.
+FINAL_TARGET_FILES.browser.components.pouli.whisper += [
+    "whisper/*.dll",
+    "whisper/whisper-server.exe",
 ]
 
 JAR_MANIFESTS += ["jar.mn"]

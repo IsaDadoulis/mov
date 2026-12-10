@@ -24,6 +24,9 @@ const { PouliGuardrails } = ChromeUtils.importESModule(
 const { PouliEdition, tierConfig, modelConfig } = ChromeUtils.importESModule(
   "resource:///modules/PouliEdition.sys.mjs"
 );
+const { attachVoiceUI } = ChromeUtils.importESModule(
+  "resource:///modules/PouliVoiceUI.sys.mjs"
+);
 const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
   "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
 );
@@ -1471,36 +1474,43 @@ clearBtn.addEventListener("click", () => {
   inputEl.focus();
 });
 
-// ── Edition extras ───────────────────────────────────────────────
-// An edition may add its own controls to this panel (Super Mov: voice).
-// It gets a small, stable set of the panel's helpers.
+// ── Voice and edition extras ─────────────────────────────────────
+// The voice controls (🎤, 🔊, 🎙), then anything an edition adds. Both get
+// a small, stable set of the panel's helpers.
 function attachEditionUI() {
-  if (typeof PouliEdition.attachUI !== "function") {
-    return;
-  }
+  const api = {
+    window,
+    document,
+    inputArea: document.querySelector(".input-area"),
+    quickActions: document.querySelector(".quick-actions"),
+    addMessage,
+    addSystem,
+    showNotice,
+    clearNotice,
+    showToast,
+    formatMarkdown,
+    addMetrics,
+    updateDot,
+    setBusy,
+    isBusy: () => busy,
+    pushHistory: (role, content) => history.push({ role, content }),
+    getActiveTabText,
+    summarizeTab: () => sumBtn.click(),
+    hostWindow,
+    // The mode the user picked; voice commands use it too.
+    currentTier: () => Pouli.currentTier || "fast",
+  };
   try {
-    PouliEdition.attachUI({
-      window,
-      document,
-      inputArea: document.querySelector(".input-area"),
-      quickActions: document.querySelector(".quick-actions"),
-      addMessage,
-      addSystem,
-      showNotice,
-      clearNotice,
-      showToast,
-      formatMarkdown,
-      addMetrics,
-      updateDot,
-      setBusy,
-      isBusy: () => busy,
-      pushHistory: (role, content) => history.push({ role, content }),
-      getActiveTabText,
-      summarizeTab: () => sumBtn.click(),
-      hostWindow,
-    });
+    attachVoiceUI(api);
   } catch (err) {
-    console.error("[Pouli] Edition UI failed to attach:", err);
+    console.error("[Pouli] Voice controls failed to attach:", err);
+  }
+  if (typeof PouliEdition.attachUI === "function") {
+    try {
+      PouliEdition.attachUI(api);
+    } catch (err) {
+      console.error("[Pouli] Edition UI failed to attach:", err);
+    }
   }
 }
 
