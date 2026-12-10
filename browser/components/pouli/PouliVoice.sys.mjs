@@ -16,7 +16,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 const HOST = "127.0.0.1";
 // The speech engine unloads after this long without use (frees ~1 GB of RAM).
-const IDLE_MS = 5 * 60 * 1000;
+// 2 minutes: on 4 GB cards Whisper's 0.8 GB is better given back to the chat model soon.
+const IDLE_MS = 2 * 60 * 1000;
 const START_TIMEOUT_MS = 90_000;
 
 function localFile(path, ...parts) {

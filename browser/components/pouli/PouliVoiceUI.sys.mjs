@@ -2,21 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// Pouli panel voice commands: 🎤 talk, 🎙 spoken language, sound cues.
-// Replies stay text: speaking back (Talk mode) is part of Super Mov.
-// A chosen language is used as is. "Auto" works it out per message, and a
-// small line under the message fixes a wrong guess.
+// Pouli panel dictation: 🎤 turns speech into text in the message box, where
+// the user can check and fix it before sending. What's sent goes through the
+// same Pouli as typing, browser actions included. Speaking back (Talk mode)
+// is part of Super Mov.
+// 🎙 sets the spoken language; "Auto" works it out per recording.
 
 import { PouliVoice, startRecording, toWav16k } from "resource:///modules/PouliVoice.sys.mjs";
-import { runVoiceCommand } from "resource:///modules/PouliAgent.sys.mjs";
 
-// Short sounds for "listening", "got it", "done" and "that failed".
+// Short sounds for "listening", "got it" and "that failed".
 const PREF_SOUNDS = "browser.pouli.voice.sounds";
 // [frequency Hz, start s, length s] per note. Soft sine tones, no audio files.
 const CUES = {
   listen: [[660, 0, 0.12], [880, 0.09, 0.16]],
   heard: [[880, 0, 0.09]],
-  done: [[784, 0, 0.18], [1047, 0.11, 0.3]],
   error: [[330, 0, 0.18], [262, 0.14, 0.28]],
 };
 // Longest single recording.
@@ -25,7 +24,7 @@ const MAX_RECORD_MS = 20_000;
 const SILENCE_RMS = 0.004;
 // "auto", or the code of the language the user speaks to Pouli.
 const PREF_LANG = "browser.pouli.voice.language";
-// The language of the last voice message, kept between sessions.
+// The language of the last recording, kept between sessions.
 const PREF_LAST = "browser.pouli.voice.lastLanguage";
 const VOICE_LANGS = { en: "English", tr: "Türkçe", ar: "العربية", el: "Ελληνικά" };
 // How much more likely the language you spoke last time is. Whisper alone
@@ -33,7 +32,7 @@ const VOICE_LANGS = { en: "English", tr: "Türkçe", ar: "العربية", el: "
 // "geri dön" got ar 0.80 / tr 0.06, real Arabic "افتح موقع ويكيبيديا" got
 // ar 0.73 / tr 0.01. ×20 turns the first into Turkish and keeps the second Arabic.
 const STICKY = 20;
-// Before the first voice message, the app's own language gets a small edge.
+// Before the first recording, the app's own language gets a small edge.
 const UI_EDGE = 3;
 // Whisper's starting prompt: browser words it should expect. Round 3: with
 // the language set, this took Isa's own voice from 7/13 to 10/13 commands.
@@ -90,22 +89,6 @@ export function pickLanguage(probs, last = "", ui = "") {
   return best || last || (ui in VOICE_LANGS ? ui : "en");
 }
 
-const ACTION_TEXT = {
-  navigate: "🌐 Opening the site…",
-  web_search: "🔎 Searching…",
-  new_tab: "➕ Opening a new tab…",
-  close_tab: "✖️ Closing the tab…",
-  switch_tab: "🔀 Switching tabs…",
-  go_back: "⬅️ Going back…",
-  go_forward: "➡️ Going forward…",
-  reload: "🔄 Reloading…",
-  scroll: "↕️ Scrolling…",
-  zoom: "🔍 Zooming…",
-  summarize_page: "📝 Summarizing the page…",
-  read_aloud: "📖 Opening Reader View…",
-  read_page: "📄 Reading the page…",
-};
-
 const CSS = `
 #btn-mic {
   width: 36px;
@@ -125,6 +108,7 @@ const CSS = `
   color: #fff;
   animation: pouli-mic-pulse 1.2s ease-in-out infinite;
 }
+#btn-mic.working { animation: pouli-mic-pulse 0.8s ease-in-out infinite; }
 @keyframes pouli-mic-pulse { 50% { opacity: 0.55; } }
 .msg.user.voice::before { content: "🎤 "; }
 #voice-lang {
@@ -134,26 +118,23 @@ const CSS = `
   color: var(--pouli-text);
   font-size: 11px;
 }
-.voice-heard {
-  align-self: flex-end;
-  margin: -4px 2px 6px;
-  font-size: 10.5px;
-  color: var(--pouli-muted);
-}
-.voice-heard button {
-  border: none;
-  background: none;
-  padding: 0 3px;
-  font: inherit;
-  color: var(--pouli-accent);
-  cursor: pointer;
-}
-.voice-heard button:hover { text-decoration: underline; }
-.msg.user.misheard { opacity: 0.5; text-decoration: line-through; }
 /* Keep Send visible in a narrow panel. */
 #input { min-width: 0; }
 #btn-attach, #btn-mic { width: 32px; }
 `;
+
+/** A plain explanation for a microphone that won't start. */
+function micError(err) {
+  if (err?.name === "NotAllowedError") {
+    return "Mov isn't allowed to use the microphone. Turn it on in Windows Settings › Privacy & security › Microphone.";
+  }
+  if (err?.name === "NotFoundError") {
+    return "No microphone was found. Plug one in and try again.";
+  }
+  return `The microphone didn't start: ${err?.message || err}`;
+}
+
+const MIC_TITLE = "Dictate: click, speak, click again. The text lands in the box (Ctrl+Shift+Space)";
 
 export function attachVoiceUI(api) {
   const { window: win, document: doc } = api;
@@ -170,15 +151,16 @@ export function attachVoiceUI(api) {
   mic.type = "button";
   mic.id = "btn-mic";
   mic.textContent = "🎤";
-  mic.title = "Talk to Pouli: click, speak, click again (Ctrl+Shift+Space)";
-  mic.setAttribute("aria-label", "Talk to Pouli");
+  mic.title = MIC_TITLE;
+  mic.setAttribute("aria-label", "Dictate");
   const input = api.inputArea.querySelector("textarea");
   api.inputArea.insertBefore(mic, input);
+  const placeholder = input.placeholder;
 
   // 🎙 Spoken language. Choosing it beats guessing, especially with an accent.
   const langSel = doc.createElement("select");
   langSel.id = "voice-lang";
-  langSel.title = "The language you speak to Pouli. Auto guesses each time; choosing yours is more reliable.";
+  langSel.title = "The language you dictate in. Auto guesses each time; choosing yours is more reliable.";
   for (const [code, label] of [["auto", "Auto"], ...Object.entries(VOICE_LANGS)]) {
     const opt = doc.createElement("option");
     opt.value = code;
@@ -191,7 +173,7 @@ export function attachVoiceUI(api) {
 
   if (!PouliVoice.isInstalled()) {
     mic.disabled = true;
-    mic.title = "Voice isn't installed in this copy of Mov.";
+    mic.title = "Dictation isn't installed in this copy of Mov.";
   }
 
   let recording = null;
@@ -222,8 +204,29 @@ export function attachVoiceUI(api) {
     } catch (_) {}
   }
 
+  /** Show what the mic is doing in the box itself, not in the chat. */
+  function setState(text) {
+    input.placeholder = text || placeholder;
+  }
+
+  /** Put dictated text where the cursor is, with spaces around it as needed. */
+  function insertText(text) {
+    const value = input.value;
+    const start = input.selectionStart ?? value.length;
+    const end = input.selectionEnd ?? value.length;
+    const left = value.slice(0, start);
+    const right = value.slice(end);
+    const pre = left && !/\s$/.test(left) ? " " : "";
+    const post = right && !/^\s/.test(right) ? " " : "";
+    input.value = left + pre + text + post + right;
+    const pos = (left + pre + text).length;
+    input.focus();
+    input.setSelectionRange(pos, pos);
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+  }
+
   async function startListening() {
-    if (working || api.isBusy() || mic.disabled) {
+    if (working || recording || mic.disabled) {
       return;
     }
     cue("listen");
@@ -238,7 +241,8 @@ export function attachVoiceUI(api) {
     api.clearNotice();
     mic.classList.add("recording");
     mic.textContent = "⏹";
-    mic.title = "Stop and send";
+    mic.title = "Stop: the text goes into the box";
+    setState("🎙 Listening… click ⏹ when you're done");
     recordTimer = win.setTimeout(stopListening, MAX_RECORD_MS);
     // Load the speech model while the user talks.
     PouliVoice.ensureRunning(win).catch(() => {});
@@ -252,57 +256,47 @@ export function attachVoiceUI(api) {
     const rec = recording;
     recording = null;
     mic.classList.remove("recording");
+    mic.classList.add("working");
     mic.textContent = "🎤";
-    mic.title = "Talk to Pouli: click, speak, click again (Ctrl+Shift+Space)";
-
     working = true;
     mic.disabled = true;
-    api.setBusy(true);
-    let status = api.addMessage("ai", "🎧 Listening…");
-    const t0 = Date.now();
-    let heard = null;
-    let wav = null;
+    setState("✍️ Writing it down…");
     try {
-      wav = await toWav16k(win, await rec.stop());
+      const wav = await toWav16k(win, await rec.stop());
       console.log(`[PouliVoice] Recorded ${wav.seconds.toFixed(1)} s, loudness ${wav.rms.toFixed(4)}`);
       if (wav.seconds < 0.4 || wav.rms < SILENCE_RMS) {
-        status.textContent = "I didn't hear anything. Click 🎤 and speak a little louder.";
         cue("error");
+        api.showToast("I didn't hear anything. Click 🎤 and speak a little louder.");
         return;
       }
-      status.textContent = "🎧 Starting speech recognition…";
-      const tLoad = Date.now();
       await PouliVoice.ensureRunning(win);
-      console.log(`[PouliVoice] Speech engine ready after ${((Date.now() - tLoad) / 1000).toFixed(1)} s`);
-      status.textContent = "🎧 Understanding…";
-      heard = await hear(wav.blob);
+      const heard = await hear(wav.blob);
       if (!heard.text) {
-        status.textContent = "I didn't catch that. Click 🎤 and try again.";
         cue("error");
+        api.showToast("I didn't catch that. Click 🎤 and try again.");
         return;
       }
-      status.remove();
+      cue("heard");
+      insertText(heard.text);
     } catch (err) {
-      failed(err, status);
-      return;
+      console.error("[PouliVoice] Dictation failed:", err);
+      cue("error");
+      api.showNotice(`Dictation failed: ${err?.message || err}`);
     } finally {
-      finish();
+      working = false;
+      mic.classList.remove("working");
+      mic.disabled = !PouliVoice.isInstalled();
+      mic.title = MIC_TITLE;
+      setState("");
     }
-    cue("heard");
-    const userEl = api.addMessage("user", heard.text);
-    userEl.classList.add("voice");
-    if (heard.guessed) {
-      showHeard(userEl, wav.blob, heard.language);
-    }
-    await runCommand(heard.text, heard.language, t0);
   }
 
   const cleanHeard = text => text.replace(/^[\[(].*[\])]$/, "").trim();
 
-  /** Speech to text. Picks the language first, then transcribes in it. */
-  async function hear(blob, language = forcedLanguage()) {
+  /** Speech to text. Picks the language first (Auto), then transcribes in it. */
+  async function hear(blob) {
     const signal = win.AbortSignal.timeout(90_000);
-    const guessed = !language;
+    let language = forcedLanguage();
     if (!language) {
       const tDet = Date.now();
       const det = await PouliVoice.detectLanguage(blob, { win, signal });
@@ -319,121 +313,12 @@ export function attachVoiceUI(api) {
     const res = await PouliVoice.transcribe(blob, { win, language, prompt: WHISPER_PROMPT[language] || "", signal });
     console.log(`[PouliVoice] Heard (${language}, ${((Date.now() - tStt) / 1000).toFixed(1)} s): ${res.text}`);
     Services.prefs.setStringPref(PREF_LAST, language);
-    return { text: cleanHeard(res.text), language, guessed };
-  }
-
-  /** "🎙 Türkçe · not right? English العربية Ελληνικά" under a voice message. */
-  function showHeard(userEl, blob, language) {
-    const line = doc.createElement("div");
-    line.className = "voice-heard";
-    line.append(`🎙 ${VOICE_LANGS[language] || language} · not right?`);
-    for (const code of Object.keys(VOICE_LANGS)) {
-      if (code === language) {
-        continue;
-      }
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.textContent = VOICE_LANGS[code];
-      btn.title = `Listen again as ${VOICE_LANGS[code]}`;
-      btn.addEventListener("click", () => relisten(userEl, blob, code));
-      line.append(btn);
-    }
-    userEl.after(line);
-  }
-
-  /** The user says we got the language wrong: hear it again in theirs and redo it. */
-  async function relisten(userEl, blob, language) {
-    if (working || recording) {
-      return;
-    }
-    working = true;
-    mic.disabled = true;
-    api.setBusy(true);
-    const t0 = Date.now();
-    let status = api.addMessage("ai", `🎧 Listening again in ${VOICE_LANGS[language]}…`);
-    let heard = null;
-    try {
-      heard = await hear(blob, language);
-      status.remove();
-    } catch (err) {
-      failed(err, status);
-      return;
-    } finally {
-      finish();
-    }
-    if (!heard.text) {
-      api.addMessage("ai", "I still didn't catch that. Click 🎤 and try again.");
-      return;
-    }
-    // Keep the misheard message, crossed out, so the chat still reads in order.
-    userEl.classList.add("misheard");
-    if (userEl.nextElementSibling?.classList.contains("voice-heard")) {
-      userEl.nextElementSibling.remove();
-    }
-    const again = api.addMessage("user", heard.text);
-    again.classList.add("voice");
-    showHeard(again, blob, heard.language);
-    await runCommand(heard.text, heard.language, t0);
-  }
-
-  function failed(err, status) {
-    console.error("[PouliVoice] Voice command failed:", err);
-    cue("error");
-    status?.remove();
-    if (err?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
-      api.showNotice("Another window holds the AI engine. Close it and try again.");
-    } else {
-      api.showNotice(`Voice command failed: ${err?.message || err}`);
-    }
-  }
-
-  function finish() {
-    working = false;
-    mic.disabled = !PouliVoice.isInstalled();
-    api.setBusy(false);
-  }
-
-  /** Run what was said and show the reply. */
-  async function runCommand(text, language, t0) {
-    working = true;
-    mic.disabled = true;
-    api.setBusy(true);
-    const status = api.addMessage("ai", "✨ Thinking…");
-    const tier = api.currentTier?.() || "fast";
-    let result = null;
-    try {
-      result = await runVoiceCommand(text, {
-        win: api.hostWindow(),
-        language,
-        tier,
-        onAction: name => {
-          status.textContent = ACTION_TEXT[name] || "✨ Working…";
-        },
-      });
-      const reply = result.reply || (result.actions.length ? "Done." : "Sorry, I couldn't do that.");
-      status.innerHTML = api.formatMarkdown(reply);
-      const done = result.actions.map(a => ACTION_TEXT[a.name]?.split(" ")[0]).filter(Boolean);
-      api.addMetrics(status, { inferenceTime: Date.now() - t0 }, tier, 0, done.length ? [done.join("")] : []);
-      api.pushHistory("user", text);
-      api.pushHistory("assistant", reply);
-      api.updateDot("ready");
-    } catch (err) {
-      failed(err, status);
-      return;
-    } finally {
-      finish();
-    }
-
-    cue("done");
-    // Panel actions run after the command, once the panel isn't busy.
-    if (result?.deferred.includes("summarize_page")) {
-      api.summarizeTab();
-    }
+    return { text: cleanHeard(res.text), language };
   }
 
   mic.addEventListener("click", () => (recording ? stopListening() : startListening()));
 
-  // Ctrl+Shift+Space: start / stop talking while the panel has focus.
+  // Ctrl+Shift+Space: start / stop dictating while the panel has focus.
   doc.addEventListener("keydown", e => {
     if (e.ctrlKey && e.shiftKey && e.code === "Space") {
       e.preventDefault();

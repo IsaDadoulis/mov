@@ -23,10 +23,13 @@ export const TOOLS = [
   fn(
     "web_search",
     "Search for something. If the user names a website to search on (Wikipedia, YouTube, Amazon, Trendyol…), " +
-      "put it in `site`: the search then happens on that website. Don't open the website first.",
+      "put it in `site`: the search then happens on that website. Don't open the website first. " +
+      "If no website is named, leave `site` empty: the search then happens on the site the user is on, " +
+      "if it has its own search (like YouTube), otherwise on the web. For a web search while on such a site " +
+      "(\"google it\", \"search the web\"), set `site` to \"web\".",
     {
       query: { type: "string", description: "What to search for." },
-      site: { type: "string", description: "Optional website to search on, e.g. wikipedia or youtube.com." },
+      site: { type: "string", description: "Optional website to search on, e.g. wikipedia or youtube.com, or \"web\"." },
       new_tab: { type: "boolean" },
     },
     ["query"]
@@ -40,13 +43,148 @@ export const TOOLS = [
   fn("scroll", "Scroll the page.", { direction: { type: "string", enum: ["up", "down", "top", "bottom"] } }, ["direction"]),
   fn("zoom", "Zoom the page in or out.", { direction: { type: "string", enum: ["in", "out", "reset"] } }, ["direction"]),
   fn("summarize_page", "Summarize the whole current page for the user (shown in the panel)."),
-  fn(
-    "read_page",
-    "Get the text of the current page, to answer a question about what is on it " +
-      "(for example: what does this article say about X, who wrote it, what's the price)."
-  ),
   fn("read_aloud", "Read the current page aloud (opens it in Reader View and starts its Listen feature)."),
 ];
+
+// What the panel shows while each action runs.
+export const ACTION_TEXT = {
+  navigate: "🌐 Opening the site…",
+  web_search: "🔎 Searching…",
+  new_tab: "➕ Opening a new tab…",
+  close_tab: "✖️ Closing the tab…",
+  switch_tab: "🔀 Switching tabs…",
+  go_back: "⬅️ Going back…",
+  go_forward: "➡️ Going forward…",
+  reload: "🔄 Reloading…",
+  scroll: "↕️ Scrolling…",
+  zoom: "🔍 Zooming…",
+  summarize_page: "📝 Summarizing the page…",
+  read_aloud: "📖 Opening Reader View…",
+};
+
+// Words that suggest a browser action, in Pouli's four languages. Only a
+// first filter: the model still decides, and if it calls no tool the message
+// goes to the normal chat. Missing a word here means the chat answers instead.
+const ACTION_WORDS = [
+  /\b(open|go to|go back|go forward|navigate|visit|search|look up|look for|find me|find|show me|play|google|close|switch to|new tab|tab|scroll|zoom|reload|refresh|summari[sz]e|read aloud|read (this|the) page)\b/i,
+  /\b[\w-]+\.(com|org|net|io|dev|app|tv|tr|gr|edu|gov|co)\b/i,
+  /(?<!\p{L})(aç(?!\p{L})|açar|açın|açabilir|bul(?!\p{L})|bulur musun|göster|oynat|çal(?!\p{L})|git(?!\p{L})|gidelim|geç(?!\p{L})|ara(?!\p{L})|arat|arar mısın|kapat|kaydır|geri(?!\p{L})|ileri(?!\p{L})|sekme|yakınlaştır|uzaklaştır|yenile|özetle|sesli oku)/iu,
+  /(افتح|اذهب|انتقل|ابحث|أغلق|اغلق|مرر|كبر|كبّر|صغر|ارجع|تبويب|حدث|لخص|اقرأ)/,
+  /(άνοιξε|πήγαινε|ψάξε|αναζήτησε|κλείσε|κύλισε|μεγέθυν|σμίκρυν|πίσω|καρτέλα|ανανέωσε|συνόψισε|σύνοψη|διάβασε)/i,
+];
+
+/** Could this be a browser action? (Cheap check before asking the model.) */
+export function looksLikeBrowserAction(text) {
+  return !isWorkRequest(text) && ACTION_WORDS.some(re => re.test(text));
+}
+
+// Coding, maths and science requests never go to the browser agent, even
+// when they contain words like "open" or "find" ("write a function to open a
+// file", "find the derivative of x²"): they go straight to the chat.
+const WORK_WORDS = [
+  /```|\n\s*\n/,
+  /\b(code|function|class|script|python|javascript|typescript|java|kotlin|rust|sql|html|css|regex|api|bug|error|compile|algorithm|variable|array|loop)\b/i,
+  /\b(derivative|integral|equation|solve|prove|calculate|compute|formula|matrix|vector|probability|theorem|physics|chemistry|molecule|reaction|explain|write|translate)\b/i,
+  /(türev|integral|denklem|çöz|hesapla|kanıtla|formül|açıkla|yaz|çevir|kod|fonksiyon)/i,
+  /(مشتق|تكامل|معادلة|احسب|اشرح|اكتب|ترجم|برمج|كود|دالة)/,
+  /(παράγωγο|ολοκλήρωμα|εξίσωση|λύσε|υπολόγισε|εξήγησε|γράψε|μετάφρασε|κώδικα|συνάρτηση)/i,
+  /c\+\+|c#|\.(py|js|ts|cpp|cs|java)\b/i,
+  /[=∫∑√π^]|\d\s*[-+*/]\s*\d/,
+  // Questions ("how do I open a file…", "what is…") are for the chat.
+  /^\s*(how|why|what|when|who|which|where|is|are|does|do)\b/i,
+  /^\s*(nasıl|neden|niçin|ne zaman|kim|hangi|nedir)/i,
+];
+
+/** A coding, maths or science request (or simply long): never a browser action. */
+function isWorkRequest(text, { questions = true } = {}) {
+  const t = String(text || "");
+  const words = questions ? WORK_WORDS : WORK_WORDS.slice(0, -2);
+  return t.length > 220 || words.some(re => re.test(t));
+}
+
+const PAGE_WORDS = [
+  /\b(this|the current|current) (page|article|site|website|tab|video|post|thread|product)\b/i,
+  /\bbu (sayfa|makale|site|sekme|video|ürün)/i,
+  /(هذه الصفحة|هذا المقال|هذا الموقع|هذا الفيديو|هذا المنتج)/,
+  /(αυτή τη σελίδα|αυτό το άρθρο|αυτή την καρτέλα|αυτό το βίντεο|αυτό το προϊόν)/i,
+];
+
+/** Is this a question about the page the user is looking at? */
+export function asksAboutPage(text) {
+  return PAGE_WORDS.some(re => re.test(text));
+}
+
+// "Who is X?" / "X kimdir?" / "من هو X؟" / "Ποιος είναι ο X;" → "X".
+// Small models invent facts about people and things they barely know, so for
+// these Pouli first reads the Wikipedia summary and answers from it.
+const FACT_QUESTIONS = [
+  /^\s*(?:who|what)\s+(?:is|was|are|were)\s+(?:the\s+)?(.+?)\s*\??\s*$/i,
+  /^\s*tell me (?:about|who)\s+(.+?)\s*[.?!]?\s*$/i,
+  /^\s*(.+?)\s+(?:kimdir|kim|nedir|ne demek|hakkında bilgi ver)\s*[.?!]?\s*$/i,
+  /^\s*(?:من|ما)\s+(?:هو|هي|هم|كان|كانت)\s+(.+?)\s*[؟?]?\s*$/,
+  /^\s*(?:ποιος|ποια|ποιο|τι)\s+(?:είναι|ήταν)\s+(?:ο|η|το|οι|τα)?\s*(.+?)\s*[;?;]?\s*$/i,
+];
+
+/** The name a "who/what is …" question is about, or "" for other messages. */
+export function factSubject(text) {
+  const t = String(text || "").trim();
+  if (t.length > 120 || isWorkRequest(t, { questions: false })) {
+    return "";
+  }
+  for (const re of FACT_QUESTIONS) {
+    const m = t.match(re);
+    if (m?.[1]) {
+      const subject = m[1].replace(/['’]s$/, "").trim();
+      // A name or a thing, not "what is the weather like today".
+      if (subject.split(/\s+/).length <= 6 && !/\b(today|now|weather|time|your|you|my|this|that)\b/i.test(subject)) {
+        return subject;
+      }
+    }
+  }
+  return "";
+}
+
+const fetchJson = async (url, ms = 3000) => {
+  const timeout = new Promise((_, reject) => lazySetTimeout(() => reject(new Error("timeout")), ms));
+  const res = await Promise.race([fetch(url, { headers: { Accept: "application/json" } }), timeout]);
+  return res.ok ? res.json() : null;
+};
+
+/**
+ * The Wikipedia summary for `subject` in `lang` (falls back to English).
+ * Returns { title, extract, url, lang } or null. Sends only the name to Wikipedia.
+ */
+export async function lookupWikipedia(subject, lang = "en") {
+  if (Services.io.offline) {
+    return null;
+  }
+  for (const l of [...new Set([pickLang(lang), "en"])]) {
+    try {
+      const found = await fetchJson(
+        `https://${l}.wikipedia.org/w/rest.php/v1/search/page?q=${enc(subject)}&limit=1`
+      );
+      const page = found?.pages?.[0];
+      if (!page?.key) {
+        continue;
+      }
+      const sum = await fetchJson(`https://${l}.wikipedia.org/api/rest_v1/page/summary/${enc(page.key)}`);
+      const extract = String(sum?.extract || "").trim();
+      if (extract && sum.type !== "disambiguation") {
+        return {
+          title: sum.title || page.title,
+          extract: extract.slice(0, 2500),
+          url: sum.content_urls?.desktop?.page || `https://${l}.wikipedia.org/wiki/${enc(page.key)}`,
+          lang: l,
+        };
+      }
+    } catch (err) {
+      // No connection: don't wait again for the English fallback.
+      console.warn(`[PouliAgent] Wikipedia lookup (${l}) failed:`, err?.message || err);
+      return null;
+    }
+  }
+  return null;
+}
 
 // These need the Pouli panel itself; they run after the command finishes.
 export const DEFERRED = new Set(["summarize_page"]);
@@ -88,9 +226,9 @@ function systemPrompt(win) {
       "do them one after another. When the user only asks a question, just answer it without tools. " +
       "Do only what the user asked: don't add extra actions (such as summarizing or switching tabs) they didn't ask for. " +
       "To search on a named website (\"search Wikipedia for X\", \"find X on YouTube\"), make one web_search call with " +
-      "`site` set; never open the website and then do a normal web search. " +
-      "For questions about what is on the current page, call read_page first and answer from its text. " +
-      "After browser actions, reply with one short sentence saying what you did; answers about the page can be longer. " +
+      "`site` set; never open the website and then do a normal web search. A plain \"search for X\" searches the " +
+      "site the user is on when it has a search, so leave `site` empty for it. " +
+      "After browser actions, reply with one short sentence saying what you did. " +
       "If an action failed, say so honestly instead of saying it is done.",
     "Messages that start with [voice] come from speech recognition and may contain misheard words. " +
       "Work out what the user most likely meant, such as a misheard website name or the word 'tab' " +
@@ -130,47 +268,122 @@ function normalizeUrl(raw) {
 const { SearchService } = ChromeUtils.importESModule("moz-src:///toolkit/components/search/SearchService.sys.mjs");
 
 const enc = encodeURIComponent;
-// Websites with their own search page. Others are searched with "site:".
+// Websites with their own search page: [name or host pattern, (query, lang, host) => url].
+// `host` is set when searching the site the user is on (keeps amazon.com.tr, tr.wikipedia…).
 const SITE_SEARCH = [
-  [/wikipedia|vikipedi|ويكيبيديا|βικιπαίδεια/i, (q, lang) => `https://${lang}.wikipedia.org/w/index.php?search=${enc(q)}`],
-  [/youtube|youtu\.be|يوتيوب/i, q => `https://www.youtube.com/results?search_query=${enc(q)}`],
+  [/wikipedia|vikipedi|ويكيبيديا|βικιπαίδεια/i, (q, lang, host) =>
+    `https://${host || `${lang}.wikipedia.org`}/w/index.php?search=${enc(q)}`],
+  [/youtube|youtu\.be|يوتيوب/i, (q, lang, host) =>
+    `https://${["www.youtube.com", "m.youtube.com"].includes(host) ? host : "www.youtube.com"}/results?search_query=${enc(q)}`],
   [/trendyol/i, q => `https://www.trendyol.com/sr?q=${enc(q)}`],
   [/hepsiburada/i, q => `https://www.hepsiburada.com/ara?q=${enc(q)}`],
-  [/amazon/i, q => `https://www.amazon.com/s?k=${enc(q)}`],
-  [/ebay/i, q => `https://www.ebay.com/sch/i.html?_nkw=${enc(q)}`],
+  [/amazon/i, (q, lang, host) => `https://${host || "www.amazon.com"}/s?k=${enc(q)}`],
+  [/ebay/i, (q, lang, host) => `https://${host || "www.ebay.com"}/sch/i.html?_nkw=${enc(q)}`],
   [/github/i, q => `https://github.com/search?q=${enc(q)}`],
   [/reddit/i, q => `https://www.reddit.com/search/?q=${enc(q)}`],
   [/imdb/i, q => `https://www.imdb.com/find/?q=${enc(q)}`],
-  [/google maps|maps/i, q => `https://www.google.com/maps/search/${enc(q)}`],
+  [/google maps|^maps$|maps\.google/i, q => `https://www.google.com/maps/search/${enc(q)}`],
 ];
+const WEB = /^(web|the web|internet|google|search engine|default)$/i;
+
+/** The language a message is written in (Arabic/Greek letters, Turkish letters or words), else English. */
+export function textLanguage(text) {
+  const t = String(text || "");
+  if (/[\u0600-\u06FF]/.test(t)) {
+    return "ar";
+  }
+  if (/[\u0370-\u03FF\u1F00-\u1FFF]/.test(t)) {
+    return "el";
+  }
+  if (/[çğışöüÇĞİŞÖÜ]/.test(t) || /\b(vikipedi|ara|aç|sayfa|sekme|bul)\b/i.test(t)) {
+    return "tr";
+  }
+  return "en";
+}
+
+const pickLang = lang => (["en", "tr", "ar", "el"].includes(lang) ? lang : "en");
 
 /** A search on a named website: its own search page, else the search engine with site:. */
 async function siteSearchUrl(query, site, lang) {
+  if (WEB.test(site)) {
+    return searchUrl(query);
+  }
   for (const [re, make] of SITE_SEARCH) {
     if (re.test(site)) {
-      return make(query, ["en", "tr", "ar", "el"].includes(lang) ? lang : "en");
+      return make(query, pickLang(lang), "");
     }
   }
   const domain = site.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
   return searchUrl(domain.includes(".") ? `${query} site:${domain}` : `${query} ${site}`);
 }
 
-/** Visible text of the current page (same source as the panel's "+ page"). */
-async function pageText(gb, maxChars = 6000) {
+/**
+ * The search of the site the user is on, if it has one: our list first, then
+ * the search the page itself offers (OpenSearch, the "add search engine" kind).
+ * Returns { url, name } or null.
+ */
+async function currentSiteSearch(gb, query, lang) {
   const browser = gb.selectedBrowser;
+  let host = "";
   try {
-    const actor = browser.browsingContext.currentWindowGlobal.getActor("PageAssist");
-    const data = await actor.fetchPageData();
-    const text = String(data?.textContent || data?.content || "").replace(/\s+\n/g, "\n").trim();
-    if (!text) {
-      return "The page has no readable text.";
-    }
-    const title = data?.title || browser.contentTitle || "";
-    return `Page: ${title}\n\n` + (text.length > maxChars ? text.slice(0, maxChars) + "\n[…the rest of the page is cut]" : text);
-  } catch (err) {
-    console.error("[PouliAgent] Couldn't read the page:", err);
-    return "Couldn't read this page.";
+    host = browser.currentURI.host;
+  } catch (_) {
+    return null;
   }
+  if (!host || !/^https?:/.test(browser.currentURI.spec)) {
+    return null;
+  }
+  const bare = host.replace(/^www\./, "");
+  for (const [re, make] of SITE_SEARCH) {
+    if (re.test(bare)) {
+      return { url: make(query, pickLang(lang), host), name: bare };
+    }
+  }
+  try {
+    const { OpenSearchManager } = ChromeUtils.importESModule(
+      "moz-src:///browser/components/search/OpenSearchManager.sys.mjs"
+    );
+    for (const engine of OpenSearchManager.getEngines(browser)) {
+      const url = await openSearchUrl(engine.uri, query, bare);
+      if (url) {
+        return { url, name: engine.title || bare };
+      }
+    }
+  } catch (err) {
+    console.warn("[PouliAgent] Couldn't use the page's own search:", err);
+  }
+  return null;
+}
+
+/** Read an OpenSearch description and fill in its HTML search address. */
+async function openSearchUrl(descriptionUri, query, host) {
+  const res = await fetch(descriptionUri);
+  if (!res.ok) {
+    return null;
+  }
+  const xml = await res.text();
+  for (const tag of xml.match(/<Url\b[^>]*>/gi) || []) {
+    const attr = name => tag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i"))?.[1] ?? "";
+    if (!/text\/html/i.test(attr("type")) || /post/i.test(attr("method"))) {
+      continue;
+    }
+    let template = attr("template").replace(/&amp;/g, "&");
+    if (!template.includes("{searchTerms}")) {
+      continue;
+    }
+    template = template.replace(/\{searchTerms\}/g, enc(query)).replace(/\{[^}]*\?\}/g, "");
+    if (/\{[^}]*\}/.test(template)) {
+      continue; // a required parameter we can't fill
+    }
+    try {
+      const u = new URL(template);
+      // Only the site's own search, never somewhere else.
+      if (u.protocol === "https:" && (u.host === host || u.host.endsWith("." + host) || host.endsWith("." + u.host.replace(/^www\./, "")) || u.host.replace(/^www\./, "") === host)) {
+        return u.href;
+      }
+    } catch (_) {}
+  }
+  return null;
 }
 
 async function searchUrl(query) {
@@ -266,13 +479,23 @@ async function executeTool(win, name, args, ctx = {}) {
         return "No search words were given.";
       }
       const site = String(args.site || "").trim();
-      const url = site ? await siteSearchUrl(query, site, ctx.language) : await searchUrl(query);
+      let url;
+      let where = "";
+      if (site) {
+        url = await siteSearchUrl(query, site, ctx.language);
+        where = WEB.test(site) ? "" : site;
+      } else {
+        // No site named: search where the user is, if that site has a search.
+        const here = await currentSiteSearch(gb, query, ctx.language);
+        url = here?.url || (await searchUrl(query));
+        where = here?.name || "";
+      }
       if (args.new_tab) {
         openInNewTab(win, url);
       } else {
         win.openTrustedLinkIn(url, "current");
       }
-      return site ? `Showing ${site} results for: ${query}.` : `Showing search results for: ${query}.`;
+      return where ? `Showing ${where} results for: ${query}.` : `Showing web search results for: ${query}.`;
     }
     case "new_tab": {
       if (win.BrowserCommands?.openTab) {
@@ -329,8 +552,6 @@ async function executeTool(win, name, args, ctx = {}) {
       }
       return `Zoomed ${d === "out" ? "out" : d === "reset" ? "back to normal" : "in"}.`;
     }
-    case "read_page":
-      return pageText(gb);
     case "summarize_page":
       return "The page summary will appear in the Pouli panel.";
     case "read_aloud":
@@ -341,12 +562,15 @@ async function executeTool(win, name, args, ctx = {}) {
 }
 
 /**
- * Run one spoken command. Returns { reply, actions, deferred, blocked }.
+ * Run one browser command (typed or spoken). Returns { reply, actions, deferred, blocked }.
  * `onAction(name)` is called before each browser action (for the UI).
  */
 const SPOKEN = { en: "English", tr: "Turkish", ar: "Arabic", el: "Greek" };
 
-export async function runVoiceCommand(text, { win, signal = null, onAction = null, language = "", tier = "fast" } = {}) {
+export async function runBrowserCommand(
+  text,
+  { win, signal = null, onAction = null, language = "", tier = "fast", voice = false } = {}
+) {
   const check = PouliGuardrails.checkInput(text, false);
   if (check.blocked) {
     return { reply: check.message, actions: [], deferred: [], blocked: true };
@@ -358,9 +582,11 @@ export async function runVoiceCommand(text, { win, signal = null, onAction = nul
     // can't always tell from a misheard sentence, so say it outright.
     {
       role: "user",
-      content: SPOKEN[language]
-        ? `[voice, spoken in ${SPOKEN[language]}; reply in ${SPOKEN[language]}] ${text}`
-        : `[voice] ${text}`,
+      content: !voice
+        ? text
+        : SPOKEN[language]
+          ? `[voice, spoken in ${SPOKEN[language]}; reply in ${SPOKEN[language]}] ${text}`
+          : `[voice] ${text}`,
     },
   ];
   const actions = [];
@@ -391,7 +617,7 @@ export async function runVoiceCommand(text, { win, signal = null, onAction = nul
       onAction?.(name, args);
       let result;
       try {
-        result = await executeTool(win, name, args, { language });
+        result = await executeTool(win, name, args, { language: language || textLanguage(text) });
       } catch (err) {
         console.error(`[PouliAgent] ${name} failed:`, err);
         result = `That action failed: ${err?.message || err}`;

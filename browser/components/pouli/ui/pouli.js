@@ -27,6 +27,10 @@ const { PouliEdition, tierConfig, modelConfig } = ChromeUtils.importESModule(
 const { attachVoiceUI } = ChromeUtils.importESModule(
   "resource:///modules/PouliVoiceUI.sys.mjs"
 );
+const { runBrowserCommand, looksLikeBrowserAction, asksAboutPage, ACTION_TEXT, factSubject, lookupWikipedia, textLanguage } =
+  ChromeUtils.importESModule(
+  "resource:///modules/PouliAgent.sys.mjs"
+);
 const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
   "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
 );
@@ -1192,6 +1196,37 @@ if (btnPage) {
   });
 }
 
+// ── 🔒 Offline / 📖 Wikipedia ────────────────────────────────────
+// Free Mov: Pouli either stays fully offline, or looks up "who/what is …"
+// questions on Wikipedia first (only the name is sent). Web search is Super's.
+const PREF_LOOKUP = "browser.pouli.lookup.wikipedia";
+const lookupOn = () => Services.prefs.getBoolPref(PREF_LOOKUP, true);
+
+function initLookupToggle() {
+  const actions = document.querySelector(".quick-actions");
+  if (!actions || document.getElementById("btn-lookup")) {
+    return;
+  }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "btn-lookup";
+  btn.className = "toggle-page-btn";
+  const render = () => {
+    const on = lookupOn();
+    btn.setAttribute("aria-pressed", String(on));
+    btn.textContent = on ? "📖 Wikipedia" : "🔒 Offline";
+    btn.title = on
+      ? "Pouli checks Wikipedia for “who/what is …” questions (only the name is sent). Click to stay fully offline."
+      : "Pouli is fully offline: nothing is sent anywhere. Click to let it check Wikipedia for “who/what is …” questions.";
+  };
+  btn.addEventListener("click", () => {
+    Services.prefs.setBoolPref(PREF_LOOKUP, !lookupOn());
+    render();
+  });
+  render();
+  actions.appendChild(btn);
+}
+
 // ── Page text extraction (PageAssist) ────────────────────────────
 async function getActiveTabText() {
   const win = Services.wm.getMostRecentWindow("navigator:browser");
@@ -1290,9 +1325,18 @@ sumBtn.addEventListener("click", async () => {
 });
 
 // ── Chat ─────────────────────────────────────────────────────────
-async function sendChat() {
-  let text = inputEl.value.trim();
-  if ((!text && !attachedImages.length) || busy) return;
+function sendChat() {
+  return handleMessage(inputEl.value.trim(), { fromInput: true });
+}
+
+/**
+ * Everything the user types or says comes in here, so both work the same:
+ * browser actions ("open YouTube") go to the agent, everything else to the
+ * chat, in the selected mode. `voice`: { language, onUserMessage(el) }.
+ * Returns "action", "chat", "memory", "blocked", "error" or "ignored".
+ */
+async function handleMessage(text, { fromInput = false, voice = null } = {}) {
+  if ((!text && !attachedImages.length) || busy) return "ignored";
   if (!text) {
     text = attachedImages.length > 1 ? "Describe these images." : "Describe this image.";
   }
@@ -1301,14 +1345,20 @@ async function sendChat() {
 
   // Images need vision for the current mode; keep them attached if not ready.
   if (attachedImages.length && !checkVisionReady(Pouli.currentTier)) {
-    return;
+    return "blocked";
   }
-  inputEl.value = "";
+  if (fromInput) {
+    inputEl.value = "";
+  }
   const images = attachedImages;
   attachedImages = [];
   renderImageTray();
 
   const userMsg = addMessage("user", text);
+  if (voice) {
+    userMsg.classList.add("voice");
+    voice.onUserMessage?.(userMsg);
+  }
   showImagesInMessage(userMsg, images);
 
   // "remember that …" opens the save box instead of going to the model.
@@ -1326,10 +1376,11 @@ async function sendChat() {
         history.push({ role: "assistant", content: reply });
       },
     });
-    return;
+    return "memory";
   }
 
-  const hasPage = btnPage && btnPage.getAttribute("aria-pressed") === "true";
+  // "+ page" on, or a question about the page ("what does this article say…").
+  const hasPage = (btnPage && btnPage.getAttribute("aria-pressed") === "true") || asksAboutPage(text);
 
   const guard = Pouli.checkGuardrails
     ? Pouli.checkGuardrails(text, hasPage || !!attachedDoc)
@@ -1337,15 +1388,23 @@ async function sendChat() {
   if (guard && guard.blocked) {
     addMessage("ai", guard.message);
     inputEl.focus();
-    return;
+    return "blocked";
   }
 
   attachPin(userMsg, text, { source: "user" });
 
+  // Browser actions, typed or spoken: the agent does them in the selected mode.
+  if (!images.length && looksLikeBrowserAction(text)) {
+    const outcome = await runAction(text, voice?.language || "", !!voice);
+    if (outcome !== "none") {
+      return outcome;
+    }
+  }
+
   // With a file attached, questions are answered from the file.
   if (attachedDoc) {
     await askAboutAttachment(text, images);
-    return;
+    return "chat";
   }
 
   setBusy(true);
@@ -1381,6 +1440,27 @@ async function sendChat() {
     showToast("Tip: switch on “+ page” so Pouli can see the current tab.");
   }
 
+  // "Who is …?" questions: read the Wikipedia summary first, so the answer
+  // comes from facts instead of the model's memory. Pref to turn it off.
+  let lookup = null;
+  const subject = !hasPage && !images.length && !attachedDoc &&
+    lookupOn() ? factSubject(text) : "";
+  if (subject) {
+    const note = addSystem(`📖 Checking Wikipedia for “${subject}”…`);
+    lookup = await lookupWikipedia(subject, textLanguage(text));
+    if (lookup || !note) {
+      note?.remove?.();
+    } else {
+      note.textContent = "📖 Couldn't check Wikipedia (no connection or no article), so this answer is from Pouli's own knowledge.";
+    }
+    if (lookup) {
+      enginePrompt = `${text}\n\n<source_document title="Wikipedia: ${lookup.title}">\n${lookup.extract}\n</source_document>\n\n` +
+        "Use the Wikipedia text above to answer. Don't mention a \"source document\" or \"context\"; " +
+        "if you refer to it, say \"according to Wikipedia\". If it is about something else, answer from " +
+        "your own knowledge and say the answer may be inaccurate.";
+    }
+  }
+
   // History keeps a note of the images, not the images themselves.
   if (images.length) {
     enginePrompt += `\n\n[Attached image${images.length > 1 ? "s" : ""}: ${images.map(i => i.name).join(", ")}]`;
@@ -1388,6 +1468,7 @@ async function sendChat() {
   history.push({ role: "user", content: enginePrompt });
 
   const activeTier = Pouli.currentTier;
+  let outcome = "chat";
   const thinking = addMessage("ai", "");
   const live = createLiveReply(
     thinking,
@@ -1411,11 +1492,21 @@ async function sendChat() {
       history.pop();
     } else {
       addMetrics(thinking, res.metrics, res.tier, res.memoriesUsed);
+      if (lookup) {
+        addSourceLink(thinking, `📖 Wikipedia: ${lookup.title}`, lookup.url);
+        // Keep only the question in history. Left in, the Wikipedia text and
+        // its instruction make later answers refuse anything not "in context".
+        const asked = history.findLast(m => m.role === "user");
+        if (asked) {
+          asked.content = text;
+        }
+      }
       attachPin(thinking, res.text, { source: "ai", usedPage: hasPage });
       history.push({ role: "assistant", content: res.text });
     }
   } catch (e) {
     live.stop();
+    outcome = e?.name === "AbortError" ? "chat" : "error";
     if (e?.name === "AbortError") {
       thinking.textContent = "Stopped.";
     } else {
@@ -1432,6 +1523,75 @@ async function sendChat() {
 
   setBusy(false);
   inputEl.focus();
+  return outcome;
+}
+
+/** A small "source" button under an answer that opens the page in a new tab. */
+function addSourceLink(el, label, url) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "source-link";
+  btn.textContent = label;
+  btn.title = url;
+  btn.style.cssText =
+    "display:block;margin-top:6px;padding:0;border:none;background:none;font-size:11px;" +
+    "color:var(--pouli-accent);cursor:pointer;text-align:start;";
+  btn.addEventListener("click", () => hostWindow()?.openTrustedLinkIn(url, "tab"));
+  el.appendChild(btn);
+}
+
+/**
+ * Let the agent try the message as a browser action. Returns "action",
+ * "blocked" or "error", or "none" when the model called no tool (then the
+ * normal chat answers, with memory and the selected mode's thinking).
+ */
+async function runAction(text, language, isVoice) {
+  setBusy(true);
+  const tier = Pouli.currentTier || "fast";
+  const t0 = Date.now();
+  const status = addMessage("ai", "✨ Working…");
+  let result;
+  try {
+    result = await runBrowserCommand(text, {
+      win: hostWindow(),
+      language,
+      tier,
+      voice: isVoice,
+      onAction: name => {
+        status.textContent = ACTION_TEXT[name] || "✨ Working…";
+      },
+    });
+  } catch (e) {
+    status.remove();
+    setBusy(false);
+    updateDot("error");
+    if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
+      showNotice("Another window holds the AI engine. Close it and try again.");
+    } else {
+      showNotice(`Error: ${e?.message || "The action failed."}`);
+    }
+    return "error";
+  }
+  setBusy(false);
+  if (result.blocked) {
+    status.innerHTML = formatMarkdown(result.reply);
+    return "blocked";
+  }
+  if (!result.actions.length) {
+    status.remove();
+    return "none";
+  }
+  const reply = result.reply || "Done.";
+  status.innerHTML = formatMarkdown(reply);
+  const icons = result.actions.map(a => ACTION_TEXT[a.name]?.split(" ")[0]).filter(Boolean);
+  addMetrics(status, { inferenceTime: Date.now() - t0 }, tier, 0, icons.length ? [icons.join("")] : []);
+  history.push({ role: "user", content: text }, { role: "assistant", content: reply });
+  updateDot("ready");
+  // Panel actions run once the command is done and the panel is free.
+  if (result.deferred.includes("summarize_page")) {
+    sumBtn.click();
+  }
+  return "action";
 }
 
 sendBtn.addEventListener("click", sendChat);
@@ -1475,7 +1635,7 @@ clearBtn.addEventListener("click", () => {
 });
 
 // ── Voice and edition extras ─────────────────────────────────────
-// The voice controls (🎤, 🔊, 🎙), then anything an edition adds. Both get
+// The voice controls (🎤, 🎙), then anything an edition adds. Both get
 // a small, stable set of the panel's helpers.
 function attachEditionUI() {
   const api = {
@@ -1495,6 +1655,8 @@ function attachEditionUI() {
     isBusy: () => busy,
     pushHistory: (role, content) => history.push({ role, content }),
     getActiveTabText,
+    // Send a message as if typed (voice uses this): same chat, same actions.
+    submit: (text, opts) => handleMessage(text, opts),
     summarizeTab: () => sumBtn.click(),
     hostWindow,
     // The mode the user picked; voice commands use it too.
@@ -1515,5 +1677,6 @@ function attachEditionUI() {
 }
 
 // ── Start ────────────────────────────────────────────────────────
+initLookupToggle();
 attachEditionUI();
 initEngine();
