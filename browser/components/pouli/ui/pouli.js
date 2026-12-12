@@ -47,6 +47,13 @@ const memoryBtn    = document.getElementById("btn-memory");
 const statusDot    = document.getElementById("status-dot");
 const btnPage      = document.getElementById("btn-page");
 const tierSelector = document.getElementById("tier-selector");
+const modeWrap     = document.getElementById("mode-wrap");
+const modeChip     = document.getElementById("mode-chip");
+const moreBtn      = document.getElementById("btn-more");
+const moreMenu     = document.getElementById("more-menu");
+const emptyState   = document.getElementById("empty-state");
+
+const INPUT_PLACEHOLDER = "Ask Pouli, or tell it what to do…";
 
 const sheetEl      = document.getElementById("memory-sheet");
 const sheetText    = document.getElementById("memory-sheet-text");
@@ -697,7 +704,7 @@ function clearAttachment() {
   attachmentName.textContent = "";
   attachmentMeta.textContent = "";
   fileInput.value = "";
-  inputEl.placeholder = "Ask Pouli anything...";
+  inputEl.placeholder = INPUT_PLACEHOLDER;
 }
 
 // ── Files: attach ────────────────────────────────────────────────
@@ -728,7 +735,7 @@ function renderImageTray() {
   if (attachedImages.length && !attachedDoc) {
     inputEl.placeholder = "Ask about the image…";
   } else if (!attachedDoc) {
-    inputEl.placeholder = "Ask Pouli anything...";
+    inputEl.placeholder = INPUT_PLACEHOLDER;
   }
 }
 
@@ -1119,9 +1126,11 @@ function applyEdition() {
     title.textContent = PouliEdition.name;
   }
   document.title = PouliEdition.name;
-  if (tierSelector && Pouli.tiers.length <= 1) {
+  if (Pouli.tiers.length <= 1) {
     // One mode: nothing to choose.
-    tierSelector.style.display = "none";
+    if (modeWrap) {
+      modeWrap.hidden = true;
+    }
   }
   for (const btn of tierSelector?.querySelectorAll(".tier-btn") ?? []) {
     const tier = btn.dataset.tier;
@@ -1132,6 +1141,10 @@ function applyEdition() {
     }
     const info = Pouli.tierInfo(tier);
     btn.title = `${info.label} mode: ${info.description}`;
+    const label = btn.querySelector(".tier-label");
+    const desc = btn.querySelector(".tier-desc");
+    if (label) label.textContent = info.label;
+    if (desc) desc.textContent = info.description;
   }
 }
 
@@ -1147,6 +1160,7 @@ function initTierSelector() {
       btn.classList.toggle("active", match);
       btn.setAttribute("aria-checked", match ? "true" : "false");
     });
+    renderModeChip(tier);
   }
 
   renderTier(Pouli.currentTier || "fast");
@@ -1154,6 +1168,7 @@ function initTierSelector() {
   buttons.forEach(btn => {
     btn.addEventListener("click", async () => {
       const targetTier = btn.dataset.tier;
+      closeMenus();
       if (targetTier === Pouli.currentTier || busy) return;
 
       // Check if another Mov instance has the other model locked
@@ -1188,6 +1203,114 @@ function initTierSelector() {
   } catch (_) {}
 }
 
+// ── Mode chip, ⋯ menu ────────────────────────────────────────────
+/** The header chip shows the current mode: its icon and name. */
+function renderModeChip(tier) {
+  const btn = tierSelector?.querySelector(`.tier-btn[data-tier="${tier}"]`);
+  if (!modeChip || !btn) {
+    return;
+  }
+  const icon = btn.querySelector("svg")?.cloneNode(true);
+  const old = document.getElementById("mode-chip-icon");
+  if (icon && old) {
+    icon.id = "mode-chip-icon";
+    old.replaceWith(icon);
+  }
+  const label = btn.querySelector(".tier-label")?.textContent || tier;
+  document.getElementById("mode-chip-label").textContent = label;
+  modeChip.title = `Mode: ${label}. Click to change`;
+}
+
+const MENUS = [
+  [modeChip, tierSelector],
+  [moreBtn, moreMenu],
+];
+
+function closeMenus(except) {
+  for (const [button, menu] of MENUS) {
+    if (menu && menu !== except && !menu.hidden) {
+      menu.hidden = true;
+      button?.setAttribute("aria-expanded", "false");
+    }
+  }
+}
+
+function initMenus() {
+  for (const [button, menu] of MENUS) {
+    if (!button || !menu) {
+      continue;
+    }
+    button.addEventListener("click", e => {
+      e.stopPropagation();
+      const open = menu.hidden;
+      closeMenus(menu);
+      menu.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+      if (open) {
+        (menu.querySelector(".active, button:not(:disabled)"))?.focus();
+      }
+    });
+  }
+  // ⋯ items do their thing, then the menu closes.
+  moreMenu?.addEventListener("click", () => closeMenus());
+  document.addEventListener("click", e => {
+    if (!e.target.closest?.(".menu")) {
+      closeMenus();
+    }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      closeMenus();
+    }
+  });
+  window.addEventListener("blur", () => closeMenus());
+}
+
+// ── Empty state: greeting + suggestions until the first message ──
+function initEmptyState() {
+  if (!emptyState) {
+    return;
+  }
+  const title = document.getElementById("empty-title");
+  if (title) {
+    title.textContent = `Hi, I’m ${PouliEdition.name}`;
+  }
+  const update = () => {
+    document.body.classList.toggle("is-empty", !chatEl.querySelector(".msg.user, .msg.ai"));
+  };
+  new MutationObserver(update).observe(chatEl, { childList: true });
+  update();
+  for (const btn of emptyState.querySelectorAll(".suggestion")) {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.action === "summarize") {
+        sumBtn.click();
+        return;
+      }
+      inputEl.value = btn.dataset.fill || "";
+      autosizeInput();
+      inputEl.focus();
+      inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    });
+  }
+}
+
+/** Line icon + text, for buttons the script builds. */
+function setIconLabel(btn, paths, text) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "ic");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  btn.replaceChildren(svg, document.createTextNode(text));
+}
+
+const ICON_GLOBE = ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", "M3 12h18", "M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"];
+const ICON_LOCK = ["M7 11V8a5 5 0 0 1 10 0v3", "M6 11h12v9H6z"];
+
 // ── Page Context Button Toggle ───────────────────────────────────
 if (btnPage) {
   btnPage.addEventListener("click", () => {
@@ -1196,11 +1319,82 @@ if (btnPage) {
   });
 }
 
-// ── 🔒 Offline / 📖 Wikipedia ────────────────────────────────────
-// Free Mov: Pouli either stays fully offline, or looks up "who/what is …"
-// questions on Wikipedia first (only the name is sent). Web search is Super's.
+// ── 🔒 Offline / 🌐 Wikipedia (online) ──────────────────────────
+// Pouli is offline. This switch is the one exception in free Mov: when on,
+// "who/what is …" questions about a person, place or thing are looked up on
+// Wikipedia first (only the name is sent). Off by default. Web search is Super's.
 const PREF_LOOKUP = "browser.pouli.lookup.wikipedia";
-const lookupOn = () => Services.prefs.getBoolPref(PREF_LOOKUP, true);
+// Set once the user has seen the explanation (shown the first time it's turned on).
+const PREF_LOOKUP_EXPLAINED = "browser.pouli.lookup.explained";
+const lookupOn = () => Services.prefs.getBoolPref(PREF_LOOKUP, false);
+
+const LOOKUP_TITLE_ON =
+  "Wikipedia (online) is on.\n" +
+  "For “who is …” / “what is …” questions about a person, place or thing, Pouli reads the " +
+  "Wikipedia article first and answers from it, with a link.\n" +
+  "Only the name is sent to wikipedia.org. Click to go back to fully offline.";
+const LOOKUP_TITLE_OFF =
+  "Pouli is fully offline: nothing is sent anywhere.\n" +
+  "Click to let it check Wikipedia for questions about real people, places, history and dates, " +
+  "where offline answers can be wrong. Only the name is sent.";
+
+let lookupTipShown = false; // the "you could turn this on" tip, once per panel
+
+/** A small card in the chat with a heading, lines of text and a "Got it" button. */
+function addHintCard(title, lines, { button = "Got it", onClose = null } = {}) {
+  const card = document.createElement("div");
+  card.className = "msg system hint-card";
+  const h = document.createElement("strong");
+  h.textContent = title;
+  card.appendChild(h);
+  for (const line of lines) {
+    const p = document.createElement("p");
+    p.textContent = line;
+    card.appendChild(p);
+  }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "primary";
+  btn.textContent = button;
+  btn.addEventListener("click", () => {
+    card.remove();
+    onClose?.();
+  });
+  card.appendChild(btn);
+  chatEl.appendChild(card);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return card;
+}
+
+/** What the switch does, the first time it's turned on. */
+function explainLookup() {
+  if (Services.prefs.getBoolPref(PREF_LOOKUP_EXPLAINED, false)) {
+    return;
+  }
+  Services.prefs.setBoolPref(PREF_LOOKUP_EXPLAINED, true);
+  addHintCard("🌐 Wikipedia (online) is on", [
+    "Ask “who is …” or “what is …” about a person, place or thing, and Pouli reads the Wikipedia article first, then answers from it with a link.",
+    "Good for: real people, places, history, dates and definitions, where an offline answer can be wrong.",
+    "What's sent: only the name (for example “George Washington”) to wikipedia.org. Your chats, pages and files stay on this computer.",
+    "Not used for maths, code or questions about the page. Click the switch again to go back to fully offline.",
+  ]);
+}
+
+/**
+ * After an offline answer to a "who/what is …" question: a one-time tip that
+ * the switch exists. Never shown to someone who already knows about it.
+ */
+function maybeTipLookup(text) {
+  if (lookupTipShown || lookupOn() || Services.io.offline ||
+      Services.prefs.getBoolPref(PREF_LOOKUP_EXPLAINED, false) || !factSubject(text)) {
+    return;
+  }
+  lookupTipShown = true;
+  addHintCard("Want to double-check this?", [
+    "Pouli answered from its own knowledge, offline. Answers about real people, places and dates can be wrong.",
+    "Turn on 🌐 Wikipedia (online) below and Pouli will check questions like this on Wikipedia (only the name is sent).",
+  ], { button: "OK" });
+}
 
 function initLookupToggle() {
   const actions = document.querySelector(".quick-actions");
@@ -1214,14 +1408,15 @@ function initLookupToggle() {
   const render = () => {
     const on = lookupOn();
     btn.setAttribute("aria-pressed", String(on));
-    btn.textContent = on ? "📖 Wikipedia" : "🔒 Offline";
-    btn.title = on
-      ? "Pouli checks Wikipedia for “who/what is …” questions (only the name is sent). Click to stay fully offline."
-      : "Pouli is fully offline: nothing is sent anywhere. Click to let it check Wikipedia for “who/what is …” questions.";
+    setIconLabel(btn, on ? ICON_GLOBE : ICON_LOCK, on ? "Wikipedia (online)" : "Offline");
+    btn.title = on ? LOOKUP_TITLE_ON : LOOKUP_TITLE_OFF;
   };
   btn.addEventListener("click", () => {
     Services.prefs.setBoolPref(PREF_LOOKUP, !lookupOn());
     render();
+    if (lookupOn()) {
+      explainLookup();
+    }
   });
   render();
   actions.appendChild(btn);
@@ -1349,6 +1544,7 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
   }
   if (fromInput) {
     inputEl.value = "";
+    autosizeInput();
   }
   const images = attachedImages;
   attachedImages = [];
@@ -1446,12 +1642,12 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
   const subject = !hasPage && !images.length && !attachedDoc &&
     lookupOn() ? factSubject(text) : "";
   if (subject) {
-    const note = addSystem(`📖 Checking Wikipedia for “${subject}”…`);
+    const note = addSystem(`🌐 Checking Wikipedia for “${subject}”…`);
     lookup = await lookupWikipedia(subject, textLanguage(text));
     if (lookup || !note) {
       note?.remove?.();
     } else {
-      note.textContent = "📖 Couldn't check Wikipedia (no connection or no article), so this answer is from Pouli's own knowledge.";
+      note.textContent = "🌐 Couldn't check Wikipedia (no connection or no article), so this answer is from Pouli's own knowledge.";
     }
     if (lookup) {
       enginePrompt = `${text}\n\n<source_document title="Wikipedia: ${lookup.title}">\n${lookup.extract}\n</source_document>\n\n` +
@@ -1493,7 +1689,7 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
     } else {
       addMetrics(thinking, res.metrics, res.tier, res.memoriesUsed);
       if (lookup) {
-        addSourceLink(thinking, `📖 Wikipedia: ${lookup.title}`, lookup.url);
+        addSourceLink(thinking, `🌐 Checked Wikipedia for “${subject}” · ${lookup.title}`, lookup.url);
         // Keep only the question in history. Left in, the Wikipedia text and
         // its instruction make later answers refuse anything not "in context".
         const asked = history.findLast(m => m.role === "user");
@@ -1503,6 +1699,9 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
       }
       attachPin(thinking, res.text, { source: "ai", usedPage: hasPage });
       history.push({ role: "assistant", content: res.text });
+      if (!lookup && !hasPage && !images.length) {
+        maybeTipLookup(text);
+      }
     }
   } catch (e) {
     live.stop();
@@ -1596,6 +1795,13 @@ async function runAction(text, language, isVoice) {
 
 sendBtn.addEventListener("click", sendChat);
 
+// The message box grows with its text, up to its CSS max-height, then scrolls.
+function autosizeInput() {
+  inputEl.style.height = "auto";
+  inputEl.style.height = `${inputEl.scrollHeight}px`;
+}
+inputEl.addEventListener("input", autosizeInput);
+
 inputEl.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
@@ -1627,6 +1833,7 @@ clearBtn.addEventListener("click", () => {
   hideToast();
   setBusy(false);
   inputEl.value = "";
+  autosizeInput();
   inputEl.disabled = false;
   sendBtn.disabled = false;
   sumBtn.disabled = false;
@@ -1677,6 +1884,8 @@ function attachEditionUI() {
 }
 
 // ── Start ────────────────────────────────────────────────────────
+initMenus();
+initEmptyState();
 initLookupToggle();
 attachEditionUI();
 initEngine();

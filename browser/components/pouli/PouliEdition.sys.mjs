@@ -71,7 +71,8 @@ const STANDARD = {
       model: "small",
       thinks: false,
       contextSize: 8192,
-      replyTokens: 768,
+      // Room for a worked maths answer or a page of code (max ~35% of context).
+      replyTokens: 1536,
       memoryChars: 1200,
     },
     deep: {
@@ -91,7 +92,8 @@ const STANDARD = {
       model: "large",
       thinks: false,
       contextSize: 8192,
-      replyTokens: 1024,
+      // Step-by-step LaTeX answers ran past 1024 and were cut off mid-equation.
+      replyTokens: 2560,
       memoryChars: 1200,
       // Asks once before first use (uses more memory).
       needsConsent: true,

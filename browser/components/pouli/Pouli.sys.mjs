@@ -96,6 +96,10 @@ const RAN_OUT_OF_ROOM =
   "I spent too long thinking and ran out of room before writing an answer. " +
   "Try a more specific question, or switch to ⚡ Fast mode.";
 
+// Shown under an answer that hit the reply length limit mid-way.
+const CUT_OFF_NOTE =
+  "\n\n*…I hit my length limit here. Say **continue** and I'll pick up where I stopped.*";
+
 const SYSTEM_PROMPTS = {
   fast: [
     `You are ${PouliEdition.name}, the built-in AI assistant for Mov Browser.`,
@@ -366,7 +370,11 @@ export const Pouli = {
 
     // Thinking used up the whole budget before any answer was written.
     const ranOutOfRoom = !result.content && result.finishReason === "length";
-    const outputCheck = PouliGuardrails.verifyOutput(ranOutOfRoom ? RAN_OUT_OF_ROOM : result.content);
+    // The answer started but didn't finish: say so instead of stopping mid-sentence.
+    const cutOff = !ranOutOfRoom && result.finishReason === "length";
+    const outputCheck = PouliGuardrails.verifyOutput(
+      ranOutOfRoom ? RAN_OUT_OF_ROOM : result.content + (cutOff ? CUT_OFF_NOTE : "")
+    );
     // The reasoning can be shown on request, so it gets the same check.
     const reasoningCheck = PouliGuardrails.verifyOutput(result.reasoning || "");
 
@@ -377,6 +385,7 @@ export const Pouli = {
       tier,
       blocked: !outputCheck.safe,
       ranOutOfRoom,
+      cutOff,
       memoriesUsed,
     };
   },

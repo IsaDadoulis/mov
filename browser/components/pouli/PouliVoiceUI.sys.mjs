@@ -91,37 +91,68 @@ export function pickLanguage(probs, last = "", ui = "") {
 
 const CSS = `
 #btn-mic {
-  width: 36px;
-  height: 42px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border: 1px solid var(--pouli-border);
-  background: var(--pouli-surface);
-  font-size: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--pouli-muted);
   cursor: pointer;
 }
-#btn-mic:hover { border-color: var(--pouli-accent); }
+#btn-mic svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#btn-mic:hover { color: var(--pouli-text); background: var(--pouli-surface-hover); }
 #btn-mic:disabled { opacity: 0.4; cursor: default; }
-#btn-mic:focus-visible { outline: 2px solid var(--pouli-accent); outline-offset: 1px; }
+#btn-mic:focus-visible { outline: 2px solid var(--pouli-accent); outline-offset: -2px; }
 #btn-mic.recording {
   background: #dc2626;
-  border-color: #dc2626;
   color: #fff;
   animation: pouli-mic-pulse 1.2s ease-in-out infinite;
 }
-#btn-mic.working { animation: pouli-mic-pulse 0.8s ease-in-out infinite; }
+#btn-mic.working { color: var(--pouli-accent-text); animation: pouli-mic-pulse 0.8s ease-in-out infinite; }
 @keyframes pouli-mic-pulse { 50% { opacity: 0.55; } }
 .msg.user.voice::before { content: "🎤 "; }
 #voice-lang {
-  padding: 3px 4px;
+  height: 26px;
+  padding: 0 6px;
   border: 1px solid var(--pouli-border);
-  background: var(--pouli-surface);
+  border-radius: 0;
+  background: none;
   color: var(--pouli-text);
-  font-size: 11px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
 }
-/* Keep Send visible in a narrow panel. */
-#input { min-width: 0; }
-#btn-attach, #btn-mic { width: 32px; }
+#voice-lang:hover { border-color: var(--pouli-accent); }
 `;
+
+// Line icons for the 🎤 button (same style as the panel's other icons).
+const MIC_ICON = ["M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z", "M5 11a7 7 0 0 0 14 0M12 18v3"];
+const STOP_ICON = ["M7 7h10v10H7z"];
+
+function setIcon(button, paths) {
+  const doc = button.ownerDocument;
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  button.replaceChildren(svg);
+}
 
 /** A plain explanation for a microphone that won't start. */
 function micError(err) {
@@ -146,15 +177,16 @@ export function attachVoiceUI(api) {
   style.textContent = CSS;
   doc.head.appendChild(style);
 
-  // 🎤 next to 📎
+  // 🎤 inside the message box, just before Send
   const mic = doc.createElement("button");
   mic.type = "button";
   mic.id = "btn-mic";
-  mic.textContent = "🎤";
+  setIcon(mic, MIC_ICON);
   mic.title = MIC_TITLE;
   mic.setAttribute("aria-label", "Dictate");
   const input = api.inputArea.querySelector("textarea");
-  api.inputArea.insertBefore(mic, input);
+  const send = doc.getElementById("btn-send");
+  api.inputArea.insertBefore(mic, send?.parentNode === api.inputArea ? send : input.nextSibling);
   const placeholder = input.placeholder;
 
   // 🎙 Spoken language. Choosing it beats guessing, especially with an accent.
@@ -240,7 +272,7 @@ export function attachVoiceUI(api) {
     }
     api.clearNotice();
     mic.classList.add("recording");
-    mic.textContent = "⏹";
+    setIcon(mic, STOP_ICON);
     mic.title = "Stop: the text goes into the box";
     setState("🎙 Listening… click ⏹ when you're done");
     recordTimer = win.setTimeout(stopListening, MAX_RECORD_MS);
@@ -257,7 +289,7 @@ export function attachVoiceUI(api) {
     recording = null;
     mic.classList.remove("recording");
     mic.classList.add("working");
-    mic.textContent = "🎤";
+    setIcon(mic, MIC_ICON);
     working = true;
     mic.disabled = true;
     setState("✍️ Writing it down…");

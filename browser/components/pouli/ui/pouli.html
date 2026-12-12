@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="chrome://browser/content/pouli/katex.min.css">
   <link rel="stylesheet" href="chrome://browser/content/pouli/pouli.css">
 </head>
-<body>
+<body class="is-empty">
   <div id="drop-overlay" class="drop-overlay" hidden>
     <p>Drop a PDF or text file to ask Pouli about it</p>
   </div>
@@ -17,35 +17,71 @@
     <img src="chrome://branding/content/about-logo.svg"
          alt="Pouli Mou" class="logo" width="24" height="24">
     <h2>Pouli Mou</h2>
+
+    <!-- Mode: a chip that opens the mode menu -->
+    <div class="popover-wrap" id="mode-wrap">
+      <button type="button" id="mode-chip" class="mode-chip" aria-haspopup="true" aria-expanded="false" title="Choose a mode">
+        <svg id="mode-chip-icon" class="ic ic-fast" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg>
+        <span id="mode-chip-label">Fast</span>
+        <svg class="ic ic-small" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div id="tier-selector" class="tier-selector menu" role="radiogroup" aria-label="Mode" hidden>
+        <button type="button" class="tier-btn active" data-tier="fast" role="radio" aria-checked="true">
+          <svg class="ic ic-fast" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg>
+          <span class="tier-text"><span class="tier-label">Fast</span><span class="tier-desc">Quick answers and browser actions (4B)</span></span>
+        </button>
+        <button type="button" class="tier-btn" data-tier="deep" role="radio" aria-checked="false">
+          <svg class="ic ic-deep" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z"/></svg>
+          <span class="tier-text"><span class="tier-label">Deep</span><span class="tier-desc">Thinks before answering: maths, code (4B)</span></span>
+        </button>
+        <button type="button" class="tier-btn" data-tier="extended" role="radio" aria-checked="false">
+          <svg class="ic ic-extended" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/></svg>
+          <span class="tier-text"><span class="tier-label">Extended</span><span class="tier-desc">Most knowledge, slower on small GPUs (9B)</span></span>
+        </button>
+      </div>
+    </div>
+
+    <span class="spacer"></span>
     <span id="status-dot" title="Engine status"></span>
+
+    <!-- ⋯ : panel actions -->
+    <div class="popover-wrap">
+      <button type="button" id="btn-more" class="icon-btn" aria-label="More" aria-haspopup="true" aria-expanded="false" title="More">
+        <svg class="ic ic-dots" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+      </button>
+      <div id="more-menu" class="menu menu-right" role="menu" hidden>
+        <button type="button" id="btn-summarize" role="menuitem">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg>Summarize this page
+        </button>
+        <button type="button" id="btn-memory" role="menuitem" title="See and edit what Pouli remembers in this profile">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg>Memory
+        </button>
+        <button type="button" id="btn-clear" role="menuitem">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>Clear the chat
+        </button>
+      </div>
+    </div>
   </header>
 
-  <!-- 3-Tier Mode Selector Segmented Control -->
-  <div id="tier-selector" class="tier-selector" role="radiogroup" aria-label="Inference Tier">
-    <button type="button" class="tier-btn active" data-tier="fast" role="radio" aria-checked="true" title="Fast mode: quick, direct answers (Pouli Mou 4B)">
-      <span class="tier-icon">⚡</span>
-      <span class="tier-label">Fast</span>
-    </button>
-    <button type="button" class="tier-btn" data-tier="deep" role="radio" aria-checked="false" title="Deep mode: thinks before answering math, code and reasoning questions (Pouli Mou 4B)">
-      <span class="tier-icon">🧠</span>
-      <span class="tier-label">Deep</span>
-    </button>
-    <button type="button" class="tier-btn" data-tier="extended" role="radio" aria-checked="false" title="Extended mode: largest model, most knowledge (Pouli Mou 9B), slower without 8 GB+ graphics memory">
-      <span class="tier-icon">🔬</span>
-      <span class="tier-label">Extended</span>
-    </button>
-  </div>
-
-  <div class="quick-actions">
-    <button id="btn-summarize">Summarize tab</button>
-    <button id="btn-clear">Clear</button>
-    <button type="button" id="btn-memory" title="See and edit what Pouli remembers in this profile">Memory</button>
-    <button type="button" id="btn-page" class="toggle-page-btn" aria-pressed="false" title="Include current page in chat context">
-      + page
-    </button>
-  </div>
-
   <main id="chat"></main>
+
+  <!-- Shown until the first message -->
+  <section id="empty-state" class="empty-state" aria-label="Get started">
+    <img src="chrome://branding/content/about-logo.svg" alt="" class="empty-logo" width="52" height="52">
+    <h3 id="empty-title">Hi, I’m Pouli</h3>
+    <p>I run on your computer. Ask me anything, or tell me what to do in the browser.</p>
+    <div class="suggestions">
+      <button type="button" class="suggestion" data-action="summarize">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg>Summarize this page
+      </button>
+      <button type="button" class="suggestion" data-fill="Search YouTube for ">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>Search YouTube for…
+      </button>
+      <button type="button" class="suggestion" data-fill="Explain this code:&#10;">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"/></svg>Explain a piece of code
+      </button>
+    </div>
+  </section>
 
   <footer class="input-area-wrapper">
     <div id="toast" class="toast" role="status" aria-live="polite" hidden>
@@ -77,23 +113,37 @@
     <div id="image-tray" class="image-tray" hidden></div>
 
     <div id="attachment" class="attachment" hidden>
-      <span class="attachment-icon" aria-hidden="true">📄</span>
+      <svg class="ic attachment-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></svg>
       <span class="attachment-text">
         <span id="attachment-name" class="attachment-name"></span>
         <span id="attachment-meta" class="attachment-meta"></span>
       </span>
       <button type="button" id="attachment-summarize">Summarize</button>
-      <button type="button" id="attachment-remove" class="attachment-remove" title="Remove file" aria-label="Remove file">✕</button>
+      <button type="button" id="attachment-remove" class="attachment-remove" title="Remove file" aria-label="Remove file">
+        <svg class="ic ic-small" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <!-- Chips above the message box -->
+    <div class="quick-actions">
+      <button type="button" id="btn-page" class="toggle-page-btn" aria-pressed="false" title="Include the current page in the chat">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></svg>This page
+      </button>
     </div>
 
     <div class="input-area">
-      <button type="button" id="btn-attach" title="Attach an image, PDF or text file" aria-label="Attach an image, PDF or text file">📎</button>
+      <button type="button" id="btn-attach" class="icon-btn" title="Attach an image, PDF or text file" aria-label="Attach an image, PDF or text file">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/></svg>
+      </button>
       <input type="file" id="file-input" hidden>
-      <textarea id="input" rows="2" placeholder="Ask Pouli anything..."></textarea>
-      <button id="btn-send">Send</button>
+      <textarea id="input" rows="1" placeholder="Ask Pouli, or tell it what to do…"></textarea>
+      <button id="btn-send" aria-label="Send" title="Send (Enter)">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+      </button>
     </div>
-    <p class="disclaimer-banner">
-      Pouli Mou runs offline AI models that don't know about recent events. Outputs may be inaccurate. Verify important facts.
+    <p class="disclaimer-banner" title="Pouli Mou runs offline AI models that don't know about recent events. Outputs may be inaccurate. Verify important facts.">
+      <svg class="ic ic-small" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z"/></svg>
+      Runs on this device · answers can be wrong
     </p>
   </footer>
 

@@ -43,7 +43,6 @@ export const TOOLS = [
   fn("scroll", "Scroll the page.", { direction: { type: "string", enum: ["up", "down", "top", "bottom"] } }, ["direction"]),
   fn("zoom", "Zoom the page in or out.", { direction: { type: "string", enum: ["in", "out", "reset"] } }, ["direction"]),
   fn("summarize_page", "Summarize the whole current page for the user (shown in the panel)."),
-  fn("read_aloud", "Read the current page aloud (opens it in Reader View and starts its Listen feature)."),
 ];
 
 // What the panel shows while each action runs.
@@ -59,7 +58,6 @@ export const ACTION_TEXT = {
   scroll: "↕️ Scrolling…",
   zoom: "🔍 Zooming…",
   summarize_page: "📝 Summarizing the page…",
-  read_aloud: "📖 Opening Reader View…",
 };
 
 // Words that suggest a browser action, in Pouli's four languages. Only a
@@ -136,7 +134,14 @@ export function factSubject(text) {
     if (m?.[1]) {
       const subject = m[1].replace(/['’]s$/, "").trim();
       // A name or a thing, not "what is the weather like today".
-      if (subject.split(/\s+/).length <= 6 && !/\b(today|now|weather|time|your|you|my|this|that)\b/i.test(subject)) {
+      // Not arithmetic either: "what is 15% of 80" is a sum, not a Wikipedia page.
+      const isSum =
+        /\d/.test(subject) && /[%+\-*/×÷]|\b(of|times|plus|minus|divided|squared|cubed|power|root)\b/i.test(subject);
+      if (
+        !isSum &&
+        subject.split(/\s+/).length <= 6 &&
+        !/\b(today|now|weather|time|your|you|my|this|that)\b/i.test(subject)
+      ) {
         return subject;
       }
     }
@@ -409,53 +414,7 @@ function scrollPage(win, direction) {
 }
 
 /** Carry out one tool call. Returns a short result for the model. */
-/** Reader View pages get a small actor that can start Firefox's narration. */
-function registerReaderActor() {
-  try {
-    ChromeUtils.registerWindowActor("PouliReader", {
-      child: { esModuleURI: "resource:///modules/PouliReaderChild.sys.mjs" },
-      matches: ["about:reader*"],
-      messageManagerGroups: ["browsers"],
-    });
-  } catch (err) {
-    if (err?.name !== "NotSupportedError") {
-      console.error("[PouliAgent] Couldn't register the Reader View helper:", err);
-    }
-  }
-}
-
 const { setTimeout: lazySetTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
-const sleep = ms => new Promise(r => lazySetTimeout(r, ms));
-
-/** Open the page in Reader View and start Firefox's built-in "Listen". */
-async function readAloud(gb) {
-  registerReaderActor();
-  const browser = gb.selectedBrowser;
-  const url = browser.currentURI?.spec || "";
-  if (!url.startsWith("about:reader")) {
-    if (!/^https?:/i.test(url)) {
-      return "This page can't be read aloud.";
-    }
-    gb.ownerGlobal.openTrustedLinkIn("about:reader?url=" + encodeURIComponent(url), "current");
-  }
-  // Wait for the Reader View page, then ask it to start reading.
-  for (let i = 0; i < 40; i++) {
-    const wg = browser.browsingContext?.currentWindowGlobal;
-    if (wg?.documentURI?.spec.startsWith("about:reader")) {
-      try {
-        const state = await wg.getActor("PouliReader").sendQuery("Pouli:Narrate");
-        if (state === "reading") {
-          return "Reader View is open and reading the page aloud. Its Listen controls are at the side.";
-        }
-        break;
-      } catch (_) {
-        // The page is still loading; try again.
-      }
-    }
-    await sleep(250);
-  }
-  return "I opened Reader View. If the page shows as an article, press its Listen button (or N) to hear it.";
-}
 
 async function executeTool(win, name, args, ctx = {}) {
   const gb = win?.gBrowser;
@@ -554,8 +513,6 @@ async function executeTool(win, name, args, ctx = {}) {
     }
     case "summarize_page":
       return "The page summary will appear in the Pouli panel.";
-    case "read_aloud":
-      return readAloud(gb);
     default:
       return `Unknown action "${name}".`;
   }

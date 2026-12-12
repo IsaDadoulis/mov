@@ -1,32 +1,42 @@
-/* Pouli Mou — sidebar chat panel styles */
+/* Pouli Mou — sidebar chat panel styles ("Crisp": sharp edges, one calm surface,
+   one accent, line icons). Design: claude/mov-ui-redesign.md */
 
 :root {
-  --pouli-accent: #7c3aed;
-  --pouli-accent-light: #a78bfa;
-  --pouli-bg: #ffffff;
-  --pouli-surface: #f3f4f6;
-  --pouli-surface-hover: #e5e7eb;
-  --pouli-text: #1f2937;
-  --pouli-muted: #6b7280;
-  --pouli-border: #e5e7eb;
-  --pouli-user-bg: #7c3aed;
+  --pouli-accent: #6d28d9;
+  --pouli-accent-light: #7c3aed;
+  --pouli-accent-text: #6d28d9;
+  --pouli-accent-soft: rgba(109, 40, 217, 0.09);
+  --pouli-bg: #fbfafd;
+  --pouli-surface: #efedf4;
+  --pouli-surface-hover: #e6e3ee;
+  --pouli-text: #1f1b2e;
+  --pouli-muted: #655f75;
+  --pouli-border: #dedae8;
+  --pouli-user-bg: #6d28d9;
   --pouli-user-text: #ffffff;
-  --pouli-ai-bg: #f3f4f6;
-  --pouli-ai-text: #1f2937;
+  --pouli-ai-bg: #efedf4;
+  --pouli-ai-text: #1f1b2e;
+  --pouli-menu-bg: #ffffff;
+  --pouli-shadow: 0 12px 32px rgba(31, 27, 46, 0.14);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --pouli-bg: #1a1a2e;
-    --pouli-surface: #25253e;
-    --pouli-surface-hover: #313152;
-    --pouli-text: #e5e7eb;
-    --pouli-muted: #9ca3af;
-    --pouli-border: #374151;
+    --pouli-accent-text: #c4b5fd;
+    --pouli-accent-soft: rgba(167, 139, 250, 0.14);
+    --pouli-accent-light: #7c3aed;
+    --pouli-bg: #1e1a28;
+    --pouli-surface: #16131d;
+    --pouli-surface-hover: #2a2535;
+    --pouli-text: #ece9f3;
+    --pouli-muted: #a39db3;
+    --pouli-border: #2e2939;
     --pouli-user-bg: #6d28d9;
-    --pouli-user-text: #f3f4f6;
-    --pouli-ai-bg: #25253e;
-    --pouli-ai-text: #e5e7eb;
+    --pouli-user-text: #ffffff;
+    --pouli-ai-bg: #16131d;
+    --pouli-ai-text: #ece9f3;
+    --pouli-menu-bg: #241f30;
+    --pouli-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -40,7 +50,7 @@ html, body {
   height: 100%;
   width: 100%;
   overflow: hidden;
-  font: 13px/1.5 system-ui, -apple-system, sans-serif;
+  font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--pouli-bg);
   color: var(--pouli-text);
 }
@@ -50,12 +60,57 @@ body {
   flex-direction: column;
 }
 
+button {
+  font: inherit;
+  color: inherit;
+}
+
+/* Line icons (one set everywhere, no emoji in the chrome) */
+.ic {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+.ic-small { width: 12px; height: 12px; }
+.ic-dots { stroke-width: 3; }
+.ic-fast { color: #b45309; }
+.ic-deep { color: #be185d; }
+.ic-extended { color: #2563eb; }
+@media (prefers-color-scheme: dark) {
+  .ic-fast { color: #fbbf24; }
+  .ic-deep { color: #f472b6; }
+  .ic-extended { color: #60a5fa; }
+}
+
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--pouli-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.icon-btn:hover { color: var(--pouli-text); background: var(--pouli-surface-hover); }
+.icon-btn:focus-visible { outline: 2px solid var(--pouli-accent); outline-offset: -2px; }
+.icon-btn:disabled { opacity: 0.4; cursor: default; }
+
 /* Header */
 .header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px 6px;
+  height: 48px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--pouli-border);
   flex-shrink: 0;
 }
 
@@ -63,113 +118,125 @@ body {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.3px;
-  flex: 1;
+  white-space: nowrap;
 }
+
+.spacer { flex: 1; }
 
 #status-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
   background: var(--pouli-muted);
   flex-shrink: 0;
 }
-#status-dot.ready   { background: #22c55e; }
+#status-dot.ready   { background: #16a34a; }
 #status-dot.loading { background: #f59e0b; animation: pulse 1s infinite; }
-#status-dot.error   { background: #ef4444; }
+#status-dot.error   { background: #dc2626; }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50%      { opacity: 0.4; }
 }
 
-/* Segmented Tier Selector */
-.tier-selector {
-  display: flex;
-  background: var(--pouli-surface);
-  border: 1px solid var(--pouli-border);
-  padding: 2px;
-  gap: 2px;
-  margin: 6px 12px 4px;
-  flex-shrink: 0;
-}
+/* Popovers: the mode menu and the ⋯ menu */
+.popover-wrap { position: relative; }
 
-.tier-btn {
-  flex: 1;
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 220px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--pouli-menu-bg);
+  border: 1px solid var(--pouli-border);
+  box-shadow: var(--pouli-shadow);
+}
+.menu[hidden] { display: none; }
+.menu-right { left: auto; right: 0; min-width: 200px; }
+
+.menu > button {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 5px 6px;
-  font-size: 11px;
-  font-weight: 500;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
   border: none;
-  background: transparent;
-  color: var(--pouli-muted);
+  background: none;
+  text-align: start;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
 }
+.menu > button:hover,
+.menu > button:focus-visible { background: var(--pouli-surface-hover); outline: none; }
+.menu > button:disabled { opacity: 0.4; cursor: default; }
 
-.tier-btn:hover {
-  background: var(--pouli-surface-hover);
-  color: var(--pouli-text);
-}
-
-.tier-btn.active {
-  background: var(--pouli-bg);
-  color: var(--pouli-text);
-  font-weight: 700;
+/* Mode chip + mode menu */
+.mode-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--pouli-border);
+  background: var(--pouli-surface);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.mode-chip:hover,
+.mode-chip[aria-expanded="true"] { border-color: var(--pouli-accent); }
+.mode-chip:focus-visible { outline: 2px solid var(--pouli-accent); outline-offset: 1px; }
+
+.tier-selector { min-width: 250px; }
+
+.tier-btn {
+  align-items: flex-start !important;
+  padding: 9px 10px !important;
+}
+.tier-btn .ic { margin-top: 2px; }
+.tier-text { display: flex; flex-direction: column; }
+.tier-label { font-weight: 600; }
+.tier-desc { color: var(--pouli-muted); font-size: 11.5px; line-height: 1.4; }
+.tier-btn.active {
+  background: var(--pouli-accent-soft) !important;
+  box-shadow: inset 2px 0 0 var(--pouli-accent);
 }
 
-/* Quick actions */
+/* Chips above the message box (+ "This page", 📖 Wikipedia, 🎙 language) */
 .quick-actions {
   display: flex;
   gap: 6px;
-  padding: 6px 12px 8px;
-  border-bottom: 1px solid var(--pouli-border);
+  padding: 10px 12px 0;
   flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
 }
 
-.quick-actions button {
-  padding: 4px 8px;
-  border: 1px solid var(--pouli-border);
-  background: var(--pouli-surface);
-  color: var(--pouli-text);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.quick-actions button:hover {
-  border-color: var(--pouli-accent);
-  color: var(--pouli-accent);
-}
-
+.quick-actions button,
 .toggle-page-btn {
-  margin-left: auto;
-  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--pouli-border);
-  background: var(--pouli-surface);
-  color: var(--pouli-muted);
-  font-size: 11px;
+  background: none;
+  color: var(--pouli-text);
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 0.12s ease;
   user-select: none;
 }
+.quick-actions button .ic { width: 13px; height: 13px; }
+.quick-actions button:hover { border-color: var(--pouli-accent); }
 
-.toggle-page-btn:hover {
-  border-color: var(--pouli-accent);
-  color: var(--pouli-text);
-}
-
-/* Pressed / Active state */
 .toggle-page-btn[aria-pressed="true"] {
-  background: var(--pouli-accent);
-  color: #ffffff;
+  background: var(--pouli-accent-soft);
   border-color: var(--pouli-accent);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25);
-  transform: translateY(1px);
+  color: var(--pouli-accent-text);
 }
 
 /* Chat Container */
@@ -179,11 +246,50 @@ body {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 12px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
+
+/* Empty state: until the first message */
+.empty-state {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 20px 16px;
+  text-align: center;
+  min-height: 0;
+  overflow: hidden;
+}
+body.is-empty #chat { flex: 0 0 auto; max-height: 40%; }
+body.is-empty .empty-state { display: flex; flex: 1; }
+.empty-state h3 { font-size: 18px; font-weight: 700; }
+.empty-state p { color: var(--pouli-muted); max-width: 290px; line-height: 1.5; }
+.suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 340px;
+  margin-top: 8px;
+}
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid var(--pouli-border);
+  background: var(--pouli-bg);
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+.suggestion .ic { color: var(--pouli-accent-text); }
+.suggestion:hover { border-color: var(--pouli-accent); background: var(--pouli-accent-soft); }
 
 /* Messages */
 .msg {
@@ -206,6 +312,7 @@ body {
   align-self: flex-start;
   width: 95%;
   background: var(--pouli-ai-bg);
+  border: 1px solid var(--pouli-border);
   color: var(--pouli-ai-text);
 }
 
@@ -230,7 +337,6 @@ body {
   border: 1px solid var(--pouli-border);
   padding: 8px 10px;
   margin: 8px 0;
-  border-radius: 4px;
   overflow-x: auto;
   max-width: 100%;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -244,7 +350,6 @@ body {
   font-size: 11.5px;
   background: var(--pouli-surface-hover);
   padding: 2px 4px;
-  border-radius: 3px;
 }
 
 .msg.ai pre code {
@@ -269,8 +374,10 @@ body {
 .msg .metrics {
   display: block;
   margin-top: 8px;
-  font-size: 10px;
-  opacity: 0.6;
+  padding-top: 6px;
+  border-top: 1px solid var(--pouli-border);
+  font-size: 10.5px;
+  color: var(--pouli-muted);
 }
 
 /* Input Area Wrapper & Disclaimer */
@@ -283,46 +390,53 @@ body {
   z-index: 10;
 }
 
+/* One message box with 📎 and 🎤 inside it */
 .input-area {
   display: flex;
-  gap: 8px;
-  padding: 8px 12px 4px;
-  background: transparent;
-  align-items: stretch;
+  gap: 4px;
+  margin: 8px 12px 0;
+  padding: 6px;
+  background: var(--pouli-surface);
+  border: 1px solid var(--pouli-border);
+  align-items: flex-end;
 }
+.input-area:focus-within { border-color: var(--pouli-accent); }
 
 .disclaimer-banner {
-  font-size: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
   line-height: 1.35;
   color: var(--pouli-muted);
-  text-align: center;
-  padding: 2px 12px 8px;
+  padding: 6px 12px 10px;
   user-select: none;
-  opacity: 0.75;
 }
 
 #input {
   flex: 1;
-  height: 42px;
+  min-width: 0;
+  /* One line tall, the same height as the 32px buttons beside it, so the
+     text and the icons line up; grows with the text (autosizeInput). */
+  height: 32px;
+  max-height: 140px;
+  overflow-y: auto;
   resize: none;
-  padding: 10px 12px;
-  border: 1px solid var(--pouli-border);
-  background: var(--pouli-surface);
+  padding: 6px 4px;
+  border: none;
+  background: none;
   color: var(--pouli-text);
   font: inherit;
   outline: none;
   line-height: 20px;
 }
-#input:focus { border-color: var(--pouli-accent); }
 
 #btn-send {
-  padding: 0 16px;
-  height: 42px;
+  width: 32px;
+  height: 32px;
   border: none;
   background: var(--pouli-accent);
   color: #fff;
-  font-size: 13px;
-  font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
   display: flex;
@@ -331,6 +445,7 @@ body {
 }
 #btn-send:hover { background: var(--pouli-accent-light); }
 #btn-send:disabled { opacity: 0.4; cursor: default; }
+#btn-send:focus-visible { outline: 2px solid var(--pouli-accent); outline-offset: 2px; }
 
 /* ── Memory: 📌 button on messages ─────────────────────────────── */
 .msg.user,
@@ -543,27 +658,8 @@ body.memory-saves-blocked .msg:hover .pin-btn {
   .pin-btn { transition: none; }
 }
 
-/* ── Files: 📎 button ──────────────────────────────────────────── */
-#btn-attach {
-  width: 36px;
-  height: 42px;
-  flex-shrink: 0;
-  border: 1px solid var(--pouli-border);
-  background: var(--pouli-surface);
-  font-size: 15px;
-  cursor: pointer;
-}
-#btn-attach:hover {
-  border-color: var(--pouli-accent);
-}
-#btn-attach:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-#btn-attach:focus-visible {
-  outline: 2px solid var(--pouli-accent);
-  outline-offset: 1px;
-}
+/* ── Files: 📎 button (inside the message box, see .icon-btn) ─── */
+#btn-attach { width: 32px; height: 32px; }
 
 /* ── Files: attached-file chip ─────────────────────────────────── */
 .attachment {
@@ -581,8 +677,9 @@ body.memory-saves-blocked .msg:hover .pin-btn {
 }
 
 .attachment-icon {
-  font-size: 16px;
-  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  color: var(--pouli-accent-text);
 }
 
 .attachment-text {
@@ -622,6 +719,9 @@ body.memory-saves-blocked .msg:hover .pin-btn {
 .attachment-remove {
   width: 24px;
   height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--pouli-muted);
@@ -791,3 +891,32 @@ details.thinking summary:hover {
 .msg.system.vision-card button.primary:hover {
   background: var(--pouli-accent-light);
 }
+/* Hint cards: what a switch does, shown once (e.g. 🌐 Wikipedia (online)) */
+.msg.system.hint-card {
+  align-self: stretch;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--pouli-accent-soft);
+  border: 1px solid var(--pouli-border);
+  border-left: 2px solid var(--pouli-accent);
+  color: var(--pouli-text);
+  font-size: 12px;
+  text-align: start;
+}
+.msg.system.hint-card strong { font-size: 12.5px; }
+.msg.system.hint-card p { color: var(--pouli-muted); line-height: 1.45; }
+.msg.system.hint-card button.primary {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 5px 12px;
+  background: var(--pouli-accent);
+  color: #fff;
+  border: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.msg.system.hint-card button.primary:hover { background: var(--pouli-accent-light); }

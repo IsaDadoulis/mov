@@ -13,7 +13,6 @@ EXTRA_JS_MODULES += [
     "PouliGuardrails.sys.mjs",
     "PouliMemory.sys.mjs",
     "PouliNative.sys.mjs",
-    "PouliReaderChild.sys.mjs",
     "PouliVoice.sys.mjs",
     "PouliVoiceUI.sys.mjs",
 ]
