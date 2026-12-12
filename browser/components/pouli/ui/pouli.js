@@ -210,8 +210,12 @@ function formatMarkdown(text) {
     .replace(/>/g, "&gt;");
 
   safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>");
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  safe = safe.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  // Bullet lines ("* item", "- item", "+ item") become "• item" first, so the
+  // bullet's asterisk isn't read as the start of italics. Bold and italics
+  // never span lines (a stray "*" used to italicise everything to the next one).
+  safe = safe.replace(/^([ \t]*)[*+-][ \t]+/gm, "$1• ");
+  safe = safe.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  safe = safe.replace(/\*(?!\s)([^*\n]+?)(?<!\s)\*/g, "<em>$1</em>");
   safe = safe.replace(/^### (.*$)/gim, "<h3>$1</h3>");
   safe = safe.replace(/^## (.*$)/gim, "<h2>$1</h2>");
   safe = safe.replace(/^# (.*$)/gim, "<h1>$1</h1>");

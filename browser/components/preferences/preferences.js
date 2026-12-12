@@ -299,7 +299,7 @@ const CONFIG_PANES = Object.freeze({
   pouli: {
     l10nId: "pane-pouli",
     iconSrc: "chrome://branding/content/about-logo.svg",
-    groupIds: ["pouliAnswers", "pouliInternet", "pouliVoice", "pouliMemory"],
+    groupIds: ["pouliAnswers", "pouliInternet", "pouliVoice", "pouliEngine", "pouliMemory"],
     module: "chrome://browser/content/pouli/pouli-settings.mjs",
     visible: () => srdSectionPrefs.all,
   },

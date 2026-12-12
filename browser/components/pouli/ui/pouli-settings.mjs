@@ -47,6 +47,35 @@ Preferences.addSetting({
   visible: () => voiceInstalled(),
 });
 Preferences.addSetting({ id: "pouliMemoryEnabled", pref: "browser.pouli.memory.enabled" });
+
+// Engine status: read from the running engine; refreshed while the page is open.
+Preferences.addSetting({
+  id: "pouliEngine",
+  setup(emitChange) {
+    const timer = setInterval(emitChange, 3000);
+    return () => clearInterval(timer);
+  },
+  getControlConfig(config) {
+    let info = { running: false, gpuName: "", gpuMiB: 0 };
+    try {
+      const { PouliNative } = ChromeUtils.importESModule("resource:///modules/PouliNative.sys.mjs");
+      info = PouliNative.engineInfo;
+    } catch (e) {}
+    const gpu = info.gpuName
+      ? `${info.gpuName} · ${Math.round(info.gpuMiB / 1024)} GB`
+      : "";
+    if (info.running) {
+      config.l10nId = gpu ? "pouli-engine-ready" : "pouli-engine-ready-cpu";
+    } else {
+      config.l10nId = "pouli-engine-idle";
+    }
+    config.l10nArgs = { gpu };
+    config.iconSrc = info.running
+      ? "chrome://global/skin/icons/check.svg"
+      : "chrome://global/skin/icons/info.svg";
+    return config;
+  },
+});
 Preferences.addSetting({
   id: "pouliMemoryPrivate",
   pref: "browser.pouli.memory.allowPrivateSaves",
@@ -118,6 +147,17 @@ SettingGroupManager.registerGroups({
         id: "pouliVoiceSounds",
         l10nId: "pouli-voice-sounds",
         control: "moz-toggle",
+      },
+    ],
+  },
+  pouliEngine: {
+    l10nId: "pouli-engine-group",
+    headingLevel: 2,
+    items: [
+      {
+        id: "pouliEngine",
+        l10nId: "pouli-engine-idle",
+        control: "moz-box-item",
       },
     ],
   },

@@ -242,6 +242,7 @@ export class PouliNativeManager {
   #currentModelTier = null;
   #gpuDevice; // undefined = not probed yet, null = let llama.cpp decide
   #gpuTotalMiB = 0;
+  #gpuName = "";
   #visionLoaded = false; // whether the running server was started with vision
 
   constructor() {
@@ -468,6 +469,7 @@ export class PouliNativeManager {
       const gpu = parseGpuChoice(out);
       this.#gpuDevice = gpu?.id ?? null;
       this.#gpuTotalMiB = gpu?.totalMiB ?? 0;
+      this.#gpuName = gpu?.name ?? "";
       console.log(
         "[PouliNative] GPU choice:",
         this.#gpuDevice ? `${this.#gpuDevice} (${this.#gpuTotalMiB} MiB)` : "llama.cpp default"
@@ -982,6 +984,19 @@ export class PouliNativeManager {
 
   get isRunning() {
     return !!(this.#process && this.#process.isRunning);
+  }
+
+  /**
+   * For Settings › Pouli Mou: is the engine loaded, which model, and on
+   * which graphics card. gpuName is "" until the engine has started once.
+   */
+  get engineInfo() {
+    return {
+      running: this.isRunning,
+      model: this.isRunning ? this.#currentModelTier || "" : "",
+      gpuName: this.#gpuName,
+      gpuMiB: this.#gpuTotalMiB,
+    };
   }
 }
 

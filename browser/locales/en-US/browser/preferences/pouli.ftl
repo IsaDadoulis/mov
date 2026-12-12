@@ -79,3 +79,19 @@ pouli-memory-private =
 
 pouli-memory-manage =
     .label = See and edit what Pouli remembers
+
+pouli-engine-group =
+    .label = Engine
+
+# $gpu (string) - graphics card name and memory, e.g. "NVIDIA GeForce RTX 3050 Laptop GPU · 4 GB"
+pouli-engine-ready =
+    .label = Ready
+    .description = Running on this computer, on { $gpu }.
+
+pouli-engine-ready-cpu =
+    .label = Ready
+    .description = Running on this computer’s processor (no supported graphics card found).
+
+pouli-engine-idle =
+    .label = Not loaded
+    .description = Pouli loads its model when you open the panel, and unloads it after a few idle minutes to free memory.
