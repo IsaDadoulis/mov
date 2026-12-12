@@ -82,6 +82,18 @@
   > moz-button {
     --button-icon-fill: var(--toolbarbutton-icon-fill);
     --button-attention-dot-color: light-dark(#53b93a, #73d25d);
+
+    /* Mov: per-tool icon colours. The colours are set in mov-crisp.css and
+       fall back to the normal icon colour (e.g. with an installed theme). */
+    &[view="viewBookmarksSidebar"] {
+      --button-icon-fill: var(--mov-rail-bookmarks, var(--toolbarbutton-icon-fill));
+    }
+    &[view="viewHistorySidebar"] {
+      --button-icon-fill: var(--mov-rail-history, var(--toolbarbutton-icon-fill));
+    }
+    &:is([view="viewTabsSidebar"], [view="viewOpenTabsSidebar"]) {
+      --button-icon-fill: var(--mov-rail-tabs, var(--toolbarbutton-icon-fill));
+    }
   }
 
   > moz-button:not(.tools-overflow) {
@@ -99,13 +111,21 @@
 
   moz-button:not([type~="ghost"]):not(:hover) {
     &::part(button) {
-      background-color: var(--toolbarbutton-background-color-active);
+      /* Mov: the open tool gets a purple tint and a marker line on the
+         window-edge side (mov-crisp.css); upstream look as the fallback. */
+      background-color: var(--mov-rail-selected-background, var(--toolbarbutton-background-color-active));
+      box-shadow: inset 2px 0 0 var(--mov-rail-marker-color, transparent);
     }
   }
 
   &.overflow-button {
     flex-shrink: 0;
   }
+}
+
+/* Mov: with the sidebar on the right, the marker goes on the right edge. */
+:host([sidebar-positionend]) .actions-list moz-button:not([type~="ghost"]):not(:hover)::part(button) {
+  box-shadow: inset -2px 0 0 var(--mov-rail-marker-color, transparent);
 }
 
 :host([sidebar-positionend]) .more-tools-button::part(button) {

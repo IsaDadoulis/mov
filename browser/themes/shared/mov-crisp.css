@@ -50,6 +50,14 @@
     --tab-selected-shadow: none;
     --tab-loading-fill: var(--mov-accent);
 
+    /* Side rail: coloured tool icons, and a purple tint + marker on the open
+       tool (used by browser/components/sidebar/sidebar-main.css). */
+    --mov-rail-bookmarks: light-dark(#2563eb, #60a5fa);
+    --mov-rail-history: light-dark(#0d9488, #2dd4bf);
+    --mov-rail-tabs: light-dark(#ea580c, #fb923c);
+    --mov-rail-selected-background: var(--mov-accent-soft);
+    --mov-rail-marker-color: var(--mov-accent);
+
     /* Sidebar rail and panels sit on the same surface. */
     --sidebar-background-color: var(--mov-surface);
     --sidebar-text-color: var(--mov-text);
@@ -113,4 +121,100 @@
       }
     }
   }
+}
+
+/* "✦ Ask Pouli" in the address bar (browser/components/pouli/ui/pouli-window.js).
+   A small purple pill; falls back to the theme's text colour with installed
+   themes, where the --mov-* colours aren't defined. */
+/* Upstream hides page actions while you type and on Mov's own pages (new tab,
+   Settings); Ask Pouli is most useful exactly then, so keep it. The id chain
+   outranks those rules in urlbar-searchbar.css without !important. */
+#urlbar #identity-box ~ #page-action-buttons > #pouli-ask-button {
+  display: flex;
+}
+
+#pouli-ask-button {
+  width: auto;
+  gap: 5px;
+  padding-inline: 8px;
+  border-radius: 0;
+  background-color: var(--mov-accent-soft, transparent);
+  color: var(--mov-accent, inherit);
+  list-style-image: url("chrome://global/skin/icons/highlights.svg");
+
+  > .urlbar-icon {
+    -moz-context-properties: fill;
+    fill: currentColor;
+  }
+
+  > #pouli-ask-label {
+    margin: 0;
+    font-size: 0.9em;
+    font-weight: 600;
+  }
+
+  @media not (forced-colors) {
+    &:not([disabled]):hover {
+      background-color: color-mix(in srgb, var(--mov-accent, currentColor) 16%, transparent);
+    }
+  }
+}
+
+/* Status bar under the page (browser/components/pouli/ui/pouli-window.js):
+   Pouli's mode, ads and trackers blocked, zoom. On the window surface, so it
+   reads as part of the frame. Gone in fullscreen, customize mode and popups. */
+#mov-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 24px;
+  padding-inline: 12px;
+  flex-shrink: 0;
+  background-color: var(--mov-surface, var(--toolbox-background-color));
+  color: var(--mov-muted, var(--toolbox-text-color));
+  font-size: 11.5px;
+
+  &[hidden],
+  :root:is([inFullscreen], [inDOMFullscreen], [customizing], [chromehidden~="toolbar"]) & {
+    display: none;
+  }
+}
+
+.mov-status-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px;
+  height: 20px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+
+  &:is(button) {
+    cursor: pointer;
+
+    &:hover {
+      background-color: var(--mov-accent-soft, color-mix(in srgb, currentColor 10%, transparent));
+      color: var(--mov-text, inherit);
+    }
+
+    &:focus-visible {
+      outline: var(--focus-outline);
+      outline-offset: -1px;
+    }
+  }
+}
+
+.mov-status-dot {
+  width: 6px;
+  height: 6px;
+  background-color: var(--mov-accent, currentColor);
+}
+
+.mov-status-spacer {
+  flex: 1;
 }

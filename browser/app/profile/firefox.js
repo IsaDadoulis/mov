@@ -2897,6 +2897,9 @@ pref("app.normandy.enabled", false);
 // Mov: disable Nimbus experiments and rollouts
 pref("messaging-system.rsexperimentloader.enabled", false);
 pref("nimbus.rollouts.enabled", false);
+// Mov: no Labs experiments either. With rollouts and studies already off, this
+// keeps Nimbus from fetching experiment recipes from Mozilla's servers.
+pref("mov.nimbus.labs.enabled", false);
 
 pref("app.normandy.first_run", true);
 pref("app.normandy.logging.level", 50); // Warn
@@ -3685,6 +3688,16 @@ pref("browser.newtabpage.activity-stream.discoverystream.enabled", false);
 // Global Defaults for Pouli Mou Engine & Theme
 pref("browser.pouli.mode", "fast");
 pref("browser.pouli.extended.consentGiven", true);
+// Pouli settings (Settings › Pouli Mou and the Pouli panel use these).
+pref("browser.pouli.vision.enabled", true);
+// Wikipedia lookups are off: Pouli is offline unless the user turns this on.
+pref("browser.pouli.lookup.wikipedia", false);
+pref("browser.pouli.voice.language", "auto");
+pref("browser.pouli.voice.sounds", true);
+pref("browser.pouli.memory.enabled", true);
+pref("browser.pouli.memory.allowPrivateSaves", false);
+// Mov status bar under the page (Pouli mode, ads/trackers blocked, zoom).
+pref("mov.statusbar.enabled", true);
 
 pref("general.useragent.compatMode.firefox", true);
 

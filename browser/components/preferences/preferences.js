@@ -295,6 +295,14 @@ const CONFIG_PANES = Object.freeze({
     groupIds: ["etpCustomize", "etpReset"],
     replaces: "privacy",
   },
+  // Mov: the Pouli Mou page (browser/components/pouli/ui/pouli-settings.mjs).
+  pouli: {
+    l10nId: "pane-pouli",
+    iconSrc: "chrome://branding/content/about-logo.svg",
+    groupIds: ["pouliAnswers", "pouliInternet", "pouliVoice", "pouliMemory"],
+    module: "chrome://browser/content/pouli/pouli-settings.mjs",
+    visible: () => srdSectionPrefs.all,
+  },
   experimental: {
     l10nId: "settings-pane-labs-header",
     iconSrc: "chrome://browser/skin/labs-16.svg",

@@ -5,7 +5,7 @@
 addons-page-title = Add-ons Manager
 
 search-header =
-    .placeholder = Search addons.mozilla.org
+    .placeholder = Search for add-ons
     .searchbuttonlabel = Search
 
 ## Variables
@@ -553,10 +553,10 @@ shortcuts-heading = Manage Extension Shortcuts
 
 default-heading-search-label = Find more add-ons
 addons-heading-search-input =
-    .placeholder = Search addons.mozilla.org
+    .placeholder = Search for add-ons
 addons-heading-search-button =
-    .title = Search addons.mozilla.org
-    .aria-label = Search addons.mozilla.org
+    .title = Search for add-ons
+    .aria-label = Search for add-ons
 
 addon-page-options-button =
     .title = Tools for all add-ons

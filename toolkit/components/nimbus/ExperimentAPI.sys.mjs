@@ -505,7 +505,13 @@ export const ExperimentAPI = new (class {
   }
 
   get labsEnabled() {
-    return Services.policies.isAllowed("FirefoxLabs");
+    // Mov: Labs downloads opt-in experiment recipes from Mozilla's Remote
+    // Settings servers. Mov hides the Labs pane and makes no such requests
+    // unless this pref is turned on (off by default, see firefox.js).
+    return (
+      Services.prefs.getBoolPref("mov.nimbus.labs.enabled", false) &&
+      Services.policies.isAllowed("FirefoxLabs")
+    );
   }
 
   get rolloutsEnabled() {

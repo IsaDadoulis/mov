@@ -1203,6 +1203,10 @@ function initTierSelector() {
       },
     }, "pouli:mode-changed", false);
   } catch (_) {}
+  // The mode can also be changed in Settings › Pouli Mou.
+  const onModePref = () => renderTier(Pouli.currentTier);
+  Services.prefs.addObserver("browser.pouli.mode", onModePref);
+  window.addEventListener("unload", () => Services.prefs.removeObserver("browser.pouli.mode", onModePref), { once: true });
 }
 
 // ── Mode chip, ⋯ menu ────────────────────────────────────────────
@@ -1422,6 +1426,9 @@ function initLookupToggle() {
   });
   render();
   actions.appendChild(btn);
+  // Settings › Pouli Mou can flip this too.
+  Services.prefs.addObserver(PREF_LOOKUP, render);
+  window.addEventListener("unload", () => Services.prefs.removeObserver(PREF_LOOKUP, render), { once: true });
 }
 
 // ── Page text extraction (PageAssist) ────────────────────────────
@@ -1886,6 +1893,24 @@ function attachEditionUI() {
     }
   }
 }
+
+// ── API for the address bar's "Ask Pouli" (pouli-urlbar.js) ─────
+window.PouliPanel = {
+  /** Ask Pouli as if typed; if it's busy, leave the text in the box. */
+  ask(text) {
+    inputEl.value = String(text || "");
+    autosizeInput();
+    if (busy) {
+      inputEl.focus();
+      showToast("Pouli is still answering. Your question is in the box.");
+      return;
+    }
+    sendChat();
+  },
+  focus() {
+    inputEl.focus();
+  },
+};
 
 // ── Start ────────────────────────────────────────────────────────
 initMenus();
