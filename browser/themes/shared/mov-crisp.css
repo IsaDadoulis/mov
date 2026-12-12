@@ -1,0 +1,116 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/* Mov "Crisp" window look (design: claude/mov-ui-redesign.md).
+ *
+ * One calm surface from the tab strip to the sidebar, the page as a card,
+ * one accent (Mov purple), square corners. Loaded last by browser.xhtml so it
+ * wins over upstream rules of the same specificity, and kept in this one file
+ * so ESR merges only touch two upstream lines (browser.xhtml, jar.inc.mn).
+ *
+ * Only the default look is restyled: an installed theme ([lwtheme]) or high
+ * contrast mode (forced-colors) keeps its own colours. Light/dark follows the
+ * system, or the built-in Light/Dark themes, through light-dark().
+ */
+
+@media not (forced-colors) {
+  :root:not([lwtheme]) {
+    /* Palette (light, dark). Super Mov can override --mov-accent. */
+    --mov-surface: light-dark(#efedf4, #16131d);
+    --mov-card: light-dark(#fbfafd, #1e1a28);
+    --mov-line: light-dark(#dedae8, #2e2939);
+    --mov-text: light-dark(#1f1b2e, #ece9f3);
+    --mov-muted: light-dark(#655f75, #a39db3);
+    --mov-accent: light-dark(#6d28d9, #a78bfa);
+    --mov-accent-soft: light-dark(rgba(109, 40, 217, 0.09), rgba(167, 139, 250, 0.14));
+
+    /* Window frame: the tab strip sits on the surface; the toolbar is a card
+       that the selected tab joins, like a folder tab. */
+    --toolbox-background-color: var(--mov-surface);
+    --toolbox-background-color-inactive: var(--mov-surface);
+    --toolbox-text-color: var(--mov-text);
+    --toolbox-text-color-inactive: var(--mov-muted);
+    --toolbar-background-color: var(--mov-card);
+    --toolbar-text-color: var(--mov-text);
+    --toolbarbutton-icon-fill: var(--mov-muted);
+    --toolbarbutton-icon-fill-attention: var(--mov-accent);
+
+    /* Address bar: a surface-coloured box with a hairline, purple when focused. */
+    --toolbar-field-background-color: var(--mov-surface);
+    --toolbar-field-background-color-focus: var(--mov-card);
+    --toolbar-field-border-color: var(--mov-line);
+    --toolbar-field-border-color-focus: var(--mov-accent);
+    --toolbar-field-text-color: var(--mov-text);
+    --toolbar-field-text-color-focus: var(--mov-text);
+
+    /* Tabs: the selected tab is a card with a purple top line (below). */
+    --tab-background-color-selected: var(--mov-card);
+    --tab-background-color-hover: var(--mov-accent-soft);
+    --tab-selected-shadow: none;
+    --tab-loading-fill: var(--mov-accent);
+
+    /* Sidebar rail and panels sit on the same surface. */
+    --sidebar-background-color: var(--mov-surface);
+    --sidebar-text-color: var(--mov-text);
+    --sidebar-border-color: var(--mov-line);
+
+    /* The page: a card with a hairline instead of a shadow. */
+    --chrome-content-separator-color: var(--mov-line);
+    --content-area-shadow: none;
+    --tabpanel-background-color: var(--mov-card);
+
+    /* Accent and focus rings in Mov purple instead of blue. */
+    --color-accent-primary: var(--mov-accent);
+    --focus-outline-color: var(--mov-accent);
+  }
+
+  /* Horizontal tabs (vertical tabs keep the upstream style). */
+  @media not -moz-pref("sidebar.verticalTabs") {
+    :root:not([lwtheme]) {
+      /* Tabs fill the strip's height so the selected one meets the toolbar. */
+      --tab-block-margin: 0px;
+
+      /* Selected tab: a 2px purple line on top, hairlines at the sides. */
+      .tab-background:is([selected]):not([multiselected]) {
+        box-shadow:
+          inset 0 2px 0 var(--mov-accent),
+          inset 1px 0 0 var(--mov-line),
+          inset -1px 0 0 var(--mov-line);
+      }
+    }
+  }
+
+  /* The toolbar card ends in a hairline; below it, the surface shows in the
+     gaps around the sidebar and the page. */
+  :root:not([lwtheme]) {
+    #navigator-toolbox {
+      border-bottom: 1px solid var(--mov-line);
+    }
+
+    #browser,
+    #sidebar-container {
+      background-color: var(--mov-surface);
+    }
+  }
+
+  /* The page and the open sidebar as cards, 8px in from the window edges.
+     Not in fullscreen, where every pixel goes to the page. */
+  @media -moz-pref("sidebar.revamp") {
+    :root:not([lwtheme], [inFullscreen], [inDOMFullscreen]) {
+      #tabbrowser-tabbox {
+        margin-block: 8px;
+        margin-inline-end: 8px;
+      }
+
+      #sidebar-box {
+        padding-block: 8px;
+      }
+
+      #sidebar {
+        outline: none;
+        border: 1px solid var(--mov-line);
+      }
+    }
+  }
+}

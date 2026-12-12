@@ -1187,7 +1187,9 @@ function initTierSelector() {
       if (accepted) {
         renderTier(targetTier);
         const info = Pouli.tierInfo(targetTier);
-        addSystem(`Switched to ${info.icon} ${info.label} Mode — ${info.description}`);
+        // A toast, not a chat message: the mode chip already shows the mode,
+        // and switching back and forth shouldn't fill the chat.
+        showToast(`${info.label} mode: ${info.description}`);
       }
     });
   });
@@ -1455,13 +1457,15 @@ async function initEngine() {
   applyEdition();
   initTierSelector();
   refreshMemoryState();
-  addSystem(`Starting ${PouliEdition.name} engine... (initializing local model)`);
+  // One status line while the model loads; removed once it's ready (the green
+  // dot says so). Failures still show as a notice below.
+  const startNote = addSystem(`Starting ${PouliEdition.name}… (loading the model on this computer)`);
 
   try {
     await Pouli.init();
     updateDot("ready");
     clearNotice();
-    addSystem(`${PouliEdition.name} is ready. Ask me anything!`);
+    startNote?.remove();
     if (await PouliNative.isOtherEditionEngineRunning()) {
       showNotice(
         "Another Mov edition on this PC is using the AI engine, so replies may be slower. " +
@@ -1837,7 +1841,7 @@ clearBtn.addEventListener("click", () => {
   inputEl.disabled = false;
   sendBtn.disabled = false;
   sumBtn.disabled = false;
-  addSystem("Conversation cleared.");
+  showToast("Chat cleared");
   inputEl.focus();
 });
 

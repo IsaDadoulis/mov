@@ -259,12 +259,16 @@ button {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 0 20px 16px;
+  padding: 16px 20px;
   text-align: center;
   min-height: 0;
-  overflow: hidden;
+  /* Never clip the greeting: centre it when there's room, scroll when not. */
+  justify-content: safe center;
+  overflow-y: auto;
 }
-body.is-empty #chat { flex: 0 0 auto; max-height: 40%; }
+body.is-empty #chat { flex: 0 0 auto; max-height: 30%; }
+/* Nothing to show above the greeting: no empty strip either. */
+body.is-empty #chat:empty { display: none; }
 body.is-empty .empty-state { display: flex; flex: 1; }
 .empty-state h3 { font-size: 18px; font-weight: 700; }
 .empty-state p { color: var(--pouli-muted); max-width: 290px; line-height: 1.5; }
