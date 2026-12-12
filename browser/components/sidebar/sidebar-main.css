@@ -94,6 +94,9 @@
     &:is([view="viewTabsSidebar"], [view="viewOpenTabsSidebar"]) {
       --button-icon-fill: var(--mov-rail-tabs, var(--toolbarbutton-icon-fill));
     }
+    &[view="viewDownloadsSidebar"] {
+      --button-icon-fill: var(--mov-rail-downloads, var(--toolbarbutton-icon-fill));
+    }
   }
 
   > moz-button:not(.tools-overflow) {

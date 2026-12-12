@@ -54,7 +54,8 @@
        tool (used by browser/components/sidebar/sidebar-main.css). */
     --mov-rail-bookmarks: light-dark(#2563eb, #60a5fa);
     --mov-rail-history: light-dark(#0d9488, #2dd4bf);
-    --mov-rail-tabs: light-dark(#ea580c, #fb923c);
+    --mov-rail-tabs: light-dark(#4f46e5, #818cf8);
+    --mov-rail-downloads: light-dark(#ea580c, #fb923c);
     --mov-rail-selected-background: var(--mov-accent-soft);
     --mov-rail-marker-color: var(--mov-accent);
 

@@ -17006,3 +17006,28 @@ hr {
   --panel-border-radius: 0 !important;
   --panel-menuitem-border-radius: 0 !important;
 }
+/* Mov: "Crisp" colours for the new tab page (claude/mov-ui-redesign.md):
+   a calm violet-grey page, a white search box and square tiles with hairlines
+   instead of shadows. Dark follows the browser (lwt-newtab-brighttext). */
+:root {
+  --mov-newtab-line: #dedae8;
+  --newtab-background-color: #f7f6fa;
+  --newtab-background-color-secondary: #ffffff;
+  --newtab-background-card: #ffffff;
+  --newtab-wordmark-color: #1f1b2e;
+}
+:root[lwt-newtab-brighttext] {
+  --mov-newtab-line: #2e2939;
+  --newtab-background-color: #1e1a28;
+  --newtab-background-color-secondary: #241f30;
+  --newtab-background-card: #241f30;
+  --newtab-wordmark-color: #ece9f3;
+}
+.top-site-outer .tile {
+  box-shadow: none;
+  border: 1px solid var(--mov-newtab-line);
+}
+.search-wrapper content-search-handoff-ui {
+  --content-search-handoff-ui-fakefocus-box-shadow-inner: transparent;
+  border: 1px solid var(--mov-newtab-line);
+}

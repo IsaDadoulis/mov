@@ -129,7 +129,8 @@ button[selected]:focus-visible {
   height: var(--icon-size);
   width: var(--icon-size);
   -moz-context-properties: fill;
-  fill: currentColor;
+  /* Mov: lets a page colour each icon (Settings menu); text colour otherwise. */
+  fill: var(--page-nav-icon-color, currentColor);
 }
 
 slot {

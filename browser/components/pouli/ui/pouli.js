@@ -1795,6 +1795,14 @@ async function runAction(text, language, isVoice) {
     status.remove();
     return "none";
   }
+  // "Summarize this page" alone: the summary is the answer, so skip the
+  // "Done." bubble before it.
+  if (result.actions.length === 1 && result.deferred.includes("summarize_page")) {
+    status.remove();
+    updateDot("ready");
+    sumBtn.click(); // adds the request and the summary to the history itself
+    return "action";
+  }
   const reply = result.reply || "Done.";
   status.innerHTML = formatMarkdown(reply);
   const icons = result.actions.map(a => ACTION_TEXT[a.name]?.split(" ")[0]).filter(Boolean);

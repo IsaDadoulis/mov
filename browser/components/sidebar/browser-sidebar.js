@@ -21,6 +21,8 @@ const toolsNameMap = {
   viewBookmarksSidebar: "bookmarks",
   viewOpenTabsSidebar: "opentabs",
   viewCPMSidebar: "passwords",
+  // Mov: Downloads in the side rail.
+  viewDownloadsSidebar: "downloads",
 };
 const EXPAND_ON_HOVER_DEBOUNCE_TIMEOUT_MS = 1000;
 const LAUNCHER_SPLITTER_WIDTH = 4;
@@ -286,6 +288,22 @@ var SidebarController = {
         menuL10nId: "menu-view-genai-smart-assist",
         revampL10nId: "sidebar-menu-genai-smart-assist-label",
         iconUrl: "chrome://browser/skin/trending.svg",
+      }
+    );
+
+    // Mov: the Downloads list (the same view as about:downloads) as a tool in
+    // the side rail.
+    this.registerPrefSidebar(
+      "mov.sidebar.downloads.enabled",
+      "viewDownloadsSidebar",
+      {
+        name: "downloads",
+        elementId: "sidebar-switcher-downloads",
+        url: "chrome://browser/content/downloads/contentAreaDownloadsView.xhtml",
+        menuId: "menu_movDownloadsSidebar",
+        menuL10nId: "sidebar-menu-mov-downloads",
+        revampL10nId: "sidebar-menu-mov-downloads-label",
+        iconUrl: "chrome://browser/skin/downloads/downloads.svg",
       }
     );
 

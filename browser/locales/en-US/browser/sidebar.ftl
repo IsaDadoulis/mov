@@ -142,6 +142,11 @@ sidebar-menu-genai-chat-label =
   .label = AI chatbot
 sidebar-menu-pouli-label =
     .label = Pouli Mou
+# Mov: Downloads as a sidebar tool.
+sidebar-menu-mov-downloads =
+    .label = Downloads
+sidebar-menu-mov-downloads-label =
+    .label = Downloads
 sidebar-menu-history-label =
   .label = History
 sidebar-menu-synced-tabs-label =

@@ -1687,3 +1687,16 @@ setting-pane[onsearchpane] {
 /* Mov: hide the Labs (experimental features) category */
 #category-experimental { display: none !important; }
 
+
+/* Mov: coloured icons in the Settings menu (claude/mov-ui-redesign.md), the
+   same family of colours as the side rail. Uses the --page-nav-icon-color hook
+   in moz-page-nav-button.css; high contrast mode keeps the text colour. */
+@media not (forced-colors) {
+  #category-home { --page-nav-icon-color: light-dark(#2563eb, #60a5fa); }
+  #category-search { --page-nav-icon-color: light-dark(#0d9488, #2dd4bf); }
+  #category-privacy { --page-nav-icon-color: light-dark(#16a34a, #4ade80); }
+  #category-passwords-autofill { --page-nav-icon-color: light-dark(#be185d, #f472b6); }
+  #category-appearance { --page-nav-icon-color: light-dark(#b45309, #fbbf24); }
+  #category-downloads { --page-nav-icon-color: light-dark(#ea580c, #fb923c); }
+  #category-tabs-browsing { --page-nav-icon-color: light-dark(#4f46e5, #818cf8); }
+}

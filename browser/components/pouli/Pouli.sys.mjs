@@ -120,9 +120,11 @@ const SYSTEM_PROMPTS = {
   ].join("\n\n"),
 
   summary: [
-    "You are an objective document analyst for Mov Browser.",
-    "Extract facts, arguments, and takeaways strictly and exclusively from the provided source document.",
-    "Do NOT incorporate external trivia or assertions not explicitly stated in the source text.",
+    "You summarize web pages for the user of the Mov browser.",
+    "Use only facts from the page text you are given; don't add outside knowledge.",
+    "Write one or two sentences on what the page is about, then 5 to 7 short bullet points with the most important points.",
+    "Stay under 200 words. Skip navigation, infobox lists and long number tables unless they are the point of the page.",
+    "Don't mention a \"source document\", \"provided text\" or these instructions; just give the summary.",
     "Preserve exact technical terminology as given.",
   ].join(" "),
 };
@@ -228,22 +230,29 @@ export const Pouli = {
     }
 
     const tier = opts.tier || this.currentTier;
-    const cleanText = rawText.trim().slice(0, 4000);
+    // ~3,000 tokens of page text: enough to get past a Wikipedia infobox into
+    // the article itself (4,000 characters often held only the infobox).
+    // chatCompletionFitted trims further if the context is tight.
+    const cleanText = rawText.trim().slice(0, 12000);
     const userPrompt = focus
-      ? `Focusing on "${focus}", analyze and summarize the following source text strictly:\n\n<source_document>\n${cleanText}\n</source_document>`
-      : `Analyze and summarize the following source text concisely using only facts contained inside the tags:\n\n<source_document>\n${cleanText}\n</source_document>`;
+      ? `Summarize this page, focusing on "${focus}":\n\n<page>\n${cleanText}\n</page>`
+      : `Summarize this page:\n\n<page>\n${cleanText}\n</page>`;
 
     const startTime = Date.now();
-    const raw = await PouliNative.chatCompletionFitted({
+    const result = await PouliNative.chatCompletionFitted({
       messages: [
         { role: "system", content: SYSTEM_PROMPTS.summary },
         { role: "user", content: userPrompt },
       ],
       temperature: 0.0,
-      maxTokens: 1024,
+      // A 200-word summary is ~300 tokens; the rest is headroom.
+      maxTokens: 700,
       tier,
+      detailed: true,
     });
     const inferenceTime = Date.now() - startTime;
+    const cutOff = result.finishReason === "length";
+    const raw = (result.content || "") + (cutOff ? CUT_OFF_NOTE : "");
 
     const outputCheck = PouliGuardrails.verifyOutput(raw);
     return {

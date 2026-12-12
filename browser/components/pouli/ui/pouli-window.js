@@ -11,7 +11,7 @@
 //    address): the text goes to Pouli as a message. Otherwise the Pouli panel
 //    opens, ready for a question.
 // 2. The status bar under the page: Pouli's mode, ads and trackers blocked on
-//    this page, and the zoom level.
+//    this page and this week, and the zoom level.
 // Nothing here goes online.
 
 var MovAskPouli = {
@@ -145,6 +145,12 @@ var MovStatusBar = {
     window.addEventListener("TextZoomChange", () => this.renderZoom());
     window.addEventListener("unload", () => this.uninit(), { once: true });
 
+    // This week's total, from Firefox's local protections database (the same
+    // numbers as about:protections). Refreshed every few minutes.
+    this._weekly = null;
+    this.renderWeekly();
+    this._weeklyTimer = setInterval(() => this.renderWeekly(), 5 * 60 * 1000);
+
     this.renderVisibility();
     this.renderPouli();
     this.schedule();
@@ -155,6 +161,7 @@ var MovStatusBar = {
     Services.prefs.removeObserver(this.PREF, this._onPref);
     gBrowser.removeProgressListener(this._listener);
     clearTimeout(this._timer);
+    clearInterval(this._weeklyTimer);
   },
 
   renderVisibility() {
@@ -177,6 +184,12 @@ var MovStatusBar = {
     this._timer = setTimeout(() => {
       this.renderBlocked();
       this.renderZoom();
+      // Keep "this week" in step with what pages are blocking, at most every
+      // 30 seconds (it reads a database).
+      if (!this._weeklyAt || Date.now() - this._weeklyAt > 30000) {
+        this._weeklyAt = Date.now();
+        this.renderWeekly();
+      }
     }, 300);
   },
 
@@ -200,7 +213,27 @@ var MovStatusBar = {
         }
       }
     } catch (e) {}
-    this.blocked.textContent = `Ads and trackers blocked: ${count}`;
+    this._pageCount = count;
+    this.renderBlockedText();
+  },
+
+  async renderWeekly() {
+    try {
+      const { PrivacyMetricsService } = ChromeUtils.importESModule(
+        "moz-src:///browser/components/protections/PrivacyMetricsService.sys.mjs"
+      );
+      this._weekly = (await PrivacyMetricsService.getWeeklyStats()).total;
+    } catch (e) {
+      this._weekly = null;
+    }
+    this.renderBlockedText();
+  },
+
+  renderBlockedText() {
+    const page = this._pageCount ?? 0;
+    const week = this._weekly == null ? "" : ` · ${this._weekly.toLocaleString()} this week`;
+    this.blocked.textContent = `Ads and trackers blocked: ${page} on this page${week}`;
+    this.blocked.title = "Counted on this computer. See all of it in about:protections.";
   },
 
   renderZoom() {

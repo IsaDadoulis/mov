@@ -12,6 +12,9 @@ import { PouliGuardrails } from "resource:///modules/PouliGuardrails.sys.mjs";
 const { classes: Cc, interfaces: Ci } = Components;
 
 const MAX_STEPS = 4;
+// "Now I'll open Google", "Next, I will search…", "Şimdi … açacağım": a reply
+// that announces an action instead of doing it.
+const SAYS_NEXT_STEP = /\b(now|next|then)\b[^.!?]{0,20}\b(i'll|i will|i am going to|let me)\b|\b(i'll|i will|let me) now\b|şimdi[^.!?]{0,40}(acağım|eceğim)/i;
 
 function fn(name, description, properties = {}, required = []) {
   return { type: "function", function: { name, description, parameters: { type: "object", properties, required } } };
@@ -19,7 +22,12 @@ function fn(name, description, properties = {}, required = []) {
 
 // "Click a button" is not in v1 (needs the page's elements; planned for January).
 export const TOOLS = [
-  fn("navigate", "Open a website address in the current tab.", { url: { type: "string" } }, ["url"]),
+  fn(
+    "navigate",
+    "Open a website address. Set `new_tab` to open it in a new tab (one call: don't call new_tab first).",
+    { url: { type: "string" }, new_tab: { type: "boolean" } },
+    ["url"]
+  ),
   fn(
     "web_search",
     "Search for something. If the user names a website to search on (Wikipedia, YouTube, Amazon, Trendyol…), " +
@@ -234,7 +242,10 @@ function systemPrompt(win) {
       "`site` set; never open the website and then do a normal web search. A plain \"search for X\" searches the " +
       "site the user is on when it has a search, so leave `site` empty for it. " +
       "After browser actions, reply with one short sentence saying what you did. " +
-      "If an action failed, say so honestly instead of saying it is done.",
+      "If an action failed, say so honestly instead of saying it is done. " +
+      "Never say you will do something next: do it with the tools first, then report what you did. " +
+      "Don't ask whether to open a result you already opened. " +
+      "\"Open X in a new tab\" is one navigate call with new_tab set.",
     "Messages that start with [voice] come from speech recognition and may contain misheard words. " +
       "Work out what the user most likely meant, such as a misheard website name or the word 'tab' " +
       "(sekme, تبويب, καρτέλα). If you are reasonably sure, act on it. If not, ask one short question.",
@@ -424,13 +435,13 @@ async function executeTool(win, name, args, ctx = {}) {
   switch (name) {
     case "navigate": {
       const url = normalizeUrl(args.url);
+      const open = target => (args.new_tab ? openInNewTab(win, target) : win.openTrustedLinkIn(target, "current"));
       if (!url) {
-        const s = await searchUrl(String(args.url || ""));
-        win.openTrustedLinkIn(s, "current");
+        open(await searchUrl(String(args.url || "")));
         return `That isn't a web address, so I searched for it instead.`;
       }
-      win.openTrustedLinkIn(url, "current");
-      return `Opened ${url}.`;
+      open(url);
+      return args.new_tab ? `Opened ${url} in a new tab.` : `Opened ${url}.`;
     }
     case "web_search": {
       const query = String(args.query || "").trim();
@@ -549,6 +560,7 @@ export async function runBrowserCommand(
   const actions = [];
   const deferred = [];
   let reply = "";
+  let nudged = false;
 
   for (let step = 0; step < MAX_STEPS; step++) {
     messages[0].content = systemPrompt(win);
@@ -562,6 +574,14 @@ export async function runBrowserCommand(
     const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     if (!calls.length) {
       reply = cleanReply(msg.content);
+      // Small models sometimes describe the next step ("Now I'll open Google")
+      // instead of calling the tool. After at least one action, nudge once.
+      if (actions.length && !nudged && step < MAX_STEPS - 1 && SAYS_NEXT_STEP.test(reply)) {
+        nudged = true;
+        messages.push({ role: "assistant", content: msg.content || "" });
+        messages.push({ role: "user", content: "Do that now with the tools, then reply with one short sentence." });
+        continue;
+      }
       break;
     }
     messages.push({ role: "assistant", content: msg.content || "", tool_calls: calls });

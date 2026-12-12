@@ -724,13 +724,19 @@ export class ConfigSearchEngine extends SearchEngine {
     this._name = engineConfig.name.trim();
     this._definedAliases =
       engineConfig.aliases?.map(alias => `@${alias}`) ?? [];
-    this.#partnerCode = engineConfig.partnerCode ?? "";
+    // Mov: partner codes are Mozilla's search deals (e.g. Google's
+    // client=firefox-b-d). Mov has none, so it sends none, unless a future
+    // Mov deal turns this pref on.
+    const partnerCode = Services.prefs.getBoolPref("mov.search.partnerCodes", false)
+      ? engineConfig.partnerCode ?? ""
+      : "";
+    this.#partnerCode = partnerCode;
     /** @type {string} */
     this.isNewUntil = engineConfig.isNewUntil ?? "";
 
     for (const [type, urlData] of Object.entries(engineConfig.urls)) {
       if (urlData) {
-        this.#setUrl(type, urlData, engineConfig.partnerCode);
+        this.#setUrl(type, urlData, partnerCode);
       }
     }
   }
@@ -765,6 +771,14 @@ export class ConfigSearchEngine extends SearchEngine {
         .map(p => p.name);
 
       for (const param of urlData.params) {
+        // Mov: with no partner code, leave out the parameter that carried it
+        // (rather than sending it empty).
+        if (
+          !partnerCode &&
+          (param.value == "{partnerCode}" || param.enterpriseValue == "{partnerCode}")
+        ) {
+          continue;
+        }
         switch (true) {
           case param.value != undefined:
             if (!isEnterprise || !enterpriseParams.includes(param.name)) {

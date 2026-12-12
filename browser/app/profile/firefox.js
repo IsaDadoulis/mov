@@ -655,7 +655,9 @@ pref("browser.urlbar.showSearchTerms.featureGate", false);
 
 // If true, show the search term in the Urlbar while on
 // a default search engine results page.
-pref("browser.urlbar.showSearchTerms.enabled", true);
+// Mov: off. The address bar always shows the real address, so people can see
+// exactly where they are (and what the search engine received).
+pref("browser.urlbar.showSearchTerms.enabled", false);
 
 // Whether the urlbar displays one-offs to filter searches to history,
 // bookmarks, or tabs.
@@ -2204,7 +2206,9 @@ pref("sidebar.animation.expand-on-hover.delay-duration-ms", 200);
 // This pref is used to store user customized tools in the sidebar launcher and shouldn't be changed.
 // See https://firefox-source-docs.mozilla.org/browser/components/sidebar/docs/index.html for ways
 // you can introduce a new tool to the sidebar launcher.
-pref("sidebar.main.tools", "pouli,history,bookmarks");
+pref("sidebar.main.tools", "pouli,history,bookmarks,downloads");
+// Mov: Downloads as a tool in the side rail.
+pref("mov.sidebar.downloads.enabled", true);
 pref("sidebar.installed.extensions", "");
 pref("sidebar.verticalTabs", false);
 pref("sidebar.verticalTabs.dragToPinPromo.dismissed", false);
@@ -2897,6 +2901,9 @@ pref("app.normandy.enabled", false);
 // Mov: disable Nimbus experiments and rollouts
 pref("messaging-system.rsexperimentloader.enabled", false);
 pref("nimbus.rollouts.enabled", false);
+// Mov: send no search partner codes (Mozilla's deals, e.g. Google's
+// client=firefox-b-d). See ConfigSearchEngine.sys.mjs.
+pref("mov.search.partnerCodes", false);
 // Mov: no Labs experiments either. With rollouts and studies already off, this
 // keeps Nimbus from fetching experiment recipes from Mozilla's servers.
 pref("mov.nimbus.labs.enabled", false);
