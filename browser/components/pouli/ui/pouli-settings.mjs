@@ -29,6 +29,7 @@ Preferences.addAll([
   { id: "browser.pouli.lookup.wikipedia", type: "bool" },
   { id: "browser.pouli.voice.language", type: "string" },
   { id: "browser.pouli.voice.sounds", type: "bool" },
+  { id: "browser.pouli.voice.autoSend", type: "bool" },
   { id: "browser.pouli.memory.enabled", type: "bool" },
   { id: "browser.pouli.memory.allowPrivateSaves", type: "bool" },
 ]);
@@ -44,6 +45,11 @@ Preferences.addSetting({
 Preferences.addSetting({
   id: "pouliVoiceSounds",
   pref: "browser.pouli.voice.sounds",
+  visible: () => voiceInstalled(),
+});
+Preferences.addSetting({
+  id: "pouliVoiceAutoSend",
+  pref: "browser.pouli.voice.autoSend",
   visible: () => voiceInstalled(),
 });
 Preferences.addSetting({ id: "pouliMemoryEnabled", pref: "browser.pouli.memory.enabled" });
@@ -142,6 +148,11 @@ SettingGroupManager.registerGroups({
           { value: "ar", l10nId: "pouli-voice-language-ar" },
           { value: "el", l10nId: "pouli-voice-language-el" },
         ],
+      },
+      {
+        id: "pouliVoiceAutoSend",
+        l10nId: "pouli-voice-auto-send",
+        control: "moz-toggle",
       },
       {
         id: "pouliVoiceSounds",

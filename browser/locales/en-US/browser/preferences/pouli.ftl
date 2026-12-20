@@ -63,6 +63,10 @@ pouli-voice-language-ar =
 pouli-voice-language-el =
     .label = Ελληνικά
 
+pouli-voice-auto-send =
+    .label = Hands-free dictation
+    .description = Stops listening when you pause and sends what you said. Type or click in the box within a moment to edit it first.
+
 pouli-voice-sounds =
     .label = Sound cues
     .description = Short tones when listening starts and when the text is ready.

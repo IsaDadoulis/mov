@@ -331,6 +331,8 @@ export async function startRecording(win) {
   recorder.start();
   const release = () => stream.getTracks().forEach(t => t.stop());
   return {
+    // The live microphone stream, so the panel can notice when you stop talking.
+    stream,
     stop: () =>
       new Promise(resolve => {
         recorder.onstop = () => {

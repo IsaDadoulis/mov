@@ -242,6 +242,7 @@ function systemPrompt(win) {
       "`site` set; never open the website and then do a normal web search. A plain \"search for X\" searches the " +
       "site the user is on when it has a search, so leave `site` empty for it. " +
       "After browser actions, reply with one short sentence saying what you did. " +
+      "You can't see the pages you open or their results, so never describe or guess what they show. " +
       "If an action failed, say so honestly instead of saying it is done. " +
       "Never say you will do something next: do it with the tools first, then report what you did. " +
       "Don't ask whether to open a result you already opened. " +
@@ -301,6 +302,31 @@ const SITE_SEARCH = [
   [/google maps|^maps$|maps\.google/i, q => `https://www.google.com/maps/search/${enc(q)}`],
 ];
 const WEB = /^(web|the web|internet|google|search engine|default)$/i;
+// The user asked for the web or Google, in Pouli's four languages.
+const WEB_WORDS =
+  /\b(web|internet|online|google|search engine)\b|internette|google'da|googledan|googlela|الإنترنت|الانترنت|جوجل|غوغل|διαδίκτυο|ίντερνετ|google/i;
+
+/**
+ * Did the user name this site? The small model sometimes adds a site on its
+ * own (Dec 20: on YouTube, "search for Canon C piano" came back with
+ * site "web" and went to Google). Only a site the user mentioned is used.
+ */
+function siteNamed(site, text) {
+  const t = String(text || "");
+  if (!t) {
+    return true;
+  }
+  if (WEB.test(site)) {
+    return WEB_WORDS.test(t);
+  }
+  for (const [re] of SITE_SEARCH) {
+    if (re.test(site)) {
+      return re.test(t);
+    }
+  }
+  const name = site.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[./]/)[0];
+  return name.length >= 3 && t.toLowerCase().includes(name);
+}
 
 /** The language a message is written in (Arabic/Greek letters, Turkish letters or words), else English. */
 export function textLanguage(text) {
@@ -448,7 +474,11 @@ async function executeTool(win, name, args, ctx = {}) {
       if (!query) {
         return "No search words were given.";
       }
-      const site = String(args.site || "").trim();
+      let site = String(args.site || "").trim();
+      if (site && !siteNamed(site, ctx.text)) {
+        console.log(`[PouliAgent] Ignoring site "${site}": the user didn't name it.`);
+        site = "";
+      }
       let url;
       let where = "";
       if (site) {
@@ -594,7 +624,7 @@ export async function runBrowserCommand(
       onAction?.(name, args);
       let result;
       try {
-        result = await executeTool(win, name, args, { language: language || textLanguage(text) });
+        result = await executeTool(win, name, args, { language: language || textLanguage(text), text });
       } catch (err) {
         console.error(`[PouliAgent] ${name} failed:`, err);
         result = `That action failed: ${err?.message || err}`;

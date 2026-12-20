@@ -9,6 +9,17 @@ ChromeUtils.defineESModuleGetters(lazy, {
   ASRouter: "resource:///modules/asrouter/ASRouter.sys.mjs",
 });
 
+// Mov: open the Pouli panel for the new tab page's Ask Pouli button and
+// chips (browser/components/pouli/ui/pouli-newtab.js). Only opens the panel,
+// fills its box or opens its file picker: nothing the user can't do there.
+const MOV_POULI_ACTIONS = new Set(["ask", "fill", "attach"]);
+function movAskPouli(actor, data) {
+  const win = actor.browsingContext.top.embedderElement?.ownerGlobal;
+  const action = MOV_POULI_ACTIONS.has(data?.action) ? data.action : "ask";
+  const text = typeof data?.text === "string" ? data.text.slice(0, 500) : "";
+  win?.MovAskPouli?.openWith(action, text);
+}
+
 // A mapping of loaded new tab pages, where the mapping is:
 //   browser -> { actor, browser, browsingContext, portID, url, loaded }
 let gLoadedTabs = new Map();
@@ -136,6 +147,12 @@ export class AboutNewTabParent extends JSWindowActorParent {
       }
 
       case "ActivityStream:ContentToMain": {
+        // Mov: "Ask Pouli" on the new tab page (pouli-newtab.js). Handled
+        // here, not passed on to Activity Stream.
+        if (message.data?.type === "MOV_ASK_POULI") {
+          movAskPouli(this, message.data.data);
+          break;
+        }
         this.notifyActivityStreamChannel("onMessage", message);
         break;
       }

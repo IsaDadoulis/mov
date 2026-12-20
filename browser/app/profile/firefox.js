@@ -3701,6 +3701,8 @@ pref("browser.pouli.vision.enabled", true);
 pref("browser.pouli.lookup.wikipedia", false);
 pref("browser.pouli.voice.language", "auto");
 pref("browser.pouli.voice.sounds", true);
+// Hands-free dictation: stop on a pause and send by itself (1.5 s to step in).
+pref("browser.pouli.voice.autoSend", true);
 pref("browser.pouli.memory.enabled", true);
 pref("browser.pouli.memory.allowPrivateSaves", false);
 // Mov status bar under the page (Pouli mode, ads/trackers blocked, zoom).

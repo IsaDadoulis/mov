@@ -53,6 +53,35 @@ var MovAskPouli = {
     });
   },
 
+  /**
+   * From the new tab page (pouli-newtab.js via AboutNewTabParent): "ask"
+   * works like the pill (sends what was typed in the address bar), "fill"
+   * puts `text` in Pouli's box for the user to finish, "attach" opens
+   * Pouli's file picker.
+   */
+  async openWith(action, text = "") {
+    if (action === "ask") {
+      this._remember();
+      return this.ask();
+    }
+    try {
+      if (SidebarController.currentID !== this.SIDEBAR_ID) {
+        await SidebarController.show(this.SIDEBAR_ID);
+      }
+      const panel = await this._panel();
+      if (action === "fill") {
+        panel?.fill(text);
+      } else if (action === "attach") {
+        panel?.attach();
+      } else {
+        panel?.focus();
+      }
+    } catch (err) {
+      console.error("[Pouli] New tab action failed:", err);
+    }
+    return undefined;
+  },
+
   /** What the user typed in the address bar, unless it's an address. */
   _remember() {
     const text = gURLBar.valueIsTyped ? gURLBar.value.trim() : "";

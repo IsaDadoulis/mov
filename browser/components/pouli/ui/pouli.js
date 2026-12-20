@@ -1922,6 +1922,21 @@ window.PouliPanel = {
   focus() {
     inputEl.focus();
   },
+  /** Put text in the box for the user to finish (new tab chips). */
+  fill(text) {
+    inputEl.value = String(text || "");
+    autosizeInput();
+    inputEl.focus();
+    inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+  },
+  /** Open the file picker (new tab "Summarize a PDF"). */
+  attach() {
+    if (busy) {
+      showToast("Wait for Pouli to finish, then attach the file.");
+      return;
+    }
+    pickFile();
+  },
 };
 
 // ── Start ────────────────────────────────────────────────────────

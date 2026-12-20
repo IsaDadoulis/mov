@@ -2,10 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-// Pouli panel dictation: 🎤 turns speech into text in the message box, where
-// the user can check and fix it before sending. What's sent goes through the
-// same Pouli as typing, browser actions included. Speaking back (Talk mode)
-// is part of Super Mov.
+// Pouli panel dictation: 🎤 turns speech into text in the message box. What's
+// sent goes through the same Pouli as typing, browser actions included.
+// Hands-free (pref browser.pouli.voice.autoSend, on by default): recording
+// stops by itself when you pause, and the text is sent after a short moment
+// in which typing or clicking the box keeps it there to edit. Off: click ⏹,
+// check the text, press Send. Speaking back is Pouli Talk (planned).
 // 🎙 sets the spoken language; "Auto" works it out per recording.
 
 import { PouliVoice, startRecording, toWav16k } from "resource:///modules/PouliVoice.sys.mjs";
@@ -20,6 +22,20 @@ const CUES = {
 };
 // Longest single recording.
 const MAX_RECORD_MS = 20_000;
+// Hands-free dictation: stop on a pause, then send by itself.
+const PREF_AUTO_SEND = "browser.pouli.voice.autoSend";
+// This much quiet after speech ends the recording.
+const END_SILENCE_MS = 1200;
+// No speech at all for this long: stop and say so.
+const NO_SPEECH_MS = 6000;
+// Time to change your mind before dictated text is sent.
+const SEND_GRACE_MS = 1500;
+// Live loudness (RMS of the mic signal) that counts as speech: at least this,
+// and at least SPEECH_OVER_NOISE × the room noise measured at the start.
+const SPEECH_RMS = 0.012;
+const SPEECH_OVER_NOISE = 3;
+// How often the live loudness is checked.
+const WATCH_EVERY_MS = 100;
 // Quieter than this is treated as silence.
 const SILENCE_RMS = 0.004;
 // "auto", or the code of the language the user speaks to Pouli.
@@ -120,6 +136,20 @@ const CSS = `
   animation: pouli-mic-pulse 1.2s ease-in-out infinite;
 }
 #btn-mic.working { color: var(--pouli-accent-text); animation: pouli-mic-pulse 0.8s ease-in-out infinite; }
+/* Hands-free: a bar fills the Send button until the text is sent. */
+#btn-send.pouli-pending { position: relative; overflow: hidden; }
+#btn-send.pouli-pending::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  background: #fff;
+  transform-origin: left;
+  animation: pouli-send-fill var(--pouli-send-grace, 1.5s) linear forwards;
+}
+@keyframes pouli-send-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes pouli-mic-pulse { 50% { opacity: 0.55; } }
 .msg.user.voice::before { content: "🎤 "; }
 #voice-lang {
@@ -166,6 +196,10 @@ function micError(err) {
 }
 
 const MIC_TITLE = "Dictate: click, speak, click again. The text lands in the box (Ctrl+Shift+Space)";
+const MIC_TITLE_HANDS_FREE = "Dictate: click and speak. Pouli sends it when you pause (Ctrl+Shift+Space)";
+
+const handsFree = () => Services.prefs.getBoolPref(PREF_AUTO_SEND, true);
+const micTitle = () => (handsFree() ? MIC_TITLE_HANDS_FREE : MIC_TITLE);
 
 export function attachVoiceUI(api) {
   const { window: win, document: doc } = api;
@@ -182,7 +216,7 @@ export function attachVoiceUI(api) {
   mic.type = "button";
   mic.id = "btn-mic";
   setIcon(mic, MIC_ICON);
-  mic.title = MIC_TITLE;
+  mic.title = micTitle();
   mic.setAttribute("aria-label", "Dictate");
   const input = api.inputArea.querySelector("textarea");
   const send = doc.getElementById("btn-send");
@@ -212,6 +246,9 @@ export function attachVoiceUI(api) {
   let recordTimer = null;
   let working = false;
   let audio = null;
+  // Hands-free: the pause detector while recording, and the pending send.
+  let watch = null;
+  let pendingSend = null;
 
   /** Play one of CUES, unless sounds are turned off. */
   function cue(kind) {
@@ -271,10 +308,16 @@ export function attachVoiceUI(api) {
       return;
     }
     api.clearNotice();
+    cancelPendingSend();
     mic.classList.add("recording");
     setIcon(mic, STOP_ICON);
     mic.title = "Stop: the text goes into the box";
-    setState("🎙 Listening… click ⏹ when you're done");
+    if (handsFree()) {
+      setState("🎙 Listening… just pause when you're done");
+      watchForPause(recording.stream);
+    } else {
+      setState("🎙 Listening… click ⏹ when you're done");
+    }
     recordTimer = win.setTimeout(stopListening, MAX_RECORD_MS);
     // Load the speech model while the user talks.
     PouliVoice.ensureRunning(win).catch(() => {});
@@ -285,6 +328,7 @@ export function attachVoiceUI(api) {
       return;
     }
     win.clearTimeout(recordTimer);
+    stopWatch();
     const rec = recording;
     recording = null;
     mic.classList.remove("recording");
@@ -309,7 +353,13 @@ export function attachVoiceUI(api) {
         return;
       }
       cue("heard");
+      const boxWasEmpty = !input.value.trim();
       insertText(heard.text);
+      // Hands-free sends only what was just said. Dictating into text you're
+      // already writing just adds to it.
+      if (handsFree() && boxWasEmpty) {
+        scheduleSend(heard);
+      }
     } catch (err) {
       console.error("[PouliVoice] Dictation failed:", err);
       cue("error");
@@ -318,8 +368,109 @@ export function attachVoiceUI(api) {
       working = false;
       mic.classList.remove("working");
       mic.disabled = !PouliVoice.isInstalled();
-      mic.title = MIC_TITLE;
+      mic.title = micTitle();
       setState("");
+    }
+  }
+
+  /**
+   * Hands-free: stop recording after a pause in speech, or when nothing is
+   * said at all. Measures the room for the first moment, then treats clearly
+   * louder sound as speech.
+   */
+  function watchForPause(stream) {
+    if (!stream) {
+      return;
+    }
+    let ctx;
+    try {
+      ctx = new win.AudioContext();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const buf = new Float32Array(analyser.fftSize);
+      const started = Date.now();
+      let noise = 0;
+      let noiseFrames = 0;
+      let speechFrames = 0;
+      let lastSpeech = 0;
+      const timer = win.setInterval(() => {
+        analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (const v of buf) {
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / buf.length);
+        const now = Date.now();
+        // The first 300 ms: how loud the room is.
+        if (now - started < 300) {
+          noise += rms;
+          noiseFrames++;
+          return;
+        }
+        const floor = noiseFrames ? noise / noiseFrames : 0;
+        if (rms >= Math.max(SPEECH_RMS, floor * SPEECH_OVER_NOISE)) {
+          speechFrames++;
+          lastSpeech = now;
+        }
+        // At least 0.3 s of speech before a pause can end it.
+        const spoke = speechFrames >= 3;
+        if ((spoke && now - lastSpeech >= END_SILENCE_MS) || (!spoke && now - started >= NO_SPEECH_MS)) {
+          stopListening();
+        }
+      }, WATCH_EVERY_MS);
+      watch = { ctx, timer };
+    } catch (err) {
+      // Without the detector, the ⏹ button and the time limit still work.
+      console.warn("[PouliVoice] Pause detection unavailable:", err);
+      ctx?.close().catch(() => {});
+    }
+  }
+
+  function stopWatch() {
+    if (watch) {
+      win.clearInterval(watch.timer);
+      watch.ctx.close().catch(() => {});
+      watch = null;
+    }
+  }
+
+  /** Hands-free: send the dictated text after a short moment, unless the user steps in. */
+  function scheduleSend(heard) {
+    cancelPendingSend();
+    const text = input.value.trim();
+    const sendBtn = doc.getElementById("btn-send");
+    sendBtn?.style.setProperty("--pouli-send-grace", `${SEND_GRACE_MS}ms`);
+    sendBtn?.classList.add("pouli-pending");
+    const stop = () => cancelPendingSend();
+    // Typing, clicking or tapping into the box means "let me edit".
+    for (const type of ["keydown", "mousedown", "paste"]) {
+      input.addEventListener(type, stop, { once: true });
+    }
+    const timer = win.setTimeout(() => {
+      cancelPendingSend();
+      if (input.value.trim() !== text) {
+        return;
+      }
+      if (api.isBusy()) {
+        api.showToast("Pouli is still answering. Your text is in the box.");
+        return;
+      }
+      api.submit(text, { fromInput: true, voice: { language: heard.language } });
+    }, SEND_GRACE_MS);
+    pendingSend = { timer, sendBtn, stop };
+  }
+
+  function cancelPendingSend() {
+    if (!pendingSend) {
+      return;
+    }
+    const { timer, sendBtn, stop } = pendingSend;
+    pendingSend = null;
+    win.clearTimeout(timer);
+    sendBtn?.classList.remove("pouli-pending");
+    for (const type of ["keydown", "mousedown", "paste"]) {
+      input.removeEventListener(type, stop);
     }
   }
 
@@ -362,7 +513,18 @@ export function attachVoiceUI(api) {
     }
   });
 
+  // Changing the setting while the panel is open updates the 🎤 tooltip.
+  const prefObserver = () => {
+    if (!recording && !working) {
+      mic.title = micTitle();
+    }
+  };
+  Services.prefs.addObserver(PREF_AUTO_SEND, prefObserver);
+
   win.addEventListener("unload", () => {
+    Services.prefs.removeObserver(PREF_AUTO_SEND, prefObserver);
+    cancelPendingSend();
+    stopWatch();
     recording?.cancel();
     audio?.close().catch(() => {});
   });
