@@ -47,6 +47,7 @@ DIRS += [
     "messagepreview",
     "migration",
     "mozcachedohttp",
+    "movshield",  # Mov: native element hiding
     "multilineeditor",
     "newtab",
     "originattributes",

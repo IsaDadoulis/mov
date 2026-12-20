@@ -2960,6 +2960,7 @@ dependencies = [
  "midir_impl",
  "mime-guess-ffi",
  "mls_gk",
+ "mov_shield_engine",
  "moz_asserts",
  "mozannotation_client",
  "mozannotation_server",
@@ -5049,6 +5050,17 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "similar",
+]
+
+[[package]]
+name = "mov_shield_engine"
+version = "0.1.0"
+dependencies = [
+ "adblock",
+ "nserror",
+ "nsstring",
+ "serde_json",
+ "thin-vec",
 ]
 
 [[package]]

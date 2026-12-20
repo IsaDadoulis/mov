@@ -2481,6 +2481,9 @@ pref("privacy.trackingprotection.cryptomining.enabled", true);
 // RemoteSettings-backed tracker features to be active for the engine to initialize,
 // so they're kept together. This is the working, verified configuration.
 pref("privacy.trackingprotection.content.protection.enabled", true);
+// Mov: Mov Shield hides leftover ad boxes using EasyList's element-hiding
+// rules. Follows the "Block ads and trackers" switch above.
+pref("browser.movshield.enabled", true);
 pref("privacy.trackingprotection.content.protection.test_list_urls", "resource://gre/res/content_classifier/easylist.txt");
 pref("privacy.trackingprotection.content.protection.engines", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers,test_block");
 pref("privacy.trackingprotection.content.protection.engines.pbmode", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers,test_block");

@@ -1,0 +1,48 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# Mov Shield: native element hiding on top of adblock-rust.
+# The Rust crate (engine/) is linked through toolkit/library/rust/shared.
+
+with Files("**"):
+    BUG_COMPONENT = ("Firefox", "General")
+
+XPIDL_SOURCES += [
+    "nsIMovShield.idl",
+]
+
+XPIDL_MODULE = "movshield"
+
+UNIFIED_SOURCES += [
+    "MovShieldService.cpp",
+]
+
+EXPORTS.mozilla += [
+    "MovShieldService.h",
+]
+
+XPCOM_MANIFESTS += [
+    "components.conf",
+]
+
+EXTRA_JS_MODULES += [
+    "MovShield.sys.mjs",
+]
+
+FINAL_TARGET_FILES.actors += [
+    "actors/MovShieldChild.sys.mjs",
+    "actors/MovShieldParent.sys.mjs",
+]
+
+if CONFIG["COMPILE_ENVIRONMENT"]:
+    CbindgenHeader(
+        "mov_shield_ffi.h",
+        inputs=["/browser/components/movshield/engine"],
+    )
+
+    EXPORTS.mozilla += [
+        "!mov_shield_ffi.h",
+    ]
+
+FINAL_LIBRARY = "browsercomps"

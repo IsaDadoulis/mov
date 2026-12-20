@@ -378,6 +378,24 @@ let JSWINDOWACTORS = {
    * small group of people who have the feature enabled, it is its
    * own actor which is only registered if the pref is enabled.
    */
+  // Mov: Mov Shield element hiding (browser/components/movshield).
+  MovShield: {
+    parent: {
+      esModuleURI: "resource:///actors/MovShieldParent.sys.mjs",
+    },
+    child: {
+      esModuleURI: "resource:///actors/MovShieldChild.sys.mjs",
+      events: {
+        DOMDocElementInserted: { capture: true },
+        DOMContentLoaded: {},
+      },
+    },
+    matches: ["http://*/*", "https://*/*"],
+    allFrames: true,
+    messageManagerGroups: ["browsers"],
+    enablePreference: "browser.movshield.enabled",
+  },
+
   MiddleMousePasteHandler: {
     parent: {
       esModuleURI: "resource:///actors/ClickHandlerParent.sys.mjs",

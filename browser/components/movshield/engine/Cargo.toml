@@ -1,0 +1,13 @@
+[package]
+name = "mov_shield_engine"
+version = "0.1.0"
+edition = "2021"
+authors = ["Mov Browser"]
+license = "MPL-2.0"
+
+[dependencies]
+adblock = { version = "0.12.1", features = ["full-regex-handling", "single-thread"], default-features = false }
+nserror = { path = "../../../../xpcom/rust/nserror" }
+nsstring = { path = "../../../../xpcom/rust/nsstring" }
+serde_json = "1.0"
+thin-vec = { version = "0.2.1", features = ["gecko-ffi"] }

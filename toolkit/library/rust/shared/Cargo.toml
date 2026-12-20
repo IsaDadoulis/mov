@@ -123,6 +123,8 @@ uritemplate_glue = { path = "../../../../netwerk/base/uritemplate_glue" }
 
 adblock = { version = "0.12.1", features = ["full-regex-handling", "single-thread"], default-features = false }
 content_classifier_engine = { path = "../../../components/content-classifier/content_classifier_engine" }
+# Mov: Mov Shield element hiding
+mov_shield_engine = { path = "../../../../browser/components/movshield/engine" }
 
 libz-rs-sys = { version = "0.6", features = ["custom-prefix"], optional = true }
 zlib-rs = { version = "0.6", features = ["avx512"], optional = true }

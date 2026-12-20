@@ -1,0 +1,38 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+/**
+ * Mov Shield: element hiding for ads that the network blocker can't remove
+ * (empty ad boxes, sponsored blocks). Parent process only. Used by
+ * MovShield.sys.mjs; web content never talks to it directly.
+ */
+[scriptable, builtinclass, uuid(bc88815c-42db-4296-807e-19d2dde573de)]
+interface nsIMovShield : nsISupports {
+  /**
+   * Build a new engine from filter list text on a background thread and
+   * swap it in when ready. Resolves to true when this engine is now in use,
+   * false if a newer load() replaced it first. Rejects if the build failed.
+   */
+  [implicit_jscontext] Promise load(in AUTF8String aRules);
+
+  /** True once an engine is in use. */
+  readonly attribute boolean ready;
+
+  /**
+   * Site-specific hiding rules for a page, as the JSON object produced by
+   * adblock-rust (hide_selectors, exceptions, generichide, ...).
+   * Throws NS_ERROR_NOT_AVAILABLE before the first load() finishes.
+   */
+  AUTF8String cosmeticResources(in AUTF8String aUrl);
+
+  /**
+   * Generic hiding rules matching classes and ids seen on a page, minus the
+   * page's exceptions.
+   */
+  Array<AUTF8String> hiddenSelectors(in Array<AUTF8String> aClasses,
+                                     in Array<AUTF8String> aIds,
+                                     in Array<AUTF8String> aExceptions);
+};
