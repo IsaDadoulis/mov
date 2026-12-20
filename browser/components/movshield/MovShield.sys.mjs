@@ -57,12 +57,12 @@ export const MovShield = {
   ensureLoaded() {
     if (!gLoading) {
       gLoading = (async () => {
-        const started = Cu.now();
+        const started = Date.now();
         try {
           const texts = await Promise.all(LISTS.map(fetchList));
           await lazy.service.load(texts.join("\n"));
           console.log(
-            `[MovShield] Element hiding ready in ${Math.round(Cu.now() - started)} ms`
+            `[MovShield] Element hiding ready in ${Date.now() - started} ms`
           );
           return true;
         } catch (err) {

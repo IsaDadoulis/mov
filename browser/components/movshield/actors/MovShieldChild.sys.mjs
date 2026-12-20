@@ -26,7 +26,9 @@ export class MovShieldChild extends JSWindowActorChild {
   #pendingIds = [];
 
   handleEvent(event) {
-    if (event.target !== this.document) {
+    // Each window's events reach only its own actor, so no target check is
+    // needed (and comparing Xray-wrapped documents isn't reliable).
+    if (!this.document) {
       return;
     }
     switch (event.type) {
