@@ -35,6 +35,9 @@ XPCOMUtils.defineLazyPreferenceGetter(
 // protection.test_list_urls in firefox.js).
 const LISTS_BASE = "chrome://browser/content/movshield/lists/";
 const MANIFEST_URL = LISTS_BASE + "manifest.json";
+// uBlock Origin's scriptlets (tools/build_resources.mjs). Without them the
+// `+js(...)` rules do nothing but hiding still works.
+const SCRIPTLETS_URL = LISTS_BASE + "scriptlets.json";
 // List file names come from our own manifest, but check them anyway.
 const SAFE_FILE = /^[a-z0-9-]+\.txt$/;
 
@@ -120,14 +123,25 @@ export const MovShield = {
         const started = Date.now();
         try {
           const manifest = JSON.parse(await fetchList(MANIFEST_URL));
-          const files = (manifest.lists || [])
-            .filter(list => list.default !== false && SAFE_FILE.test(list.file))
-            .map(list => LISTS_BASE + list.file);
-          if (!files.length) {
+          const lists = (manifest.lists || []).filter(
+            list => list.default !== false && SAFE_FILE.test(list.file)
+          );
+          if (!lists.length) {
             throw new Error("No filter lists in the manifest");
           }
+          const files = lists.map(list => LISTS_BASE + list.file);
           const texts = await Promise.all(files.map(fetchList));
-          await lazy.service.load(texts.join("\n"));
+          // Only uBlock Origin's own lists may use its trusted scriptlets.
+          const untrusted = [];
+          const trusted = [];
+          lists.forEach((list, i) => (list.trusted ? trusted : untrusted).push(texts[i]));
+          let scriptlets = "";
+          try {
+            scriptlets = await fetchList(SCRIPTLETS_URL);
+          } catch (err) {
+            console.error("[MovShield] Scriptlets missing, hiding only:", err);
+          }
+          await lazy.service.load(untrusted.join("\n"), trusted.join("\n"), scriptlets);
           console.log(
             `[MovShield] Element hiding ready in ${Date.now() - started} ms (${files.length} lists)`
           );
@@ -165,6 +179,8 @@ export const MovShield = {
       hide: custom.length ? hide.concat(custom) : hide,
       exceptions: Array.isArray(parsed.exceptions) ? parsed.exceptions : [],
       generichide: !!parsed.generichide,
+      // The site's scriptlets, ready to run in the page (may be "").
+      script: typeof parsed.injected_script === "string" ? parsed.injected_script : "",
     };
   },
 

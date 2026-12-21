@@ -51,7 +51,9 @@ void MovShieldService::SwapEngine(MovShieldEngine* aEngine) {
 }
 
 NS_IMETHODIMP
-MovShieldService::Load(const nsACString& aRules, JSContext* aCx,
+MovShieldService::Load(const nsACString& aRules,
+                       const nsACString& aTrustedRules,
+                       const nsACString& aResources, JSContext* aCx,
                        dom::Promise** aResult) {
   MOZ_ASSERT(NS_IsMainThread());
   NS_ENSURE_ARG_POINTER(aResult);
@@ -70,16 +72,20 @@ MovShieldService::Load(const nsACString& aRules, JSContext* aCx,
                                               promise));
   const uint32_t generation = ++mGeneration;
   nsCString rules(aRules);
+  nsCString trustedRules(aTrustedRules);
+  nsCString resources(aResources);
 
   // Parsing the lists takes a few hundred milliseconds, so it never runs on
   // the main thread.
   nsresult rv = NS_DispatchBackgroundTask(
       NS_NewRunnableFunction(
           "MovShieldService::Build",
-          [self = RefPtr{this}, rules = std::move(rules), handle,
-           generation]() {
+          [self = RefPtr{this}, rules = std::move(rules),
+           trustedRules = std::move(trustedRules),
+           resources = std::move(resources), handle, generation]() {
             MovShieldEngine* engine = nullptr;
-            nsresult buildRv = mov_shield_engine_from_list(&rules, &engine);
+            nsresult buildRv = mov_shield_engine_from_lists(
+                &rules, &trustedRules, &resources, &engine);
 
             nsresult dispatchRv = NS_DispatchToMainThread(NS_NewRunnableFunction(
                 "MovShieldService::Built",

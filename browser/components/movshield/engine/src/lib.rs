@@ -15,6 +15,7 @@
 use std::collections::HashSet;
 
 use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
+use adblock::resources::{PermissionMask, Resource};
 use adblock::Engine;
 use nserror::{nsresult, NS_ERROR_FAILURE, NS_ERROR_INVALID_ARG, NS_OK};
 use nsstring::{nsACString, nsCString};
@@ -39,29 +40,26 @@ fn is_hide_exception(line: &str) -> bool {
         })
 }
 
-/// Build an engine from the text of one or more filter lists (one rule per
-/// line). Only hiding rules and hiding exceptions are kept: with Mov's lists
-/// that is about 30 MB instead of about 90 MB for every rule.
-#[no_mangle]
-pub unsafe extern "C" fn mov_shield_engine_from_list(
-    list: &nsACString,
-    out_engine: *mut *mut MovShieldEngine,
-) -> nsresult {
-    if out_engine.is_null() {
-        return NS_ERROR_INVALID_ARG;
-    }
-    let text = String::from_utf8_lossy(list.as_ref());
+// adblock-rust permission bit 0: uBlock Origin's "trusted" scriptlets
+// (they can rewrite responses, set cookies, click elements). Only rules from
+// uBlock Origin's own lists may use them.
+const TRUSTED_SCRIPTLETS: u8 = 1;
+
+/// Add one set of lists: hiding rules (including `+js(...)` scriptlet rules)
+/// and the hiding exceptions. Network rules are left to the content
+/// classifier.
+fn add_lists(set: &mut FilterSet, text: &str, permission: u8) {
     let rules: Vec<&str> = text
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('!') && !line.starts_with('['))
         .collect();
-
-    let mut set = FilterSet::new(false);
+    let permissions = PermissionMask::from_bits(permission);
     set.add_filters(
         rules.iter(),
         ParseOptions {
             rule_types: RuleTypes::CosmeticOnly,
+            permissions,
             ..ParseOptions::default()
         },
     );
@@ -69,10 +67,42 @@ pub unsafe extern "C" fn mov_shield_engine_from_list(
         rules.iter().filter(|line| is_hide_exception(line)),
         ParseOptions {
             rule_types: RuleTypes::NetworkOnly,
+            permissions,
             ..ParseOptions::default()
         },
     );
-    let engine = Engine::from_filter_set(set, true);
+}
+
+/// Build an engine from filter list text (one rule per line). `trusted`
+/// holds lists allowed to use trusted scriptlets; `resources` is the JSON
+/// array of scriptlets (adblock-rust's Resource format, built by
+/// tools/build_resources.mjs). Bad resources JSON leaves scriptlets off but
+/// hiding still works.
+#[no_mangle]
+pub unsafe extern "C" fn mov_shield_engine_from_lists(
+    untrusted: &nsACString,
+    trusted: &nsACString,
+    resources: &nsACString,
+    out_engine: *mut *mut MovShieldEngine,
+) -> nsresult {
+    if out_engine.is_null() {
+        return NS_ERROR_INVALID_ARG;
+    }
+    let mut set = FilterSet::new(false);
+    add_lists(&mut set, &String::from_utf8_lossy(untrusted.as_ref()), 0);
+    add_lists(
+        &mut set,
+        &String::from_utf8_lossy(trusted.as_ref()),
+        TRUSTED_SCRIPTLETS,
+    );
+    let mut engine = Engine::from_filter_set(set, true);
+
+    if !resources.is_empty() {
+        if let Ok(list) = serde_json::from_slice::<Vec<Resource>>(resources.as_ref()) {
+            engine.use_resources(list);
+        }
+    }
+
     *out_engine = Box::into_raw(Box::new(MovShieldEngine { engine }));
     NS_OK
 }

@@ -12,11 +12,16 @@
 [scriptable, builtinclass, uuid(bc88815c-42db-4296-807e-19d2dde573de)]
 interface nsIMovShield : nsISupports {
   /**
-   * Build a new engine from filter list text on a background thread and
-   * swap it in when ready. Resolves to true when this engine is now in use,
-   * false if a newer load() replaced it first. Rejects if the build failed.
+   * Build a new engine on a background thread and swap it in when ready.
+   * aRules: filter lists without scriptlet trust; aTrustedRules: lists that
+   * may use uBlock Origin's trusted scriptlets; aResources: the scriptlets
+   * as JSON (adblock-rust Resource format). Resolves to true when this
+   * engine is now in use, false if a newer load() replaced it first.
+   * Rejects if the build failed.
    */
-  [implicit_jscontext] Promise load(in AUTF8String aRules);
+  [implicit_jscontext] Promise load(in AUTF8String aRules,
+                                    in AUTF8String aTrustedRules,
+                                    in AUTF8String aResources);
 
   /** True once an engine is in use. */
   readonly attribute boolean ready;

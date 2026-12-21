@@ -173,6 +173,8 @@ def main():
             "source": entry["url"],
             "region": entry.get("region", ""),
             "default": entry.get("default", True),
+            # May use uBlock Origin's trusted scriptlets (only its own lists).
+            "trusted": entry.get("trusted", False),
             "rules": len(rules),
             "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         })

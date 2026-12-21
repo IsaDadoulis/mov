@@ -18,5 +18,7 @@ browser.jar:
     content/browser/movshield/lists/ubo-cookies.txt         (lists/ubo-cookies.txt)
     content/browser/movshield/lists/adguard-turkish.txt     (lists/adguard-turkish.txt)
     content/browser/movshield/lists/manifest.json           (lists/manifest.json)
+    content/browser/movshield/lists/scriptlets.json         (lists/scriptlets.json)
+    content/browser/movshield/lists/scriptlets.source.json  (lists/scriptlets.source.json)
     content/browser/movshield/lists/NOTICE.md               (lists/NOTICE.md)
     content/browser/movshield/lists/LICENSE-GPL-3.0.txt     (lists/LICENSE-GPL-3.0.txt)

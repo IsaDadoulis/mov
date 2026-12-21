@@ -10,7 +10,8 @@
       "region": "",
       "default": true,
       "rules": 83675,
-      "sha256": "5c17b81e39a4b6a9902eec29ae1759c405a12c842d2439d904adc65335a4a20e"
+      "sha256": "5c17b81e39a4b6a9902eec29ae1759c405a12c842d2439d904adc65335a4a20e",
+      "trusted": false
     },
     {
       "id": "easyprivacy",
@@ -21,7 +22,8 @@
       "region": "",
       "default": true,
       "rules": 57102,
-      "sha256": "e3dcd989dfb26c4d57cf3e732baf2fdc5a3c03204a3d800aee5ea6fc3064592b"
+      "sha256": "e3dcd989dfb26c4d57cf3e732baf2fdc5a3c03204a3d800aee5ea6fc3064592b",
+      "trusted": false
     },
     {
       "id": "ubo-filters",
@@ -32,7 +34,8 @@
       "region": "",
       "default": true,
       "rules": 23367,
-      "sha256": "6fe7e33d1b345b82f2ac6cd7856c2b73b2ab5c04a3ce967ce07ec6a66e3b7e35"
+      "sha256": "6fe7e33d1b345b82f2ac6cd7856c2b73b2ab5c04a3ce967ce07ec6a66e3b7e35",
+      "trusted": true
     },
     {
       "id": "ubo-privacy",
@@ -43,7 +46,8 @@
       "region": "",
       "default": true,
       "rules": 1840,
-      "sha256": "355a7275eaef0524e9b9b74bc03bab9a5c40718cf511851849437cdb34581191"
+      "sha256": "355a7275eaef0524e9b9b74bc03bab9a5c40718cf511851849437cdb34581191",
+      "trusted": true
     },
     {
       "id": "ubo-unbreak",
@@ -54,7 +58,8 @@
       "region": "",
       "default": true,
       "rules": 2562,
-      "sha256": "3f150ab5ae9c05079a250fb7a6b310af46557f43c900fcf0b547a2bea6d45f6a"
+      "sha256": "3f150ab5ae9c05079a250fb7a6b310af46557f43c900fcf0b547a2bea6d45f6a",
+      "trusted": true
     },
     {
       "id": "ubo-quickfixes",
@@ -65,7 +70,8 @@
       "region": "",
       "default": true,
       "rules": 486,
-      "sha256": "b35ca380654d4d0b1e2ff63d7031337e0cbac7b8538a5ed13b3a85519dfe7bbc"
+      "sha256": "b35ca380654d4d0b1e2ff63d7031337e0cbac7b8538a5ed13b3a85519dfe7bbc",
+      "trusted": true
     },
     {
       "id": "ubo-cookies",
@@ -76,7 +82,8 @@
       "region": "",
       "default": true,
       "rules": 2390,
-      "sha256": "bf1e06ee0c69b67a4c55d56c37d56b7e17388ae432234a377991ca2333b82892"
+      "sha256": "bf1e06ee0c69b67a4c55d56c37d56b7e17388ae432234a377991ca2333b82892",
+      "trusted": true
     },
     {
       "id": "adguard-turkish",
@@ -87,7 +94,8 @@
       "region": "tr",
       "default": true,
       "rules": 6874,
-      "sha256": "bd7bb70e42c54d580f4a4fc6ae970f85d026ae7e9f46a62b47ee35b040bd2e4f"
+      "sha256": "bd7bb70e42c54d580f4a4fc6ae970f85d026ae7e9f46a62b47ee35b040bd2e4f",
+      "trusted": false
     }
   ]
 }

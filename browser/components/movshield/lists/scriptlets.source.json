@@ -1,0 +1,7 @@
+{
+  "source": "https://github.com/gorhill/uBlock",
+  "commit": "5f4b98cf0e1ee7c27a10df7f8c6052c9d26c59e2",
+  "license": "GPL-3.0-or-later",
+  "built": "2026-12-21T17:54:56Z",
+  "scriptlets": 154
+}

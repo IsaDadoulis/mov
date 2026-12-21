@@ -80,7 +80,7 @@ export class MovShieldParent extends JSWindowActorParent {
           return null;
         }
         this.#exceptions = rules.exceptions;
-        return { hide: rules.hide, generichide: rules.generichide };
+        return { hide: rules.hide, generichide: rules.generichide, script: rules.script };
       }
       case "MovShield:Generic": {
         if (!this.#pageUrl() || this.#turnedOff()) {

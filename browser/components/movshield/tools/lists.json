@@ -1,20 +1,61 @@
 {
   "lists": [
-    { "id": "easylist", "title": "EasyList", "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist.txt" },
-    { "id": "easyprivacy", "title": "EasyPrivacy", "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
-      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easyprivacy.txt" },
-    { "id": "ubo-filters", "title": "uBlock filters", "license": "GPL-3.0",
-      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt" },
-    { "id": "ubo-privacy", "title": "uBlock filters – Privacy", "license": "GPL-3.0",
-      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt" },
-    { "id": "ubo-unbreak", "title": "uBlock filters – Unbreak", "license": "GPL-3.0",
-      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt" },
-    { "id": "ubo-quickfixes", "title": "uBlock filters – Quick fixes", "license": "GPL-3.0",
-      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt" },
-    { "id": "ubo-cookies", "title": "uBlock filters – Cookie notices", "license": "GPL-3.0",
-      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt" },
-    { "id": "adguard-turkish", "title": "AdGuard Turkish filter", "license": "GPL-3.0", "region": "tr",
-      "url": "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/13.txt" }
+    {
+      "id": "easylist",
+      "title": "EasyList",
+      "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist.txt",
+      "trusted": false
+    },
+    {
+      "id": "easyprivacy",
+      "title": "EasyPrivacy",
+      "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easyprivacy.txt",
+      "trusted": false
+    },
+    {
+      "id": "ubo-filters",
+      "title": "uBlock filters",
+      "license": "GPL-3.0",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+      "trusted": true
+    },
+    {
+      "id": "ubo-privacy",
+      "title": "uBlock filters – Privacy",
+      "license": "GPL-3.0",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+      "trusted": true
+    },
+    {
+      "id": "ubo-unbreak",
+      "title": "uBlock filters – Unbreak",
+      "license": "GPL-3.0",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
+      "trusted": true
+    },
+    {
+      "id": "ubo-quickfixes",
+      "title": "uBlock filters – Quick fixes",
+      "license": "GPL-3.0",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
+      "trusted": true
+    },
+    {
+      "id": "ubo-cookies",
+      "title": "uBlock filters – Cookie notices",
+      "license": "GPL-3.0",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
+      "trusted": true
+    },
+    {
+      "id": "adguard-turkish",
+      "title": "AdGuard Turkish filter",
+      "license": "GPL-3.0",
+      "region": "tr",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/13.txt",
+      "trusted": false
+    }
   ]
 }

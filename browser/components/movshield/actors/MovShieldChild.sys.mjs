@@ -11,6 +11,9 @@
 
 import { clearTimeout, setTimeout } from "resource://gre/modules/Timer.sys.mjs";
 
+// Longest time a page's parser is held while its scriptlets are prepared.
+const MAX_PARSER_HOLD_MS = 1000;
+
 const BATCH_DELAY_MS = 250;
 const BATCH_SIZE = 1000; // tokens per query (the parent caps it too)
 const MAX_TOKENS_PER_PAGE = 20000; // stop watching very large/busy pages
@@ -206,11 +209,29 @@ export class MovShieldChild extends JSWindowActorChild {
       return;
     }
     this.#started = true;
+
+    // Hold the page's parser until its scriptlets have run, so they are in
+    // place before the page's own scripts (Firefox does the same for
+    // document_start content scripts). Always released, at the latest
+    // after MAX_PARSER_HOLD_MS.
+    let release;
+    const gate = new Promise(resolve => (release = resolve));
+    const timer = setTimeout(release, MAX_PARSER_HOLD_MS);
+    try {
+      this.document.blockParsing(gate, { blockScriptCreated: false });
+    } catch {}
+
     let rules;
     try {
       rules = await this.sendQuery("MovShield:Page");
+      if (rules?.script) {
+        await this.#runScriptlets(rules.script);
+      }
     } catch {
-      return; // page went away before the answer came back
+      // page went away before the answer came back
+    } finally {
+      clearTimeout(timer);
+      release();
     }
     if (!rules) {
       return;
@@ -221,6 +242,28 @@ export class MovShieldChild extends JSWindowActorChild {
       if (this.document && this.document.readyState !== "loading") {
         this.#watch();
       }
+    }
+  }
+
+  /**
+   * Run the site's scriptlets in the page's own JavaScript world, the way
+   * Firefox runs extension "MAIN world" scripts. The file name is hidden so
+   * pages can't read the code from error stacks.
+   */
+  async #runScriptlets(code) {
+    if (typeof code !== "string" || !code || !this.contentWindow) {
+      return;
+    }
+    try {
+      const script = await ChromeUtils.compileScript(
+        "data:text/javascript;charset=utf-8," + encodeURIComponent(code),
+        { filename: "<anonymous code>" }
+      );
+      if (this.contentWindow) {
+        script.executeInGlobal(this.contentWindow, { reportExceptions: false });
+      }
+    } catch (err) {
+      console.error("[MovShield] Scriptlets failed:", err);
     }
   }
 
