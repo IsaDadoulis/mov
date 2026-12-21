@@ -24,6 +24,7 @@ export class MovShieldChild extends JSWindowActorChild {
   #seenIds = new Set();
   #pendingClasses = [];
   #pendingIds = [];
+  #picker = null; // set while "Hide an element" is active
 
   handleEvent(event) {
     // Each window's events reach only its own actor, so no target check is
@@ -43,6 +44,161 @@ export class MovShieldChild extends JSWindowActorChild {
 
   didDestroy() {
     this.#stopWatching();
+    this.#stopPicker();
+  }
+
+  receiveMessage(message) {
+    if (message.name === "MovShield:Pick") {
+      this.#startPicker();
+    }
+  }
+
+  // "Hide an element": the next element the user clicks is hidden and
+  // remembered for this site. Hover shows an outline; Esc cancels.
+  #startPicker() {
+    const win = this.contentWindow;
+    const doc = this.document;
+    if (this.#picker || !win || !doc?.documentElement) {
+      return;
+    }
+    const banner = doc.createElement("div");
+    banner.textContent = "Mov Shield: click the part of the page to hide · Esc to cancel";
+    banner.setAttribute(
+      "style",
+      "all:initial;position:fixed;top:0;left:0;right:0;z-index:2147483647;" +
+        "padding:8px 12px;background:#6d28d9;color:#fff;" +
+        "font:14px system-ui,sans-serif;text-align:center;pointer-events:none;"
+    );
+    doc.documentElement.append(banner);
+
+    const picker = { banner, current: null, saved: null, handlers: [] };
+    const unmark = () => {
+      const el = picker.current;
+      if (el && picker.saved) {
+        el.style.setProperty("outline", picker.saved.value, picker.saved.priority);
+      }
+      picker.current = null;
+      picker.saved = null;
+    };
+    const mark = el => {
+      if (el === picker.current) {
+        return;
+      }
+      unmark();
+      if (!el || el === doc.documentElement || el === doc.body || el === banner) {
+        return;
+      }
+      picker.current = el;
+      picker.saved = {
+        value: el.style.getPropertyValue("outline"),
+        priority: el.style.getPropertyPriority("outline"),
+      };
+      el.style.setProperty("outline", "3px solid #6d28d9", "important");
+    };
+    const swallow = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+    };
+    const on = (type, fn) => {
+      win.addEventListener(type, fn, { capture: true });
+      picker.handlers.push([type, fn]);
+    };
+    on("mouseover", event => mark(event.target));
+    for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "auxclick"]) {
+      on(type, swallow);
+    }
+    on("click", event => {
+      swallow(event);
+      const el = picker.current;
+      unmark();
+      const selector = el ? this.#selectorFor(el) : null;
+      this.#stopPicker();
+      if (!selector) {
+        return;
+      }
+      this.#addSheet([selector]);
+      this.sendQuery("MovShield:AddRule", { selector }).catch(() => {});
+    });
+    on("keydown", event => {
+      if (event.key === "Escape") {
+        swallow(event);
+        unmark();
+        this.#stopPicker();
+      }
+    });
+    picker.unmark = unmark;
+    this.#picker = picker;
+  }
+
+  #stopPicker() {
+    const picker = this.#picker;
+    if (!picker) {
+      return;
+    }
+    this.#picker = null;
+    picker.unmark?.();
+    try {
+      const win = this.contentWindow;
+      for (const [type, fn] of picker.handlers) {
+        win?.removeEventListener(type, fn, { capture: true });
+      }
+    } catch {}
+    picker.banner.remove();
+  }
+
+  /** A CSS selector that matches only this element, preferring stable names. */
+  #selectorFor(el) {
+    const doc = this.document;
+    const esc = value => this.contentWindow.CSS.escape(value);
+    // Long names or ones full of digits are usually generated and change.
+    const stable = name => !!name && name.length <= 60 && !/\d{4,}/.test(name);
+    const unique = selector => {
+      try {
+        return doc.querySelectorAll(selector).length === 1;
+      } catch {
+        return false;
+      }
+    };
+    if (stable(el.id) && unique(`#${esc(el.id)}`)) {
+      return `#${esc(el.id)}`;
+    }
+    const parts = [];
+    let node = el;
+    for (let depth = 0; depth < 6 && node && node.nodeType === 1; depth++) {
+      if (node === doc.documentElement || node === doc.body) {
+        break;
+      }
+      if (stable(node.id)) {
+        parts.unshift(`#${esc(node.id)}`);
+        const byId = parts.join(" > ");
+        if (unique(byId)) {
+          return byId;
+        }
+        parts.shift();
+      }
+      let part = node.localName;
+      const classes = Array.from(node.classList).filter(stable).slice(0, 3);
+      if (classes.length) {
+        part += classes.map(name => `.${esc(name)}`).join("");
+      }
+      if (unique([part, ...parts].join(" > "))) {
+        return [part, ...parts].join(" > ");
+      }
+      const parent = node.parentElement;
+      if (parent) {
+        const same = Array.from(parent.children).filter(child => child.localName === node.localName);
+        if (same.length > 1) {
+          part += `:nth-of-type(${same.indexOf(node) + 1})`;
+        }
+      }
+      parts.unshift(part);
+      if (unique(parts.join(" > "))) {
+        return parts.join(" > ");
+      }
+      node = parent;
+    }
+    return null;
   }
 
   async #start() {

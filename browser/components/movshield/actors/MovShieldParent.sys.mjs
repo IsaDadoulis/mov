@@ -38,14 +38,44 @@ export class MovShieldParent extends JSWindowActorParent {
     return uri.spec;
   }
 
+  #pageHost() {
+    try {
+      return this.manager?.documentURI?.host || "";
+    } catch {
+      return "";
+    }
+  }
+
+  #isPrivate() {
+    return !!this.browsingContext?.usePrivateBrowsing;
+  }
+
+  /**
+   * Is Mov Shield turned off for the tab's site? Same exception list as
+   * Firefox's protections (ContentBlockingAllowList), which also switches
+   * off network blocking there.
+   */
+  #turnedOff() {
+    const principal =
+      this.browsingContext?.top?.currentWindowGlobal?.contentBlockingAllowListPrincipal;
+    if (!principal?.isContentPrincipal) {
+      return false;
+    }
+    const type = this.#isPrivate() ? "trackingprotection-pb" : "trackingprotection";
+    return (
+      Services.perms.testExactPermissionFromPrincipal(principal, type) ===
+      Services.perms.ALLOW_ACTION
+    );
+  }
+
   async receiveMessage(message) {
     switch (message.name) {
       case "MovShield:Page": {
         const url = this.#pageUrl();
-        if (!url) {
+        if (!url || this.#turnedOff()) {
           return null;
         }
-        const rules = await MovShield.pageRules(url);
+        const rules = await MovShield.pageRules(url, this.#pageHost(), this.#isPrivate());
         if (!rules) {
           return null;
         }
@@ -53,7 +83,7 @@ export class MovShieldParent extends JSWindowActorParent {
         return { hide: rules.hide, generichide: rules.generichide };
       }
       case "MovShield:Generic": {
-        if (!this.#pageUrl()) {
+        if (!this.#pageUrl() || this.#turnedOff()) {
           return [];
         }
         const classes = cleanTokens(message.data?.classes);
@@ -62,6 +92,14 @@ export class MovShieldParent extends JSWindowActorParent {
           return [];
         }
         return MovShield.genericRules(classes, ids, this.#exceptions);
+      }
+      case "MovShield:AddRule": {
+        // The host comes from the parent's own record of the page.
+        const host = this.#pageHost();
+        if (!this.#pageUrl() || !host) {
+          return false;
+        }
+        return MovShield.addHidden(host, message.data?.selector, this.#isPrivate());
       }
     }
     return null;

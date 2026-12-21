@@ -40,6 +40,62 @@ const SAFE_FILE = /^[a-z0-9-]+\.txt$/;
 
 let gLoading = null;
 
+// Elements the user hid with "Hide an element", per site. Saved in the
+// profile (movshield-rules.json); private windows keep theirs in memory only.
+const RULES_FILE = "movshield-rules.json";
+const MAX_RULES_PER_SITE = 200;
+const MAX_SITES = 1000;
+const MAX_SELECTOR_LENGTH = 500;
+let gRulesPromise = null;
+const gPrivateRules = new Map();
+
+function isValidSelector(selector) {
+  return (
+    typeof selector === "string" &&
+    selector.length > 0 &&
+    selector.length <= MAX_SELECTOR_LENGTH &&
+    !/[{}<]/.test(selector)
+  );
+}
+
+function rulesPath() {
+  return PathUtils.join(PathUtils.profileDir, RULES_FILE);
+}
+
+function loadRules() {
+  if (!gRulesPromise) {
+    gRulesPromise = (async () => {
+      const rules = new Map();
+      try {
+        const data = await IOUtils.readJSON(rulesPath());
+        for (const [host, list] of Object.entries(data?.sites || {})) {
+          if (Array.isArray(list) && rules.size < MAX_SITES) {
+            rules.set(host, list.filter(isValidSelector).slice(0, MAX_RULES_PER_SITE));
+          }
+        }
+      } catch (err) {
+        if (err?.name !== "NotFoundError") {
+          console.error("[MovShield] Couldn't read hidden elements:", err);
+        }
+      }
+      return rules;
+    })();
+  }
+  return gRulesPromise;
+}
+
+async function saveRules(rules) {
+  try {
+    await IOUtils.writeJSON(
+      rulesPath(),
+      { version: 1, sites: Object.fromEntries(rules) },
+      { tmpPath: rulesPath() + ".tmp" }
+    );
+  } catch (err) {
+    console.error("[MovShield] Couldn't save hidden elements:", err);
+  }
+}
+
 async function fetchList(url) {
   const response = await fetch(url);
   if (!response.ok) {
@@ -91,22 +147,68 @@ export const MovShield = {
    * @param {string} url http(s) URL of the document.
    * @returns {Promise<{hide: string[], exceptions: string[], generichide: boolean} | null>}
    */
-  async pageRules(url) {
-    if (!this.enabled || !(await this.ensureLoaded())) {
+  async pageRules(url, host = "", isPrivate = false) {
+    if (!this.enabled) {
       return null;
     }
-    let parsed;
-    try {
-      parsed = JSON.parse(lazy.service.cosmeticResources(url));
-    } catch (err) {
-      console.error("[MovShield] cosmeticResources failed:", err);
-      return null;
+    const custom = host ? await this.hiddenSelectors(host, isPrivate) : [];
+    let parsed = {};
+    if (await this.ensureLoaded()) {
+      try {
+        parsed = JSON.parse(lazy.service.cosmeticResources(url));
+      } catch (err) {
+        console.error("[MovShield] cosmeticResources failed:", err);
+      }
     }
+    const hide = Array.isArray(parsed.hide_selectors) ? parsed.hide_selectors : [];
     return {
-      hide: Array.isArray(parsed.hide_selectors) ? parsed.hide_selectors : [],
+      hide: custom.length ? hide.concat(custom) : hide,
       exceptions: Array.isArray(parsed.exceptions) ? parsed.exceptions : [],
       generichide: !!parsed.generichide,
     };
+  },
+
+  /** Selectors the user hid on this site (saved ones, plus this private session's). */
+  async hiddenSelectors(host, isPrivate = false) {
+    const saved = (await loadRules()).get(host) || [];
+    const session = isPrivate ? gPrivateRules.get(host) || [] : [];
+    return session.length ? saved.concat(session) : saved;
+  },
+
+  async hiddenCount(host, isPrivate = false) {
+    return (await this.hiddenSelectors(host, isPrivate)).length;
+  },
+
+  /** Remember an element the user hid. Private windows don't write to disk. */
+  async addHidden(host, selector, isPrivate = false) {
+    if (!host || !isValidSelector(selector)) {
+      return false;
+    }
+    const rules = isPrivate ? gPrivateRules : await loadRules();
+    const list = rules.get(host) || [];
+    if (list.includes(selector) || list.length >= MAX_RULES_PER_SITE) {
+      return false;
+    }
+    if (!rules.has(host) && rules.size >= MAX_SITES) {
+      return false;
+    }
+    rules.set(host, list.concat(selector));
+    if (!isPrivate) {
+      await saveRules(rules);
+    }
+    return true;
+  },
+
+  /** Forget every element the user hid on this site. */
+  async clearHidden(host, isPrivate = false) {
+    gPrivateRules.delete(host);
+    if (isPrivate) {
+      return;
+    }
+    const rules = await loadRules();
+    if (rules.delete(host)) {
+      await saveRules(rules);
+    }
   },
 
   /**

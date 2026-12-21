@@ -2,8 +2,13 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-# Mov Shield's compiled filter lists (see tools/README.md) and their notices.
+# Mov Shield's toolbar button, its icons, and the compiled filter lists
+# (see tools/README.md) with their notices.
 browser.jar:
+    content/browser/movshield/movshield-window.js       (ui/movshield-window.js)
+    content/browser/movshield/movshield.css             (ui/movshield.css)
+    content/browser/movshield/icons/movshield.svg       (icons/movshield.svg)
+    content/browser/movshield/icons/movshield-off.svg   (icons/movshield-off.svg)
     content/browser/movshield/lists/easylist.txt            (lists/easylist.txt)
     content/browser/movshield/lists/easyprivacy.txt         (lists/easyprivacy.txt)
     content/browser/movshield/lists/ubo-filters.txt         (lists/ubo-filters.txt)

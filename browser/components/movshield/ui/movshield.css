@@ -1,0 +1,113 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/* Mov Shield toolbar button and panel (Crisp: square corners, Mov purple). */
+
+#movshield-button {
+  list-style-image: url("chrome://browser/content/movshield/icons/movshield.svg");
+}
+#movshield-button[shield-off] {
+  list-style-image: url("chrome://browser/content/movshield/icons/movshield-off.svg");
+}
+
+#movshield-panel {
+  --ms-text: #1f1b2e;
+  --ms-muted: #655f75;
+  --ms-line: #dedae8;
+  --ms-card: #fbfafd;
+  --ms-accent: #6d28d9;
+  --ms-accent-soft: #ede9fe;
+}
+@media (prefers-color-scheme: dark) {
+  #movshield-panel {
+    --ms-text: #ece9f3;
+    --ms-muted: #a49eb3;
+    --ms-line: #2e2939;
+    --ms-card: #1e1a28;
+    --ms-accent: #a78bfa;
+    --ms-accent-soft: #2e2650;
+  }
+}
+
+#movshield-panel .movshield-box {
+  width: 290px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ms-text);
+  font: menu;
+}
+#movshield-panel .movshield-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#movshield-panel .movshield-logo {
+  width: 20px;
+  height: 20px;
+}
+#movshield-panel .movshield-title {
+  font-weight: 600;
+  font-size: 1.1em;
+}
+#movshield-panel .movshield-site {
+  color: var(--ms-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#movshield-panel button {
+  appearance: none;
+  border-radius: 0;
+  font: inherit;
+  cursor: pointer;
+  text-align: start;
+}
+#movshield-panel .movshield-toggle {
+  padding: 10px 12px;
+  border: none;
+  background: var(--ms-accent);
+  color: #fff;
+  font-weight: 600;
+}
+@media (prefers-color-scheme: dark) {
+  #movshield-panel .movshield-toggle {
+    color: #16131d;
+  }
+}
+#movshield-panel .movshield-toggle.is-off {
+  background: var(--ms-card);
+  color: var(--ms-text);
+  border: 1px solid var(--ms-line);
+}
+#movshield-panel .movshield-toggle:disabled {
+  background: var(--ms-card);
+  color: var(--ms-muted);
+  border: 1px solid var(--ms-line);
+  cursor: default;
+}
+#movshield-panel .movshield-stats {
+  color: var(--ms-text);
+}
+#movshield-panel .movshield-stats:empty {
+  display: none;
+}
+#movshield-panel .movshield-action {
+  padding: 8px 12px;
+  border: 1px solid var(--ms-line);
+  background: var(--ms-card);
+  color: var(--ms-text);
+}
+#movshield-panel .movshield-action:hover {
+  border-color: var(--ms-accent);
+}
+#movshield-panel button:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 2px;
+}
+#movshield-panel .movshield-note {
+  color: var(--ms-muted);
+  font-size: 0.9em;
+}
