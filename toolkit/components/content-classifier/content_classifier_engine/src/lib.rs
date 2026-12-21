@@ -55,9 +55,13 @@ pub unsafe extern "C" fn content_classifier_engine_from_rules(
         .map(|r| String::from_utf8_lossy(r.as_ref()).to_string())
         .collect();
 
+    // Mov: network rules only. Element hiding is done by Mov Shield
+    // (browser/components/movshield), so keeping cosmetic rules here would
+    // only cost memory (~30 MB with Mov's lists).
     let engine = Engine::from_rules(
         rules_vec,
         adblock::lists::ParseOptions {
+            rule_types: adblock::lists::RuleTypes::NetworkOnly,
             ..adblock::lists::ParseOptions::default()
         },
     );

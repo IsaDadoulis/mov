@@ -100,22 +100,35 @@ const RAN_OUT_OF_ROOM =
 const CUT_OFF_NOTE =
   "\n\n*…I hit my length limit here. Say **continue** and I'll pick up where I stopped.*";
 
+// Browser requests are handled before a message reaches the chat model, so
+// one that arrives here wasn't understood (often misheard voice). Without
+// this the model says it "cannot perform actions", which is wrong in Mov.
+const BROWSER_ACTIONS_NOTE =
+  "Mov can also act in the browser for the user: open websites, search the web or the current site " +
+  "(such as YouTube), open, close and switch tabs, go back, scroll, zoom and summarize the page. " +
+  "Those requests are carried out before messages reach you. If a message looks like a browser request " +
+  "that was not carried out, for example a misheard voice message, never say you can't do browser actions: " +
+  "say you didn't catch it and ask the user to say it again, starting with a word like \"search\", \"open\" or \"go to\".";
+
 const SYSTEM_PROMPTS = {
   fast: [
     `You are ${PouliEdition.name}, the built-in AI assistant for Mov Browser.`,
     "Provide concise, direct, and factual answers for technical, scientific, web, and reference topics.",
+    BROWSER_ACTIONS_NOTE,
     CORE_GUARDRAILS,
   ].join("\n\n"),
 
   deep: [
     `You are ${PouliEdition.name} operating in Deep Reasoning Mode.`,
     "Focus on structured technical reasoning, software development, data analysis, and mathematics.",
+    BROWSER_ACTIONS_NOTE,
     CORE_GUARDRAILS,
   ].join("\n\n"),
 
   extended: [
     `You are ${PouliEdition.name} operating in Extended Mode powered by a local native engine.`,
     "Assist with advanced software engineering, code generation, logic problems, and objective STEM subjects.",
+    BROWSER_ACTIONS_NOTE,
     CORE_GUARDRAILS,
   ].join("\n\n"),
 

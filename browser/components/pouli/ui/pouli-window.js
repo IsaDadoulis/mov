@@ -69,6 +69,10 @@ var MovAskPouli = {
         await SidebarController.show(this.SIDEBAR_ID);
       }
       const panel = await this._panel();
+      if (!panel) {
+        console.error("[Pouli] New tab action: the Pouli panel didn't load");
+        return undefined;
+      }
       if (action === "fill") {
         panel?.fill(text);
       } else if (action === "attach") {

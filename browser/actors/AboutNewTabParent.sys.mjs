@@ -14,10 +14,16 @@ ChromeUtils.defineESModuleGetters(lazy, {
 // fills its box or opens its file picker: nothing the user can't do there.
 const MOV_POULI_ACTIONS = new Set(["ask", "fill", "attach"]);
 function movAskPouli(actor, data) {
-  const win = actor.browsingContext.top.embedderElement?.ownerGlobal;
+  // The browser window that shows this tab (same lookup as BlockedSiteParent).
+  const win = actor.browsingContext.topChromeWindow;
   const action = MOV_POULI_ACTIONS.has(data?.action) ? data.action : "ask";
   const text = typeof data?.text === "string" ? data.text.slice(0, 500) : "";
-  win?.MovAskPouli?.openWith(action, text);
+  if (!win?.MovAskPouli) {
+    console.error("[Pouli] New tab: no browser window with Pouli for this tab");
+    return;
+  }
+  console.log(`[Pouli] New tab asked for "${action}"`);
+  win.MovAskPouli.openWith(action, text);
 }
 
 // A mapping of loaded new tab pages, where the mapping is:

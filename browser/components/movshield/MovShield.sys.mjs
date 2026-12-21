@@ -30,9 +30,13 @@ XPCOMUtils.defineLazyPreferenceGetter(
   false
 );
 
-// Bundled lists, parsed together. EasyList is the one the network blocker
-// already uses; its "##" hiding rules are what Mov Shield adds.
-const LISTS = ["resource://gre/res/content_classifier/easylist.txt"];
+// Bundled lists, compiled by tools/build_lists.py. The manifest names them;
+// network blocking reads the same files (privacy.trackingprotection.content.
+// protection.test_list_urls in firefox.js).
+const LISTS_BASE = "chrome://browser/content/movshield/lists/";
+const MANIFEST_URL = LISTS_BASE + "manifest.json";
+// List file names come from our own manifest, but check them anyway.
+const SAFE_FILE = /^[a-z0-9-]+\.txt$/;
 
 let gLoading = null;
 
@@ -59,10 +63,17 @@ export const MovShield = {
       gLoading = (async () => {
         const started = Date.now();
         try {
-          const texts = await Promise.all(LISTS.map(fetchList));
+          const manifest = JSON.parse(await fetchList(MANIFEST_URL));
+          const files = (manifest.lists || [])
+            .filter(list => list.default !== false && SAFE_FILE.test(list.file))
+            .map(list => LISTS_BASE + list.file);
+          if (!files.length) {
+            throw new Error("No filter lists in the manifest");
+          }
+          const texts = await Promise.all(files.map(fetchList));
           await lazy.service.load(texts.join("\n"));
           console.log(
-            `[MovShield] Element hiding ready in ${Date.now() - started} ms`
+            `[MovShield] Element hiding ready in ${Date.now() - started} ms (${files.length} lists)`
           );
           return true;
         } catch (err) {

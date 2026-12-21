@@ -1,0 +1,17 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# Mov Shield's compiled filter lists (see tools/README.md) and their notices.
+browser.jar:
+    content/browser/movshield/lists/easylist.txt            (lists/easylist.txt)
+    content/browser/movshield/lists/easyprivacy.txt         (lists/easyprivacy.txt)
+    content/browser/movshield/lists/ubo-filters.txt         (lists/ubo-filters.txt)
+    content/browser/movshield/lists/ubo-privacy.txt         (lists/ubo-privacy.txt)
+    content/browser/movshield/lists/ubo-unbreak.txt         (lists/ubo-unbreak.txt)
+    content/browser/movshield/lists/ubo-quickfixes.txt      (lists/ubo-quickfixes.txt)
+    content/browser/movshield/lists/ubo-cookies.txt         (lists/ubo-cookies.txt)
+    content/browser/movshield/lists/adguard-turkish.txt     (lists/adguard-turkish.txt)
+    content/browser/movshield/lists/manifest.json           (lists/manifest.json)
+    content/browser/movshield/lists/NOTICE.md               (lists/NOTICE.md)
+    content/browser/movshield/lists/LICENSE-GPL-3.0.txt     (lists/LICENSE-GPL-3.0.txt)

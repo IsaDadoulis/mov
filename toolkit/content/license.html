@@ -56,6 +56,10 @@
       <li><a href="about:license#lgpl-3.0">GNU Lesser General Public License 3.0</a>
       <br><br>
       </li>
+      <!-- Mov -->
+      <li><a href="about:license#mov-shield">Mov Shield filter lists (GNU General Public License 3.0)</a>
+      <br><br>
+      </li>
       <li><a href="about:license#acorn">acorn License</a></li>
 #ifdef MOZ_INSTALL_TRACKING
       <li><a href="about:license#adjust">Adjust SDK License</a></li>
@@ -197,6 +201,36 @@ product.
         <th>License</th>
       </thead>
       <tbody>
+        <!-- Mov -->
+        <tr>
+          <td>
+            <h1 id="mov-shield">Mov Shield filter lists</h1>
+          </td>
+          <td>
+            <ul>
+              <li><code>browser/components/movshield/lists/</code></li>
+            </ul>
+          </td>
+          <td>
+            <p>Mov Shield, Mov's ad and tracker blocker, uses these filter lists, which are
+            third-party works distributed under the GNU General Public License version 3:</p>
+            <ul>
+              <li>EasyList and EasyPrivacy, by the EasyList authors
+              (<a href="https://easylist.to/">easylist.to</a>; dual-licensed GPL 3.0 or later /
+              CC BY-SA 3.0, used here under the GPL)</li>
+              <li>uBlock filters (Ads, Privacy, Unbreak, Quick fixes, Cookie notices), by Raymond Hill
+              and the uAssets contributors
+              (<a href="https://github.com/uBlockOrigin/uAssets">github.com/uBlockOrigin/uAssets</a>)</li>
+              <li>AdGuard Turkish filter, by AdGuard Software Ltd and contributors
+              (<a href="https://github.com/AdguardTeam/AdguardFilters">github.com/AdguardTeam/AdguardFilters</a>)</li>
+            </ul>
+            <p>Mov ships compiled copies (conditional sections resolved, comments removed). The sources,
+            the compiler and the full license text are in Mov's public source code, and the license is also
+            included with Mov:
+            <a href="chrome://browser/content/movshield/lists/LICENSE-GPL-3.0.txt">GNU General Public License 3.0</a>,
+            <a href="chrome://browser/content/movshield/lists/NOTICE.md">list notices</a>.</p>
+          </td>
+        </tr>
         <tr>
           <td>
             <h1 id="mpl">Mozilla Public License 2.0</h1>

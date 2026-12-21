@@ -84,6 +84,25 @@ export function looksLikeBrowserAction(text) {
   return !isWorkRequest(text) && ACTION_WORDS.some(re => re.test(text));
 }
 
+// Short replies that are never commands, so a spoken "thanks" doesn't cost
+// an agent call.
+const SMALL_TALK =
+  /^\s*(hi|hey|hello|thanks|thank you|ok(ay)?|yes|no|nice|great|cool|good( job)?|merhaba|selam|teşekkür(ler| ederim)?|sağ ?ol|tamam|evet|hayır|güzel|مرحبا|شكرا|نعم|لا|تمام|γεια( σου)?|ευχαριστώ|ναι|όχι|εντάξει)[\s.!?,؟;]*$/iu;
+
+/**
+ * A short spoken message with no action word may still be a command that
+ * speech recognition garbled ("says here" for "search here"). Those go to
+ * the agent too, which is told voice text can be misheard; if it picks no
+ * action, the message goes on to the chat as usual. Typed text never uses this.
+ */
+export function mightBeSpokenCommand(text) {
+  const t = String(text || "").trim();
+  if (!t || t.length > 100 || t.split(/\s+/).length > 12) {
+    return false;
+  }
+  return !SMALL_TALK.test(t) && !isWorkRequest(t);
+}
+
 // Coding, maths and science requests never go to the browser agent, even
 // when they contain words like "open" or "find" ("write a function to open a
 // file", "find the derivative of x²"): they go straight to the chat.

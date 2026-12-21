@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use adblock::lists::ParseOptions;
+use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
 use adblock::Engine;
 use nserror::{nsresult, NS_ERROR_FAILURE, NS_ERROR_INVALID_ARG, NS_OK};
 use nsstring::{nsACString, nsCString};
@@ -24,9 +24,24 @@ pub struct MovShieldEngine {
     engine: Engine,
 }
 
+// Network exceptions that switch hiding off for a site ("@@||site^$generichide").
+// They are the only network rules the hiding engine needs; network blocking
+// itself is done by the content classifier.
+const HIDE_EXCEPTION_OPTIONS: [&str; 6] =
+    ["generichide", "ghide", "elemhide", "ehide", "specifichide", "shide"];
+
+fn is_hide_exception(line: &str) -> bool {
+    line.starts_with("@@")
+        && line.rfind('$').map_or(false, |i| {
+            line[i + 1..]
+                .split(',')
+                .any(|option| HIDE_EXCEPTION_OPTIONS.contains(&option.trim()))
+        })
+}
+
 /// Build an engine from the text of one or more filter lists (one rule per
-/// line). Comments and list headers are skipped here so the parser doesn't
-/// have to.
+/// line). Only hiding rules and hiding exceptions are kept: with Mov's lists
+/// that is about 30 MB instead of about 90 MB for every rule.
 #[no_mangle]
 pub unsafe extern "C" fn mov_shield_engine_from_list(
     list: &nsACString,
@@ -42,7 +57,22 @@ pub unsafe extern "C" fn mov_shield_engine_from_list(
         .filter(|line| !line.is_empty() && !line.starts_with('!') && !line.starts_with('['))
         .collect();
 
-    let engine = Engine::from_rules(rules, ParseOptions::default());
+    let mut set = FilterSet::new(false);
+    set.add_filters(
+        rules.iter(),
+        ParseOptions {
+            rule_types: RuleTypes::CosmeticOnly,
+            ..ParseOptions::default()
+        },
+    );
+    set.add_filters(
+        rules.iter().filter(|line| is_hide_exception(line)),
+        ParseOptions {
+            rule_types: RuleTypes::NetworkOnly,
+            ..ParseOptions::default()
+        },
+    );
+    let engine = Engine::from_filter_set(set, true);
     *out_engine = Box::into_raw(Box::new(MovShieldEngine { engine }));
     NS_OK
 }

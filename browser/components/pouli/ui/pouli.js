@@ -27,7 +27,7 @@ const { PouliEdition, tierConfig, modelConfig } = ChromeUtils.importESModule(
 const { attachVoiceUI } = ChromeUtils.importESModule(
   "resource:///modules/PouliVoiceUI.sys.mjs"
 );
-const { runBrowserCommand, looksLikeBrowserAction, asksAboutPage, ACTION_TEXT, factSubject, lookupWikipedia, textLanguage } =
+const { runBrowserCommand, looksLikeBrowserAction, mightBeSpokenCommand, asksAboutPage, ACTION_TEXT, factSubject, lookupWikipedia, textLanguage } =
   ChromeUtils.importESModule(
   "resource:///modules/PouliAgent.sys.mjs"
 );
@@ -1605,7 +1605,8 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
   attachPin(userMsg, text, { source: "user" });
 
   // Browser actions, typed or spoken: the agent does them in the selected mode.
-  if (!images.length && looksLikeBrowserAction(text)) {
+  // Short spoken messages try the agent too, in case a command was misheard.
+  if (!images.length && (looksLikeBrowserAction(text) || (voice && mightBeSpokenCommand(text)))) {
     const outcome = await runAction(text, voice?.language || "", !!voice);
     if (outcome !== "none") {
       return outcome;

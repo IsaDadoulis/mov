@@ -2484,7 +2484,8 @@ pref("privacy.trackingprotection.content.protection.enabled", true);
 // Mov: Mov Shield hides leftover ad boxes using EasyList's element-hiding
 // rules. Follows the "Block ads and trackers" switch above.
 pref("browser.movshield.enabled", true);
-pref("privacy.trackingprotection.content.protection.test_list_urls", "resource://gre/res/content_classifier/easylist.txt");
+// Mov: network blocking uses Mov Shield's compiled lists (browser/components/movshield/lists).
+pref("privacy.trackingprotection.content.protection.test_list_urls", "chrome://browser/content/movshield/lists/easylist.txt|chrome://browser/content/movshield/lists/easyprivacy.txt|chrome://browser/content/movshield/lists/ubo-filters.txt|chrome://browser/content/movshield/lists/ubo-privacy.txt|chrome://browser/content/movshield/lists/ubo-unbreak.txt|chrome://browser/content/movshield/lists/ubo-quickfixes.txt|chrome://browser/content/movshield/lists/ubo-cookies.txt|chrome://browser/content/movshield/lists/adguard-turkish.txt");
 pref("privacy.trackingprotection.content.protection.engines", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers,test_block");
 pref("privacy.trackingprotection.content.protection.engines.pbmode", "trackers,social-trackers,fingerprinters,email-trackers,cryptominers,test_block");
 
