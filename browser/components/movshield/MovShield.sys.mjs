@@ -14,6 +14,9 @@ const lazy = {};
 ChromeUtils.defineLazyGetter(lazy, "service", () =>
   Cc["@movbrowser.com/shield;1"].getService(Ci.nsIMovShield)
 );
+ChromeUtils.defineESModuleGetters(lazy, {
+  compilePageRules: "chrome://browser/content/movshield/MovShieldProcedural.sys.mjs",
+});
 
 XPCOMUtils.defineLazyPreferenceGetter(
   lazy,
@@ -174,9 +177,16 @@ export const MovShield = {
         console.error("[MovShield] cosmeticResources failed:", err);
       }
     }
-    const hide = Array.isArray(parsed.hide_selectors) ? parsed.hide_selectors : [];
+    // Advanced rules (":has-text", ":upward", ":style", ...) are sorted
+    // out here; plain selectors stay plain CSS.
+    const { css, styles, programs } = lazy.compilePageRules(
+      Array.isArray(parsed.hide_selectors) ? parsed.hide_selectors : [],
+      Array.isArray(parsed.procedural_actions) ? parsed.procedural_actions : []
+    );
     return {
-      hide: custom.length ? hide.concat(custom) : hide,
+      hide: custom.length ? css.concat(custom) : css,
+      styles,
+      programs,
       exceptions: Array.isArray(parsed.exceptions) ? parsed.exceptions : [],
       generichide: !!parsed.generichide,
       // The site's scriptlets, ready to run in the page (may be "").

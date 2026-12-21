@@ -7,12 +7,16 @@
 //    rules and apply them as a user style sheet (page CSP can't block it).
 // 2. Once the DOM is there, send the page's classes and ids (in batches,
 //    and again as the page changes) and apply the generic rules that match.
+// 3. Advanced rules (":has-text(Sponsored)" and the like) run in
+//    MovShieldProcedural's runner, again whenever the page changes.
 // Nothing runs in the page's own scripts and nothing leaves the computer.
 
 import { clearTimeout, setTimeout } from "resource://gre/modules/Timer.sys.mjs";
 
 // Longest time a page's parser is held while its scriptlets are prepared.
 const MAX_PARSER_HOLD_MS = 1000;
+
+const PROCEDURAL_URL = "chrome://browser/content/movshield/MovShieldProcedural.sys.mjs";
 
 const BATCH_DELAY_MS = 250;
 const BATCH_SIZE = 1000; // tokens per query (the parent caps it too)
@@ -28,6 +32,7 @@ export class MovShieldChild extends JSWindowActorChild {
   #pendingClasses = [];
   #pendingIds = [];
   #picker = null; // set while "Hide an element" is active
+  #runner = null; // advanced rules for this page
 
   handleEvent(event) {
     // Each window's events reach only its own actor, so no target check is
@@ -48,6 +53,8 @@ export class MovShieldChild extends JSWindowActorChild {
   didDestroy() {
     this.#stopWatching();
     this.#stopPicker();
+    this.#runner?.stop();
+    this.#runner = null;
   }
 
   receiveMessage(message) {
@@ -236,7 +243,8 @@ export class MovShieldChild extends JSWindowActorChild {
     if (!rules) {
       return;
     }
-    this.#addSheet(rules.hide);
+    this.#addSheet(rules.hide, rules.styles);
+    this.#startProcedural(rules.programs);
     if (!rules.generichide) {
       this.#generic = true;
       if (this.document && this.document.readyState !== "loading") {
@@ -267,16 +275,36 @@ export class MovShieldChild extends JSWindowActorChild {
     }
   }
 
-  /** Hide the given selectors with one rule each, so a selector this engine
-   * can't parse only drops its own rule. */
-  #addSheet(selectors) {
-    if (!Array.isArray(selectors) || !selectors.length || !this.contentWindow) {
+  #startProcedural(programs) {
+    if (!Array.isArray(programs) || !programs.length || !this.contentWindow) {
       return;
     }
-    const css = selectors
-      .filter(s => typeof s === "string" && s && !s.includes("{") && !s.includes("}"))
-      .map(s => `${s}{display:none!important}`)
-      .join("\n");
+    try {
+      const { ProceduralRunner } = ChromeUtils.importESModule(PROCEDURAL_URL);
+      this.#runner = new ProceduralRunner(this.contentWindow, programs);
+      this.#runner.start();
+    } catch (err) {
+      console.error("[MovShield] Advanced rules failed:", err);
+    }
+  }
+
+  /** Hide the given selectors (and apply [selector, style] pairs) with one
+   * rule each, so a selector this engine can't parse only drops its own
+   * rule. Styles were checked in the parent (MovShieldProcedural). */
+  #addSheet(selectors, styles = []) {
+    if (!this.contentWindow) {
+      return;
+    }
+    const plain = s => typeof s === "string" && s && !s.includes("{") && !s.includes("}");
+    const lines = (Array.isArray(selectors) ? selectors : [])
+      .filter(plain)
+      .map(s => `${s}{display:none!important}`);
+    for (const pair of Array.isArray(styles) ? styles : []) {
+      if (Array.isArray(pair) && plain(pair[0]) && plain(pair[1])) {
+        lines.push(`${pair[0]}{${pair[1]}}`);
+      }
+    }
+    const css = lines.join("\n");
     if (!css) {
       return;
     }

@@ -2822,7 +2822,10 @@ pref("browser.migrate.preferences-entrypoint.enabled", true);
 // "offered"        - we have offered feature to user and they have not yet made a decision.
 // "enabled"        - user opted in to the feature.
 // "disabled"       - user opted out of the feature.
-pref("signon.firefoxRelay.feature", "available");
+// Mov: Firefox Relay (Mozilla's email-mask service) is off and hidden. An
+// empty value makes FirefoxRelay.isAvailable false (no sign-up popup in
+// email fields, no Settings checkbox, no requests to Mozilla's servers).
+pref("signon.firefoxRelay.feature", "");
 pref("signon.management.page.breach-alerts.enabled", true);
 pref("signon.management.page.vulnerable-passwords.enabled", true);
 pref("signon.management.page.sort", "name");
