@@ -32,6 +32,14 @@ $ModelFiles = @(
   "pouli-mou-9b-v1-q4_k_m.gguf",
   "pouli-mou-9b-v1-mmproj-f16.gguf"
 )
+# Dictation (Whisper): the first of these found in $Models is packaged.
+$VoiceModelNames = @("pouli-voice-v1-q5_0.bin", "ggml-large-v3-turbo-q5_0.bin")
+# Pouli Talk (Supertonic 3): a folder, with its licences, from the source tree.
+$TalkModelDir = Join-Path $Src "browser\components\pouli\models\supertonic-3-int8"
+$TalkModelFiles = @(
+  "duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx", "vocoder.int8.onnx",
+  "tts.json", "unicode_indexer.bin", "voice.bin", "LICENSE"
+)
 
 function Step([string]$text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Magenta }
 function Fail([string]$text) { Write-Host ""; Write-Host "FAILED: $text" -ForegroundColor Red; exit 1 }
@@ -50,6 +58,20 @@ foreach ($m in $ModelFiles) {
   if ((Get-Item $p).Length -lt 100MB) { Fail "Model looks incomplete (too small): $p" }
 }
 Ok "All four model files found in $Models"
+$VoiceModel = $VoiceModelNames | Where-Object { Test-Path (Join-Path $Models $_) } | Select-Object -First 1
+if (-not $VoiceModel) { Fail "Dictation model missing: none of $($VoiceModelNames -join ', ') in $Models" }
+Ok "Dictation model: $VoiceModel"
+foreach ($m in $TalkModelFiles) {
+  if (-not (Test-Path (Join-Path $TalkModelDir $m))) {
+    Fail "Pouli Talk file missing: $(Join-Path $TalkModelDir $m)"
+  }
+}
+# The voice model's licence has to ship with it, use restrictions included.
+$talkLicence = [IO.File]::ReadAllText((Join-Path $TalkModelDir "LICENSE"))
+if ($talkLicence -notmatch "Open RAIL-M" -or $talkLicence -notmatch "(?i)attachment a") {
+  Fail "supertonic-3-int8\LICENSE is not the full OpenRAIL-M licence text."
+}
+Ok "Pouli Talk model and licences found"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $drive = (Get-Item $Work).PSDrive
 $freeGB = [math]::Round($drive.Free / 1GB, 1)
@@ -58,20 +80,27 @@ Ok "$freeGB GB free on $($drive.Name):"
 
 Set-Location $Src
 
-# 0b. Make sure Pouli's engine is in the build output. A clobber can leave it
-#     out, and mach package then fails with "Missing file(s): .../pouli/bin/*".
-Step "Checking Pouli's engine in the build output"
-$engineSrc = Join-Path $Src "browser\components\pouli\bin"
-$engineDst = Join-Path $Src "$ObjDir\dist\bin\browser\components\pouli\bin"
-if (-not (Test-Path (Join-Path $engineSrc "llama-server.exe"))) { Fail "llama-server.exe not found in $engineSrc" }
-$srcCount = (Get-ChildItem $engineSrc -File).Count
-$dstCount = if (Test-Path $engineDst) { (Get-ChildItem $engineDst -File).Count } else { 0 }
-if ($dstCount -lt $srcCount) {
-  New-Item -ItemType Directory -Force -Path $engineDst | Out-Null
-  Copy-Item (Join-Path $engineSrc "*") $engineDst -Force
-  Ok "Copied $srcCount engine files into the build output"
-} else {
-  Ok "Engine present ($dstCount files)"
+# 0b. Put Pouli's helpers where mach package looks for them. Always a fresh copy:
+#     the build doesn't put them there itself, and comparing file counts would
+#     ship an old helper after an update.
+Step "Copying Pouli's engine, dictation and voice helpers into the build output"
+foreach ($part in @(
+    @{ Dir = "bin"; Exe = "llama-server.exe" },
+    @{ Dir = "whisper"; Exe = "whisper-server.exe" },
+    @{ Dir = "talk"; Exe = "pouli-talk.exe" })) {
+  $partSrc = Join-Path $Src "browser\components\pouli\$($part.Dir)"
+  $partDst = Join-Path $Src "$ObjDir\dist\bin\browser\components\pouli\$($part.Dir)"
+  if (-not (Test-Path (Join-Path $partSrc $part.Exe))) { Fail "$($part.Exe) not found in $partSrc" }
+  if (Test-Path $partDst) { Remove-Item $partDst -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $partDst | Out-Null
+  $files = Get-ChildItem $partSrc -File
+  foreach ($f in $files) {
+    Copy-Item $f.FullName $partDst -Force
+    if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash (Join-Path $partDst $f.Name)).Hash) {
+      Fail "Copy of $($part.Dir)\$($f.Name) is incomplete."
+    }
+  }
+  Ok "$($part.Dir): $($files.Count) files"
 }
 
 # 1. Fresh package from the current build
@@ -130,7 +159,7 @@ foreach ($k in $checks.Keys) {
 }
 
 # 5. Models into the package, next to the engine
-Step "Adding the AI models (about 9 GB, this takes a few minutes)"
+Step "Adding the AI models (about 10 GB, this takes a few minutes)"
 $root = Get-ChildItem $unpacked -Recurse -Filter mov.exe | Select-Object -First 1
 if (-not $root) { Fail "mov.exe not found inside the package." }
 $pouli = Join-Path $root.DirectoryName "browser\components\pouli"
@@ -144,6 +173,24 @@ foreach ($m in $ModelFiles) {
   if ($a -ne $b) { Fail "Copy of $m is incomplete." }
   Ok $m
 }
+Copy-Item (Join-Path $Models $VoiceModel) $dest -Force
+if ((Get-Item (Join-Path $Models $VoiceModel)).Length -ne (Get-Item (Join-Path $dest $VoiceModel)).Length) {
+  Fail "Copy of $VoiceModel is incomplete."
+}
+Ok $VoiceModel
+$talkDest = Join-Path $dest "supertonic-3-int8"
+New-Item -ItemType Directory -Force -Path $talkDest | Out-Null
+foreach ($m in $TalkModelFiles) {
+  Copy-Item (Join-Path $TalkModelDir $m) $talkDest -Force
+  if ((Get-Item (Join-Path $TalkModelDir $m)).Length -ne (Get-Item (Join-Path $talkDest $m)).Length) {
+    Fail "Copy of supertonic-3-int8\$m is incomplete."
+  }
+}
+Ok "supertonic-3-int8 (Pouli Talk)"
+foreach ($exe in @("whisper-server.exe", "pouli-talk.exe", "onnxruntime.dll", "sherpa-onnx-c-api.dll")) {
+  if (-not (Get-ChildItem $unpacked -Recurse -Filter $exe | Select-Object -First 1)) { Fail "$exe missing from the package." }
+}
+Ok "Dictation and Pouli Talk helpers are in the package"
 
 # 6. Final package
 Step "Packing the final MSIX (10-20 minutes)"

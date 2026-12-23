@@ -71,6 +71,28 @@ pouli-voice-sounds =
     .label = Sound cues
     .description = Short tones when listening starts and when the text is ready.
 
+pouli-talk-group =
+    .label = Pouli Talk
+    .description = Pouli Mou reads answers aloud in a natural voice, made on this computer. Speaks English, Turkish, Arabic and Greek.
+
+pouli-talk-voice =
+    .label = Voice
+
+pouli-talk-speed =
+    .label = Speaking speed
+
+pouli-talk-speed-slow =
+    .label = Slower
+pouli-talk-speed-normal =
+    .label = Normal
+pouli-talk-speed-fast =
+    .label = Faster
+pouli-talk-speed-faster =
+    .label = Fastest
+
+pouli-talk-sample =
+    .label = Play a sample
+
 pouli-memory-group =
     .label = Memory
 

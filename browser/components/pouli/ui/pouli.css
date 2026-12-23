@@ -479,6 +479,20 @@ body.is-empty .empty-state { display: flex; flex: 1; }
   bottom: 4px;
 }
 
+/* Pouli Talk: 🔊 just left of 📌; stays visible while reading */
+.msg.ai .report-btn {
+  right: 56px;
+}
+
+.msg.ai .speak-btn {
+  right: 30px;
+}
+.speak-btn[data-state="loading"],
+.speak-btn[data-state="playing"] {
+  opacity: 1;
+  border-color: var(--pouli-accent);
+}
+
 /* User messages: just outside the bubble, on its left */
 .msg.user .pin-btn {
   top: 2px;
@@ -500,15 +514,16 @@ body.is-empty .empty-state { display: flex; flex: 1; }
   outline-offset: 1px;
 }
 
-body.memory-off .pin-btn {
+/* Memory off hides 📌 only; 🔊 and ⚑ stay. */
+body.memory-off .pin-btn:not(.speak-btn, .report-btn) {
   display: none;
 }
 
 /* Saving not allowed here (e.g. private window): visible but muted */
-body.memory-saves-blocked .pin-btn {
+body.memory-saves-blocked .pin-btn:not(.speak-btn, .report-btn) {
   filter: grayscale(1);
 }
-body.memory-saves-blocked .msg:hover .pin-btn {
+body.memory-saves-blocked .msg:hover .pin-btn:not(.speak-btn, .report-btn) {
   opacity: 0.5;
 }
 

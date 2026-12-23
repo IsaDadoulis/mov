@@ -15,6 +15,11 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 
 const HOST = "127.0.0.1";
+// Which graphics card Whisper uses: 0 is the first (the fast one), 1 the next,
+// e.g. the processor's built-in graphics on a laptop with two. That one is
+// slow: 4-5 s per sentence instead of 0.3 s on Isa's laptop (Dec 22). On small
+// cards Talk mode makes room instead (PouliNative.makeRoomForVoice).
+const PREF_GPU = "browser.pouli.voice.gpuIndex";
 // The speech engine unloads after this long without use (frees ~1 GB of RAM).
 // 2 minutes: on 4 GB cards Whisper's 0.8 GB is better given back to the chat model soon.
 const IDLE_MS = 2 * 60 * 1000;
@@ -66,6 +71,14 @@ function findVoiceModel(names) {
   return null;
 }
 
+// Whisper mostly knows formal Arabic. A model trained on the dialects (Syrian
+// among them) is used instead when Arabic is chosen and the file is there. It
+// only knows Arabic, so never for the other languages or for Auto.
+const ARABIC_MODEL_NAMES = [
+  "pouli-voice-ar-v1-q5_0.bin",
+  "ggml-whisper-large-v3-turbo-arabic-dialectal-v2-q5_0.bin",
+];
+
 // whisper-server reports full names ("turkish"); everything else uses codes ("tr").
 const LANG_CODES = { english: "en", turkish: "tr", arabic: "ar", greek: "el" };
 function langCode(name) {
@@ -86,21 +99,40 @@ class VoiceEngineManager {
   #process = null;
   #starting = null;
   #idleTimer = null;
+  // The file name of the model the running server was started with.
+  #modelName = "";
   // The warm-up request, while it runs (see #warmUp).
   #warm = null;
+  // whisper-server has no password and allows any web page to call it, so
+  // each start serves it under a new random path that only Mov knows
+  // (--request-path): pages can't reach /inference or /load without it.
+  #secret = "";
+  // Added to the port when it's taken (e.g. by a server left behind by a crash).
+  #portOffset = 0;
 
   constructor() {
     Services.obs.addObserver(() => this.stop(), "quit-application-granted");
   }
 
   get #port() {
-    return PouliEdition.voice?.port ?? 18430;
+    return (PouliEdition.voice?.port ?? 18430) + this.#portOffset;
   }
   get #base() {
-    return `http://${HOST}:${this.#port}`;
+    return `http://${HOST}:${this.#port}${this.#secret ? `/${this.#secret}` : ""}`;
   }
   get #modelNames() {
     return PouliEdition.voice?.modelFiles ?? ["pouli-voice-v1-q5_0.bin", "ggml-large-v3-turbo-q5_0.bin"];
+  }
+
+  /** The model for a language ("" or anything but "ar": the one for all languages). */
+  #modelFor(language) {
+    const arabic = language === "ar" ? findVoiceModel(PouliEdition.voice?.arabicModelFiles ?? ARABIC_MODEL_NAMES) : null;
+    return arabic ?? findVoiceModel(this.#modelNames);
+  }
+
+  /** Does Arabic have its own model on this PC? */
+  hasArabicModel() {
+    return !!findVoiceModel(PouliEdition.voice?.arabicModelFiles ?? ARABIC_MODEL_NAMES);
   }
 
   /** whisper-server.exe: an edition's own build first, else Mov's (browser/components/pouli/whisper). */
@@ -182,11 +214,27 @@ class VoiceEngineManager {
   /**
    * Start the speech engine if needed and wait until its model is loaded.
    * With a window, it also warms the GPU up in the background (see #warmUp).
+   * `language`: "ar" loads the Arabic model if there is one; the engine holds
+   * one model at a time, so changing over takes a few seconds.
    */
-  async ensureRunning(win = null) {
+  async ensureRunning(win = null, language = "") {
     this.#touch();
-    if (this.#process?.isRunning && (await this.#healthy())) {
-      return;
+    if (this.#starting) {
+      await this.#starting;
+    }
+    const wanted = this.#modelFor(language);
+    if (this.#process?.isRunning) {
+      if (!wanted || wanted.leafName === this.#modelName) {
+        if (await this.#healthy()) {
+          return;
+        }
+      } else {
+        console.log(`[PouliVoice] Changing over to ${wanted.leafName}`);
+        await this.#warm;
+        this.stop();
+        this.#touch();
+        await sleep(300); // let the old one leave the graphics card
+      }
     }
     if (this.#starting) {
       return this.#starting;
@@ -197,46 +245,67 @@ class VoiceEngineManager {
         if (!exe) {
           throw new Error("The speech engine (whisper-server.exe) is missing from this install.");
         }
-        const model = findVoiceModel(this.#modelNames);
+        const model = wanted;
         if (!model) {
           throw new Error(`The speech model isn't installed (${this.#modelNames[0]}).`);
         }
-        if (!this.#process?.isRunning) {
-          const proc = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
-          proc.init(exe);
-          proc.startHidden = true;
-          proc.noShell = true;
-          const args = [
-            "-m", model.path,
-            "--host", HOST,
-            "--port", String(this.#port),
-            "-t", cpuThreads(),
-            "-l", "auto",
-            "-nt",
-            // No language odds by default (they cost an extra pass);
-            // detectLanguage() asks for them per request.
-            "-nlp",
-          ];
-          console.log(`[PouliVoice] Starting ${model.leafName} on ${HOST}:${this.#port}`);
-          proc.runw(false, args, args.length);
-          this.#process = proc;
-        }
-        const t0 = Date.now();
-        while (Date.now() - t0 < START_TIMEOUT_MS) {
+        for (let attempt = 0; ; attempt++) {
           if (!this.#process?.isRunning) {
-            let code = "?";
-            try {
-              code = this.#process?.exitValue;
-            } catch (_) {}
+            this.#secret = Services.uuid.generateUUID().toString().replace(/[{}-]/g, "");
+            const proc = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
+            proc.init(exe);
+            proc.startHidden = true;
+            proc.noShell = true;
+            const args = [
+              "-m", model.path,
+              "--host", HOST,
+              "--port", String(this.#port),
+              "--request-path", `/${this.#secret}`,
+              "-t", cpuThreads(),
+              "-l", "auto",
+              "-nt",
+              // No language odds by default (they cost an extra pass);
+              // detectLanguage() asks for them per request.
+              "-nlp",
+            ];
+            const gpu = Services.prefs.getIntPref(PREF_GPU, 0);
+            if (gpu > 0 && gpu < 8) {
+              args.push("--device", String(gpu));
+            }
+            console.log(`[PouliVoice] Starting ${model.leafName} on ${HOST}:${this.#port}, graphics card ${gpu}`);
+            proc.runw(false, args, args.length);
+            this.#process = proc;
+            this.#modelName = model.leafName;
+          }
+          const t0 = Date.now();
+          let exited = false;
+          while (Date.now() - t0 < START_TIMEOUT_MS) {
+            if (!this.#process?.isRunning) {
+              exited = true;
+              break;
+            }
+            if (await this.#healthy()) {
+              if (win) {
+                this.#warm = this.#warmUp(win);
+              }
+              return;
+            }
+            await sleep(250);
+          }
+          if (!exited) {
+            break; // timed out
+          }
+          let code = "?";
+          try {
+            code = this.#process?.exitValue;
+          } catch (_) {}
+          this.#process = null;
+          if (attempt >= 2) {
             throw new Error(`The speech engine stopped while starting (exit code ${code}).`);
           }
-          if (await this.#healthy()) {
-            if (win) {
-              this.#warm = this.#warmUp(win);
-            }
-            return;
-          }
-          await sleep(250);
+          // Most likely the port is taken: try another one.
+          console.warn(`[PouliVoice] The speech engine exited while starting (code ${code}); trying another port.`);
+          this.#portOffset = 1 + Math.floor(Math.random() * 500);
         }
         this.stop();
         throw new Error("The speech engine didn't start in time. Try again in a moment.");
@@ -249,10 +318,14 @@ class VoiceEngineManager {
 
   /**
    * Speech to text. `win` provides fetch/FormData (a chrome window).
-   * Returns { text, language } where language is a code like "tr".
+   * Returns { text, language, fit }: language is a code like "tr", fit is how
+   * well the words match the sound (average log-probability per token, 0 is
+   * perfect; null if unknown). `once`: no retries when the match is poor.
+   * `ownModel`: use the language's own model if there is one. Not in Auto,
+   * which needs the general one again for the next sentence.
    */
-  async transcribe(wavBlob, { win, language = "auto", prompt = "", signal = null } = {}) {
-    await this.ensureRunning(win);
+  async transcribe(wavBlob, { win, language = "auto", prompt = "", signal = null, once = false, ownModel = false } = {}) {
+    await this.ensureRunning(win, ownModel ? language : "");
     await this.#warm;
     const form = new win.FormData();
     form.append("file", wavBlob, "speech.wav");
@@ -260,6 +333,9 @@ class VoiceEngineManager {
     form.append("language", language);
     form.append("temperature", "0.0");
     form.append("no_language_probabilities", "true");
+    if (once) {
+      form.append("temperature_inc", "0.0");
+    }
     if (prompt) {
       form.append("prompt", prompt);
     }
@@ -269,7 +345,20 @@ class VoiceEngineManager {
       throw new Error(`Speech recognition failed (HTTP ${res.status}).`);
     }
     const json = await res.json();
-    return { text: String(json.text ?? "").replace(/\s+/g, " ").trim(), language: langCode(json.language) };
+    let sum = 0;
+    let count = 0;
+    for (const segment of json.segments ?? []) {
+      const tokens = segment.tokens?.length || 0;
+      if (tokens && Number.isFinite(segment.avg_logprob)) {
+        sum += segment.avg_logprob * tokens;
+        count += tokens;
+      }
+    }
+    return {
+      text: String(json.text ?? "").replace(/\s+/g, " ").trim(),
+      language: langCode(json.language),
+      fit: count ? sum / count : null,
+    };
   }
 
   /**
@@ -295,6 +384,11 @@ class VoiceEngineManager {
       language: langCode(json.detected_language || json.language),
       probs: json.language_probabilities || {},
     };
+  }
+
+  /** Does Whisper use the same (first) graphics card as the language model? */
+  get sharesFastGpu() {
+    return Services.prefs.getIntPref(PREF_GPU, 0) <= 0;
   }
 
   stop() {

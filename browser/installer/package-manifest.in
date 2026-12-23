@@ -205,6 +205,8 @@
 ; Pouli Mou Native Engine Binaries & Runtime DLLs
 #ifdef XP_WIN
 @RESPATH@/browser/components/pouli/bin/*
+@RESPATH@/browser/components/pouli/talk/*
+@RESPATH@/browser/components/pouli/whisper/*
 #endif
 
 ; WebDriver (Marionette, Remote Agent) remote protocols

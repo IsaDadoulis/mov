@@ -60,6 +60,9 @@
       <li><a href="about:license#mov-shield">Mov Shield filter lists and scriptlets (GNU General Public License 3.0)</a>
       <br><br>
       </li>
+      <li><a href="about:license#pouli-mou">Pouli Mou: AI engine, models and voice (MIT, Apache 2.0, OpenRAIL-M)</a>
+      <br><br>
+      </li>
       <li><a href="about:license#acorn">acorn License</a></li>
 #ifdef MOZ_INSTALL_TRACKING
       <li><a href="about:license#adjust">Adjust SDK License</a></li>
@@ -232,6 +235,51 @@ product.
             included with Mov:
             <a href="chrome://browser/content/movshield/lists/LICENSE-GPL-3.0.txt">GNU General Public License 3.0</a>,
             <a href="chrome://browser/content/movshield/lists/NOTICE.md">list notices</a>.</p>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <h1 id="pouli-mou">Pouli Mou: AI engine, models and voice</h1>
+          </td>
+          <td>
+            <ul>
+              <li><code>browser/components/pouli/bin/</code></li>
+              <li><code>browser/components/pouli/whisper/</code></li>
+              <li><code>browser/components/pouli/talk/</code></li>
+              <li><code>browser/components/pouli/models/</code></li>
+              <li><code>browser/components/pouli/ui/katex.min.*</code>, <code>ui/fonts/</code></li>
+            </ul>
+          </td>
+          <td>
+            <p>Pouli Mou, Mov's on-device assistant, includes these third-party works:</p>
+            <ul>
+              <li>llama.cpp and ggml, by the ggml authors
+              (<a href="https://github.com/ggml-org/llama.cpp">github.com/ggml-org/llama.cpp</a>;
+              <a href="about:license#mit">MIT License</a>)</li>
+              <li>whisper.cpp, by the ggml authors
+              (<a href="https://github.com/ggml-org/whisper.cpp">github.com/ggml-org/whisper.cpp</a>;
+              <a href="about:license#mit">MIT License</a>)</li>
+              <li>The Pouli Mou language models, based on Qwen 3.5 by the Qwen team, Alibaba Cloud,
+              and changed by Mov (<a href="about:license#apache">Apache License 2.0</a>)</li>
+              <li>The speech recognition model, based on Whisper, Copyright (c) 2022 OpenAI
+              (<a href="about:license#mit">MIT License</a>)</li>
+              <li>Supertonic 3, the Pouli Talk voice, by Supertone Inc.
+              (<a href="https://github.com/supertone-inc/supertonic">github.com/supertone-inc/supertonic</a>):
+              code Copyright (c) 2025 Supertone Inc. (<a href="about:license#mit">MIT License</a>);
+              model weights under the BigScience OpenRAIL-M License, which includes use restrictions.
+              A copy of that license is included with the model files
+              (<code>models/supertonic-3-int8/LICENSE</code>) and at
+              <a href="https://huggingface.co/Supertone/supertonic-3">huggingface.co/Supertone/supertonic-3</a>.</li>
+              <li>sherpa-onnx, by Xiaomi Corporation and the k2-fsa contributors
+              (<a href="https://github.com/k2-fsa/sherpa-onnx">github.com/k2-fsa/sherpa-onnx</a>;
+              <a href="about:license#apache">Apache License 2.0</a>)</li>
+              <li>ONNX Runtime, Copyright (c) Microsoft Corporation
+              (<a href="https://github.com/microsoft/onnxruntime">github.com/microsoft/onnxruntime</a>;
+              <a href="about:license#mit">MIT License</a>)</li>
+              <li>KaTeX, Copyright (c) 2013-2020 Khan Academy and other contributors
+              (<a href="https://github.com/KaTeX/KaTeX">github.com/KaTeX/KaTeX</a>;
+              <a href="about:license#mit">MIT License</a>)</li>
+            </ul>
           </td>
         </tr>
         <tr>

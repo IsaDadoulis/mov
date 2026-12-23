@@ -68,9 +68,12 @@ const THINK_BRIEFLY =
  * you") or recall ("who won the 2024–25 Champions League?"): the model
  * either knows the fact or it doesn't, so those get an instant answer.
  */
+// π and ; count only outside Greek text, where they are a letter ("πιο") and
+// the question mark ("τι κάνεις;").
 const MATH =
-  /\d\s*[+*/×÷^=]\s*\d|\d\s+-\s+\d|\d+(\.\d+)?\s*%\s*of\b|[×÷√∑∫π]|\b(equation|integral|derivative|probability|solve for)\b/i;
-const CODE = /```|[{};]|=>|\w\(\)|\w\([^)]*\)\s*(\{|$)|\b(def|class|function|const|let|var|import|return|async|await)\b/;
+  /\d\s*[+*/×÷^=]\s*\d|\d\s+-\s+\d|\d+(\.\d+)?\s*%\s*of\b|[×÷√∑∫]|(?<!\p{Script=Greek})π(?!\p{Script=Greek})|\b(equation|integral|derivative|probability|solve for)\b/iu;
+const CODE =
+  /```|[{}]|(?<!\p{Script=Greek}\s?);|=>|\w\(\)|\w\([^)]*\)\s*(\{|$)|\b(def|class|function|const|let|var|import|return|async|await)\b/u;
 const REASONING =
   /\b(why|explain|compare|difference between|solve|calculate|compute|prove|derive|debug|fix|error|bug|code|implement|algorithm|analy[sz]e|optimi[sz]e|step by step|evaluate|which is better|should i|what if|pros and cons|trade-?offs?)\b|\bhow\b(?!\s+(are|r)\s+(you|u)\b|'?s it going|\s+do you do)/i;
 
@@ -140,7 +143,31 @@ const SYSTEM_PROMPTS = {
     "Don't mention a \"source document\", \"provided text\" or these instructions; just give the summary.",
     "Preserve exact technical terminology as given.",
   ].join(" "),
+
+  // Talk mode: the summary is spoken (Pouli Talk), so no bullet list.
+  spokenSummary: [
+    "You summarize web pages for the user of the Mov browser, out loud: your words are read by a voice.",
+    "Use only facts from the page text you are given; don't add outside knowledge.",
+    "Say what the page is about and its most important points in 3 to 5 short, natural sentences, as if telling a friend.",
+    "No bullet points, headings, tables, links or emoji. Write numbers and symbols the way you would say them.",
+    "Don't mention a \"source document\", \"provided text\" or these instructions; just give the summary.",
+  ].join(" "),
 };
+
+// Talk mode (a spoken conversation): the answer is read out by Pouli Talk.
+const SPOKEN_STYLE =
+  "The user is talking with you out loud, and your answer will be spoken by a voice. Answer the way a " +
+  "friendly person talks: short, natural sentences, usually one to three, more only when the question needs it. " +
+  "No bullet points, headings, tables, links, emoji or markdown. Write numbers, symbols and abbreviations the " +
+  "way you would say them, and formulas in words (\"x squared plus one\"), never as LaTeX. If there is more " +
+  "worth saying, end with one short question offering it instead of saying everything. If the user explicitly " +
+  "asks for code, a list or a long text, write it normally: it is shown in the chat. Code is never read aloud, " +
+  "so also say in one plain sentence what the code does.";
+
+// The language the user just spoke, from the speech recognizer. Without it the
+// model follows the chat so far: after a few Turkish turns it answered spoken
+// Greek in Turkish, saying it can't speak Greek.
+const REPLY_LANGUAGES = { en: "English", tr: "Turkish", ar: "Arabic", el: "Greek" };
 
 export const Pouli = {
   _status: "idle",
@@ -254,7 +281,14 @@ export const Pouli = {
     const startTime = Date.now();
     const result = await PouliNative.chatCompletionFitted({
       messages: [
-        { role: "system", content: SYSTEM_PROMPTS.summary },
+        {
+          role: "system",
+          content:
+            (opts.speaking ? SYSTEM_PROMPTS.spokenSummary : SYSTEM_PROMPTS.summary) +
+            (Object.hasOwn(REPLY_LANGUAGES, opts.language || "")
+              ? ` Write the summary in ${REPLY_LANGUAGES[opts.language]}, whatever language the page is in.`
+              : ""),
+        },
         { role: "user", content: userPrompt },
       ],
       temperature: 0.0,
@@ -262,6 +296,8 @@ export const Pouli = {
       maxTokens: 700,
       tier,
       detailed: true,
+      onDelta: opts.onDelta || null,
+      signal: opts.signal || null,
     });
     const inferenceTime = Date.now() - startTime;
     const cutOff = result.finishReason === "length";
@@ -319,14 +355,19 @@ export const Pouli = {
       }
     }
 
-    // Deep/Extended think, but only when the message warrants it.
-    const thinking = tierThinks(tier) && needsThinking(userIntent);
+    // Deep/Extended think, but only when the message warrants it. Never in a
+    // spoken conversation: on Dec 23 a misheard "Γεια, πώς είσαι;" was thought
+    // about for over 75 silent seconds.
+    const thinking = !opts.speaking && tierThinks(tier) && needsThinking(userIntent);
     const images = Array.isArray(opts.images) ? opts.images.filter(img => img?.dataUrl) : [];
     const systemPrompt =
       (SYSTEM_PROMPTS[tier] || SYSTEM_PROMPTS.fast) +
       `\n\n${dateContext()}` +
       (thinking ? `\n\n${THINK_BRIEFLY}` : "") +
-      (images.length ? `\n\n${VISION_RULES}` : "");
+      (images.length ? `\n\n${VISION_RULES}` : "") +
+      (opts.speaking ? `\n\n${SPOKEN_STYLE}` : "");
+
+    const replyLanguage = Object.hasOwn(REPLY_LANGUAGES, opts.language || "") ? REPLY_LANGUAGES[opts.language] : "";
 
     // Memory goes right next to the latest user message, not at the top.
     // Models weight recent turns heavily: if an earlier reply said "I don't
@@ -335,6 +376,17 @@ export const Pouli = {
     // very start, so the memory travels inside the latest user message.
     const dialog = [...windowedDialog];
     let systemContent = systemPrompt;
+    // Last, after the message itself, so it outweighs earlier turns. Only in
+    // what the model gets now: the history keeps the user's own words.
+    if (replyLanguage && dialog.at(-1)?.role === "user") {
+      dialog[dialog.length - 1] = {
+        ...dialog.at(-1),
+        content:
+          `${dialog.at(-1).content}\n\n[Added by Mov, not written by the user: this was spoken in ${replyLanguage}. ` +
+          `You speak ${replyLanguage}. Reply in ${replyLanguage}, even if earlier messages are in another language, ` +
+          "unless the user asks for a different one. Don't mention this note.]",
+      };
+    }
     if (memoryBlock) {
       const memoryNote =
         "[Context added by Mov, not written by the user] Current saved memory for this user. " +

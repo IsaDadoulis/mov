@@ -224,6 +224,15 @@ function fitMessages(messages, budget) {
 const HEALTH_POLL_INTERVAL_MS = 250;
 // GPU memory (MiB) llama.cpp's automatic layer fitting leaves free.
 const FIT_MARGIN_MIB = 256;
+// The same margin in Talk mode, so that Whisper (~860 MiB) fits next to the
+// language model. Without it a 4 GB card is overbooked: Windows moves the
+// model to normal memory and replies drop from 42 to 4.5 tokens/s (Dec 22).
+// With 1024 part of the model runs on the CPU: ~20 tokens/s. 0 turns it off.
+const PREF_VOICE_ROOM = "browser.pouli.voice.gpuReserveMiB";
+const VOICE_ROOM_MIB = 1024;
+// Models up to this size are reloaded on the spot to make room; bigger ones
+// take too long, so they get the room the next time they load.
+const VOICE_RELOAD_MAX_BYTES = 4 * 1024 ** 3;
 
 // How long a model may take to load before we give up. Loading reads the
 // whole file from disk (5.4 GB for the 9B), which after a reboot or on a slow
@@ -244,6 +253,10 @@ export class PouliNativeManager {
   #gpuTotalMiB = 0;
   #gpuName = "";
   #visionLoaded = false; // whether the running server was started with vision
+  #voiceRoom = false; // Talk mode is on: leave room for Whisper on the card
+  #marginMiB = 0; // the margin the running server was started with
+  #activeRequests = 0;
+  #skipWarmUp = false;
 
   constructor() {
     this.#registerShutdownObserver();
@@ -543,6 +556,62 @@ export class PouliNativeManager {
     return this.#gpuTotalMiB >= modelMiB + 2048;
   }
 
+  /** Is this card too small for the model, its working memory and Whisper together? */
+  #tightWithVoice(modelFile) {
+    const modelMiB = modelFile.fileSize / (1024 * 1024);
+    return this.#gpuTotalMiB > 0 && this.#gpuTotalMiB < modelMiB + 1024 + this.#voiceRoomMiB;
+  }
+
+  get #voiceRoomMiB() {
+    return Math.max(0, Math.min(8192, Services.prefs.getIntPref(PREF_VOICE_ROOM, VOICE_ROOM_MIB)));
+  }
+
+  /**
+   * Talk mode starts: leave room for Whisper on a small graphics card. If the
+   * engine already runs without that room, it is reloaded (~6 s), unless it is
+   * answering, belongs to another window, or its model is big. `beforeReload`
+   * runs first, to unload Whisper, so the free memory is measured without it.
+   */
+  async makeRoomForVoice(tier = "fast", beforeReload = null) {
+    this.#voiceRoom = true;
+    if (this.#isStarting) {
+      await this.#startPromise;
+    }
+    if (!this.isReadyFor(tier)) {
+      // Not loaded yet: load it now, with the room, before Whisper.
+      if (!this.#activeRequests) {
+        beforeReload?.();
+        await this.ensureRunning(tier);
+      }
+      return;
+    }
+    const modelFile = this.#resolveModelFile(tier);
+    if (
+      !modelFile ||
+      this.#activeRequests ||
+      this.#marginMiB >= this.#voiceRoomMiB ||
+      modelFile.fileSize > VOICE_RELOAD_MAX_BYTES ||
+      !this.#tightWithVoice(modelFile)
+    ) {
+      return;
+    }
+    console.log(`[PouliNative] Reloading with ${this.#voiceRoomMiB} MiB free for speech recognition`);
+    beforeReload?.();
+    this.stop();
+    this.#skipWarmUp = true; // the GPU programs are built already
+    try {
+      await new Promise(resolve => lazy.setTimeout(resolve, 400));
+      await this.ensureRunning(tier);
+    } finally {
+      this.#skipWarmUp = false;
+    }
+  }
+
+  /** Talk mode ended: the engine uses the whole card again the next time it loads. */
+  releaseVoiceRoom() {
+    this.#voiceRoom = false;
+  }
+
   #getOptimalThreads() {
     try {
       const cores = lazy.sysinfo.getProperty("cpucount") || 4;
@@ -603,7 +672,8 @@ export class PouliNativeManager {
     // 1. If this window owns the running process
     if (this.#process && this.#process.isRunning) {
       if (this.#currentModelTier === targetModel && this.#visionLoaded === wantVision) {
-        return;
+        // Started but still loading: wait, or the request fails with "Loading model".
+        return this.#isStarting ? this.#startPromise : undefined;
       }
       this.stop();
       await new Promise(resolve => lazy.setTimeout(resolve, 400));
@@ -682,10 +752,14 @@ export class PouliNativeManager {
         // "doesn't fit" and half its layers run on the CPU (43 → 20 tokens/s
         // measured); a 256 MB margin keeps it fully on the GPU.
         const visionOnGpu = !!visionFile && this.#visionOnGpu(modelFile);
+        // Vision on the GPU needs ~250 MB of working room on top of the model.
+        let margin = visionOnGpu ? FIT_MARGIN_MIB * 2 : FIT_MARGIN_MIB;
+        if (this.#voiceRoom && this.#tightWithVoice(modelFile)) {
+          margin = Math.max(margin, this.#voiceRoomMiB);
+        }
         const args = [
           "-m", modelFile.path,
-          // Vision on the GPU needs ~250 MB of working room on top of the model.
-          "--fit-target", String(visionOnGpu ? FIT_MARGIN_MIB * 2 : FIT_MARGIN_MIB),
+          "--fit-target", String(margin),
           "-c", String(CONTEXT_SIZE[tier] ?? tierConfig(tier).contextSize),
           "-np", "1",
           "--jinja",
@@ -714,9 +788,12 @@ export class PouliNativeManager {
         this.#process = process;
         this.#currentModelTier = targetModel;
         this.#visionLoaded = !!visionFile;
+        this.#marginMiB = margin;
 
         await this.#pollHealth(HEALTH_POLL_TIMEOUT_MS[targetModel] ?? 180_000);
-        this.#warmUp();
+        if (!this.#skipWarmUp) {
+          this.#warmUp();
+        }
       } finally {
         this.#isStarting = false;
         this.#startPromise = null;
@@ -814,6 +891,7 @@ export class PouliNativeManager {
     onDelta = null,
   }) {
     await this.ensureRunning(tier);
+    this.#activeRequests++;
     try {
       const response = await this.#post(
         {
@@ -850,6 +928,7 @@ export class PouliNativeManager {
       }
       return splitReasoning(state.content, state.reasoning, state.finishReason);
     } finally {
+      this.#activeRequests--;
       this.#resetIdleTimer();
     }
   }
@@ -861,6 +940,7 @@ export class PouliNativeManager {
    */
   async completeRaw(body, { tier = "fast", signal = null } = {}) {
     await this.ensureRunning(tier);
+    this.#activeRequests++;
     try {
       const response = await this.#post(
         {
@@ -874,6 +954,7 @@ export class PouliNativeManager {
       );
       return await response.json();
     } finally {
+      this.#activeRequests--;
       this.#resetIdleTimer();
     }
   }

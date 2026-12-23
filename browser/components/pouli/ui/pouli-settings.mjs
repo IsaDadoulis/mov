@@ -12,6 +12,19 @@ import { Preferences } from "chrome://global/content/preferences/Preferences.mjs
 import { SettingGroupManager } from "chrome://browser/content/preferences/config/SettingGroupManager.mjs";
 
 const MEMORY_PAGE_URL = "chrome://browser/content/pouli/memory.html";
+// Shared module (one Pouli Talk helper for all of Mov), so importESModule.
+const TALK_URL = "chrome://browser/content/pouli/PouliTalk.sys.mjs";
+const { VOICES } = ChromeUtils.importESModule(TALK_URL);
+
+/** Is Pouli Talk (the Supertonic voice) installed in this copy of Mov? */
+function talkInstalled() {
+  try {
+    return ChromeUtils.importESModule(TALK_URL).PouliTalk.isInstalled();
+  } catch (e) {
+    return false;
+  }
+}
+let talkSample = null;
 
 /** Is dictation (Whisper) installed in this copy of Mov? */
 function voiceInstalled() {
@@ -30,6 +43,8 @@ Preferences.addAll([
   { id: "browser.pouli.voice.language", type: "string" },
   { id: "browser.pouli.voice.sounds", type: "bool" },
   { id: "browser.pouli.voice.autoSend", type: "bool" },
+  { id: "browser.pouli.talk.voice", type: "string" },
+  { id: "browser.pouli.talk.speed", type: "string" },
   { id: "browser.pouli.memory.enabled", type: "bool" },
   { id: "browser.pouli.memory.allowPrivateSaves", type: "bool" },
 ]);
@@ -51,6 +66,30 @@ Preferences.addSetting({
   id: "pouliVoiceAutoSend",
   pref: "browser.pouli.voice.autoSend",
   visible: () => voiceInstalled(),
+});
+Preferences.addSetting({
+  id: "pouliTalkVoice",
+  pref: "browser.pouli.talk.voice",
+  visible: () => talkInstalled(),
+});
+Preferences.addSetting({
+  id: "pouliTalkSpeed",
+  pref: "browser.pouli.talk.speed",
+  visible: () => talkInstalled(),
+});
+Preferences.addSetting({
+  id: "pouliTalkSample",
+  visible: () => talkInstalled(),
+  onUserClick: () => {
+    const { speak } = ChromeUtils.importESModule(TALK_URL);
+    talkSample?.stop();
+    talkSample = speak(window, "Hi, I'm Pouli Mou. This is how I'll sound when I read my answers to you.");
+    talkSample.done.catch(err => {
+      if (err?.name !== "AbortError") {
+        console.error("[Pouli] Voice sample failed:", err);
+      }
+    });
+  },
 });
 Preferences.addSetting({ id: "pouliMemoryEnabled", pref: "browser.pouli.memory.enabled" });
 
@@ -158,6 +197,38 @@ SettingGroupManager.registerGroups({
         id: "pouliVoiceSounds",
         l10nId: "pouli-voice-sounds",
         control: "moz-toggle",
+      },
+    ],
+  },
+  pouliTalk: {
+    l10nId: "pouli-talk-group",
+    headingLevel: 2,
+    items: [
+      {
+        id: "pouliTalkVoice",
+        l10nId: "pouli-talk-voice",
+        control: "moz-select",
+        // Voice names aren't translated, so plain labels.
+        options: VOICES.map(v => ({
+          value: v.key,
+          controlAttrs: { label: `${v.label} · ${v.gender}` },
+        })),
+      },
+      {
+        id: "pouliTalkSpeed",
+        l10nId: "pouli-talk-speed",
+        control: "moz-select",
+        options: [
+          { value: "0.85", l10nId: "pouli-talk-speed-slow" },
+          { value: "1", l10nId: "pouli-talk-speed-normal" },
+          { value: "1.15", l10nId: "pouli-talk-speed-fast" },
+          { value: "1.3", l10nId: "pouli-talk-speed-faster" },
+        ],
+      },
+      {
+        id: "pouliTalkSample",
+        l10nId: "pouli-talk-sample",
+        control: "moz-box-button",
       },
     ],
   },

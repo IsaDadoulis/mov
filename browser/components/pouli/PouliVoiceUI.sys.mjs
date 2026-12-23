@@ -7,7 +7,10 @@
 // Hands-free (pref browser.pouli.voice.autoSend, on by default): recording
 // stops by itself when you pause, and the text is sent after a short moment
 // in which typing or clicking the box keeps it there to edit. Off: click ⏹,
-// check the text, press Send. Speaking back is Pouli Talk (planned).
+// check the text, press Send.
+// 🗣 Talk mode: a spoken conversation. Each answer is written in the chat and
+// spoken by Pouli Talk (English, Turkish, Arabic, Greek), then Pouli listens again. The mic is
+// off while Pouli speaks, so it doesn't hear itself; Esc or 🎤 cuts it short.
 // 🎙 sets the spoken language; "Auto" works it out per recording.
 
 import { PouliVoice, startRecording, toWav16k } from "resource:///modules/PouliVoice.sys.mjs";
@@ -28,6 +31,14 @@ const PREF_AUTO_SEND = "browser.pouli.voice.autoSend";
 const END_SILENCE_MS = 1200;
 // No speech at all for this long: stop and say so.
 const NO_SPEECH_MS = 6000;
+// Talk mode is a conversation: people pause to think, and take a moment to
+// start. Longer pause before "done", longer wait before giving up.
+const TALK_END_SILENCE_MS = 1500;
+const TALK_NO_SPEECH_MS = 12000;
+// Talk mode: a sentence that stops on one of these ("…and search for")
+// wasn't finished. Pouli keeps listening and joins the two parts.
+const UNFINISHED =
+  /(?:[,…]|\b(?:and|or|but|to|for|of|the|a|an|with|about|from|into|because))\s*[.,…]*$/i;
 // Time to change your mind before dictated text is sent.
 const SEND_GRACE_MS = 1500;
 // Live loudness (RMS of the mic signal) that counts as speech: at least this,
@@ -43,21 +54,58 @@ const PREF_LANG = "browser.pouli.voice.language";
 // The language of the last recording, kept between sessions.
 const PREF_LAST = "browser.pouli.voice.lastLanguage";
 const VOICE_LANGS = { en: "English", tr: "Türkçe", ar: "العربية", el: "Ελληνικά" };
-// How much more likely the language you spoke last time is. Whisper alone
-// isn't enough for accents. Dec 10, Isa's voice on the RTX 3050: Turkish
-// "geri dön" got ar 0.80 / tr 0.06, real Arabic "افتح موقع ويكيبيديا" got
-// ar 0.73 / tr 0.01. ×20 turns the first into Turkish and keeps the second Arabic.
-const STICKY = 20;
+// How much more likely than the last language another one must be to replace
+// it. Whisper alone isn't enough for accents. Arabic needs the most, because
+// accented Turkish is mistaken for it. Dec 10, Isa's voice on the RTX 3050:
+// Turkish "geri dön" got ar 0.80 / tr 0.06, real Arabic "افتح موقع ويكيبيديا"
+// got ar 0.73 / tr 0.01. ×20 turns the first into Turkish and keeps the second
+// Arabic. ×20 for every language was too much: Dec 22, tr 0.40 / ar 0.03 after
+// a wrong Arabic guess stayed Arabic.
+const SWITCH_TO_ARABIC = 20;
+const SWITCH = 4;
+// …but this much certainty settles it, whatever was spoken last. Dec 22, Isa:
+// Greek at el 0.78 / en 0.08 after an English turn was still heard as English.
+// Not for Arabic (see above).
+const CLEAR_ODDS = 0.6;
+// Turkish is also taken for its relatives (Dec 22: Kazakh 0.83, Turkish 0.01).
+// Mov speaks none of these, so their odds count for Turkish.
+const TURKISH_RELATIVES = ["az", "kk", "uz", "tk", "tt", "ba"];
+// Whisper thinks it's a language Mov doesn't speak, and gives none of the four
+// better odds than this: the pick is a guess, so the user is told. (Dec 22,
+// Isa speaking Greek in Auto: "fr 0.23" with el 0.01, heard as English.)
+const UNSURE_ODDS = 0.25;
+// Auto: Whisper's odds are only trusted when they are this high. Otherwise the
+// sentence is written down in all four languages and the best fit wins. Dec 22,
+// Isa: Turkish "Merhaba Pouli Mou, nasılsın?" got ar 0.52 / tr 0.02, while the
+// Turkish text fits far better than the Arabic one. On 19 clips of his voice
+// this got 15 right, against 9-15 for the odds alone, and unlike them it
+// doesn't depend on (or get stuck in) the language spoken last.
+const TRUSTED_ODDS = 0.8;
+const TRUSTED_ODDS_ARABIC = 0.9; // accented Turkish gets up to 0.8 Arabic
+// How much Whisper's odds still count next to the fit.
+const ODDS_WEIGHT = 0.03;
+// …and how much a sentence gains when it sounds like a phrase Pouli knows.
+const KNOWN_PHRASE_BONUS = 0.3;
+// A best fit below this is little more than a guess, so the user is told.
+const POOR_FIT = -1;
+// Four more passes take ~1.3 s on a graphics card. Where detection alone takes
+// longer than this, the odds have to do.
+const SLOW_DETECTION_MS = 2500;
+// What Whisper writes for noise or the wrong language: subtitle credits.
+const CAPTION_GHOST =
+  /AUTHORWAVE|نانسي قنقر|اشتركوا في القناة|^\s*(?:[iİ]zlediğiniz için teşekkür|altyazı m\.?k|thanks for watching|thank you for watching)/i;
 // Before the first recording, the app's own language gets a small edge.
 const UI_EDGE = 3;
 // Whisper's starting prompt: browser words it should expect. Round 3: with
 // the language set, this took Isa's own voice from 7/13 to 10/13 commands.
 const WHISPER_PROMPT = {
-  en: "Voice commands for the Mov browser: open a new tab, close this tab, go to the third tab, go back, scroll down, zoom in, search for, Wikipedia, YouTube, sign in, read this page aloud.",
-  tr: "Mov tarayıcısı için sesli komutlar: yeni sekme aç, bu sekmeyi kapat, üçüncü sekmeye geç, geri dön, aşağı kaydır, yakınlaştır, ara, Vikipedi, YouTube, bu sayfayı özetle.",
-  ar: "أوامر صوتية لمتصفح موف: افتح تبويبًا جديدًا، أغلق هذا التبويب، انتقل إلى التبويب الثالث، ارجع، مرّر للأسفل، كبّر الصفحة، ابحث عن، ويكيبيديا، يوتيوب، اقرأ هذه الصفحة بصوت عالٍ.",
-  el: "Φωνητικές εντολές για το Mov: άνοιξε νέα καρτέλα, κλείσε αυτή την καρτέλα, πήγαινε στην τρίτη καρτέλα, πήγαινε πίσω, κύλισε κάτω, μεγέθυνση, ψάξε για, Βικιπαίδεια, YouTube, διάβασε τη σελίδα.",
-  auto: "Mov browser: tab, sekme, تبويب, καρτέλα, Wikipedia, Vikipedi, ويكيبيديا, Βικιπαίδεια, YouTube.",
+  en: "Hi, Pouli Mou. Voice commands for the Mov browser: summarize this page, summarize the page, open a new tab, close this tab, go to the third tab, go back, scroll down, zoom in, search for, Wikipedia, YouTube, sign in, read this page aloud.",
+  tr: "Merhaba, Pouli Mou. Mov tarayıcısı için sesli komutlar: yeni sekme aç, bu sekmeyi kapat, üçüncü sekmeye geç, geri dön, aşağı kaydır, yakınlaştır, ara, Vikipedi, YouTube, bu sayfayı özetle.",
+  // Syrian first, then formal Arabic: whatever the hint is written in, Whisper leans to.
+  ar: "مرحبا بولي مو، كيفك؟ شو أخبارك؟ فتاح ويكيبيديا، فتحلي يوتيوب، سكّر هالتاب، دوّر على، رجاع لورا، نزّل لتحت، لخّصلي هالصفحة. لخّص هذه الصفحة، افتح تبويبًا جديدًا، أغلق هذا التبويب، انتقل إلى التبويب الثالث، ارجع، مرّر للأسفل، كبّر الصفحة، ابحث عن، ويكيبيديا، يوتيوب، اقرأ هذه الصفحة بصوت عالٍ.",
+  // "Πουλί μου" was heard as "πολύ μου" (very much mine) without its name here.
+  el: "Γεια σου, Πουλί μου. Φωνητικές εντολές για το Mov: άνοιξε τη Βικιπαίδεια, άνοιξε το YouTube, αναζήτησε, ψάξε για, συνόψισε αυτή τη σελίδα, άνοιξε νέα καρτέλα, κλείσε αυτή την καρτέλα, πήγαινε στην τρίτη καρτέλα, πήγαινε πίσω, κύλισε κάτω, μεγέθυνση, διάβασε τη σελίδα.",
+  auto: "Mov browser: summarize this page, sayfayı özetle, tab, sekme, تبويب, καρτέλα, Wikipedia, Vikipedi, ويكيبيديا, Βικιπαίδεια, YouTube.",
 };
 
 /** The chosen language: the menu's choice, else the app's language if supported, else Auto (""). */
@@ -86,14 +134,32 @@ function uiLanguage() {
   }
 }
 
+/** Whisper's odds for Mov's four languages. */
+function fourOdds(probs) {
+  const p = code => Number(probs?.[code]) || 0;
+  const odds = Object.fromEntries(Object.keys(VOICE_LANGS).map(code => [code, p(code)]));
+  odds.tr += TURKISH_RELATIVES.reduce((sum, code) => sum + p(code), 0);
+  return odds;
+}
+
 /** Pick one of the four from Whisper's odds, nudged by what we already know. */
 export function pickLanguage(probs, last = "", ui = "") {
+  const odds = fourOdds(probs);
+  const codes = Object.keys(odds);
+  const clear = codes.find(c => c !== "ar" && odds[c] >= CLEAR_ODDS);
+  if (clear) {
+    return clear;
+  }
+  // Next to nothing to go on: the conversation most likely continues as it was.
+  if (last && codes.every(c => odds[c] < UNSURE_ODDS)) {
+    return last;
+  }
   let best = "";
   let bestScore = 0;
-  for (const code of Object.keys(VOICE_LANGS)) {
-    let score = Number(probs?.[code]) || 0;
-    if (code === last) {
-      score *= STICKY;
+  for (const code of codes) {
+    let score = odds[code];
+    if (last && code !== last) {
+      score /= code === "ar" ? SWITCH_TO_ARABIC : SWITCH;
     } else if (!last && code === ui) {
       score *= UI_EDGE;
     }
@@ -105,8 +171,163 @@ export function pickLanguage(probs, last = "", ui = "") {
   return best || last || (ui in VOICE_LANGS ? ui : "en");
 }
 
+/** The language Whisper is sure about, or "". */
+export function trustedLanguage(probs) {
+  const odds = fourOdds(probs);
+  return Object.keys(odds).find(c => odds[c] >= (c === "ar" ? TRUSTED_ODDS_ARABIC : TRUSTED_ODDS)) || "";
+}
+
+/** The same few words over and over: Whisper lost the thread. */
+function isLoop(text) {
+  const words = text.toLowerCase().split(/\s+/);
+  return words.length >= 8 && new Set(words).size < words.length / 2;
+}
+
+/**
+ * Of one sentence written down in several languages, the version that fits the
+ * sound best. `takes`: [{ language, text, fit }]. Null if none is usable.
+ */
+export function bestTake(takes, probs) {
+  const odds = fourOdds(probs);
+  let best = null;
+  for (const take of takes) {
+    if (!take.text || !Number.isFinite(take.fit) || CAPTION_GHOST.test(take.text) || isLoop(take.text)) {
+      continue;
+    }
+    const score =
+      take.fit +
+      ODDS_WEIGHT * Math.log((odds[take.language] || 0) + 0.001) +
+      (knownPhrase(take.text, take.language) ? KNOWN_PHRASE_BONUS : 0);
+    if (!best || score > best.score) {
+      best = { ...take, score };
+    }
+  }
+  return best;
+}
+
+// ── Garbled commands ────────────────────────────────────────────────
+// With an accent, or from someone still learning the language, Whisper often
+// writes the right sounds in the wrong letters: Isa's "Άνοιξε τη Βικιπαίδεια"
+// came out as "ανεξίτη τη κουικιπίδια" (Dec 23). When the fit is poor, the text
+// is compared by sound with the things people say to Pouli most.
+const PHRASES = {
+  en: [
+    "Open Wikipedia", "Open YouTube", "Open Google", "Open a new tab", "Close this tab", "Summarize this page",
+    "Go to the first tab", "Go to the second tab", "Go to the third tab", "Go back", "Scroll down", "Scroll up",
+    "Zoom in", "Zoom out", "Hi Pouli Mou, how are you?", "Hello, how are you?",
+  ],
+  tr: [
+    "Vikipedi'yi aç", "Wikipedia'yı aç", "YouTube'u aç", "Google'ı aç", "Yeni sekme aç", "Bu sekmeyi kapat",
+    "Bu sayfayı özetle", "Birinci sekmeye geç", "İkinci sekmeye geç", "Üçüncü sekmeye geç", "Geri dön",
+    "Aşağı kaydır", "Yukarı kaydır", "Yakınlaştır", "Uzaklaştır", "Merhaba Pouli Mou, nasılsın?", "Merhaba, nasılsın?",
+  ],
+  ar: [
+    "افتح ويكيبيديا", "افتح موقع ويكيبيديا", "افتح يوتيوب", "افتح تبويبًا جديدًا", "أغلق هذا التبويب", "لخّص هذه الصفحة",
+    "انتقل إلى التبويب الثالث", "ارجع إلى الخلف", "مرّر للأسفل", "مرّر للأعلى", "كبّر الصفحة", "مرحبا بولي مو، كيف حالك؟",
+    // Syrian, with the formal Arabic that the small model understands best.
+    ["فتاح ويكيبيديا", "افتح ويكيبيديا"], ["فتحلي ويكيبيديا", "افتح ويكيبيديا"], ["فتاح يوتيوب", "افتح يوتيوب"],
+    ["فتحلي يوتيوب", "افتح يوتيوب"], ["فتاح تاب جديد", "افتح تبويبًا جديدًا"], ["فتحلي تاب جديدة", "افتح تبويبًا جديدًا"],
+    ["سكر هالتاب", "أغلق هذا التبويب"], ["سكر هي الصفحة", "أغلق هذا التبويب"], ["لخصلي هالصفحة", "لخّص هذه الصفحة"],
+    ["لخصلي هي الصفحة", "لخّص هذه الصفحة"], ["رجاع لورا", "ارجع إلى الخلف"], ["نزل لتحت", "مرّر للأسفل"],
+    ["طلاع لفوق", "مرّر للأعلى"], ["كبر الصفحة", "كبّر الصفحة"],
+  ],
+  el: [
+    "Άνοιξε τη Βικιπαίδεια", "Άνοιξε το YouTube", "Άνοιξε το Google", "Άνοιξε νέα καρτέλα", "Κλείσε αυτή την καρτέλα",
+    "Συνόψισε αυτή τη σελίδα", "Πήγαινε στην πρώτη καρτέλα", "Πήγαινε στη δεύτερη καρτέλα",
+    "Πήγαινε στην τρίτη καρτέλα", "Πήγαινε πίσω", "Κύλισε κάτω", "Κύλισε πάνω", "Μεγέθυνση", "Σμίκρυνση",
+    "Γεια σου Πουλί μου, τι κάνεις;", "Γεια σου, τι κάνεις;", "Γεια, πώς είσαι;", "Μιλάω ελληνικά",
+  ],
+};
+// Closing the wrong tab is worse than asking again.
+const RISKY_PHRASE = /^(?:Close|Bu sekmeyi kapat|أغلق|Κλείσε)/;
+// A fit below this gets the comparison; below UNCLEAR_FIT, a sentence that
+// matches nothing is not worth answering: Pouli asks to hear it again.
+const DOUBTFUL_FIT = -0.45;
+const UNCLEAR_FIT = -0.7;
+const SAME_SOUND = 0.7;
+const SAME_SOUND_RISKY = 0.85;
+
+const GREEK_PAIRS = [
+  [/ου/g, "u"], [/αι/g, "e"], [/[εου]ι/g, "i"], [/([αε])υ/g, "$1v"], [/μπ/g, "b"], [/ντ/g, "d"], [/γ[κγ]/g, "g"],
+];
+const LETTERS = Object.fromEntries(
+  [
+    ["αβγδεζηθικλμνοπρσςτυφχω", "avgdezitiklmnoprsstifho"],
+    ["ıöüşçğ", "iousc-"],
+    ["ابتثجحخدذرزسشصضطظعغفقكلمنهويىةپچگڤآأإؤئء", "abttjhhddrzsssdtz-gfkklmnhuyaabcgvaaauy-"],
+  ].flatMap(([from, to]) => [...from].map((c, i) => [c, to[i] === "-" ? "" : to[i]]))
+);
+
+/** Roughly how a text sounds, in Latin letters: "Βικιπαίδεια" → "vikipedia". */
+function soundOf(text) {
+  // Marks off, except the Turkish letters that LETTERS knows.
+  let s = String(text).toLowerCase().replace(/i̇/g, "i").replace(/[^ıöüşçğ\s]/gu, c => c.normalize("NFD").replace(/\p{M}/gu, ""));
+  s = s.replace(/\p{M}/gu, "");
+  for (const [from, to] of GREEK_PAIRS) {
+    s = s.replace(from, to);
+  }
+  s = s.replace(/ξ/g, "ks").replace(/ψ/g, "ps").replace(/x/g, "ks").replace(/w/g, "v").replace(/ph/g, "f").replace(/q/g, "k");
+  s = [...s].map(c => LETTERS[c] ?? c).join("");
+  return s.replace(/[^a-z]/g, "").replace(/(.)\1+/g, "$1");
+}
+
+const CLOSE_SOUNDS = ["aeiouy", "bpvf", "dt", "gkh", "sz", "cjs", "uv"];
+
+/** 0 to 1: how alike two texts sound. */
+export function soundAlike(a, b) {
+  const x = soundOf(a);
+  const y = soundOf(b);
+  if (!x || !y) {
+    return 0;
+  }
+  let row = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= y.length; j++) {
+      const p = x[i - 1];
+      const q = y[j - 1];
+      const swap = p === q ? 0 : CLOSE_SOUNDS.some(set => set.includes(p) && set.includes(q)) ? 0.4 : 1;
+      next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + swap));
+    }
+    row = next;
+  }
+  return 1 - row[y.length] / Math.max(x.length, y.length);
+}
+
+// First and last words of the phrases: that's where the verb is ("Κλείσε το
+// YouTube", "YouTube'u kapat").
+const edgeSounds = text => {
+  const words = String(text).trim().split(/\s+/).map(soundOf).filter(Boolean);
+  return [words[0], words.at(-1)];
+};
+
+/** The known phrase a doubtful text most likely stands for: { phrase, likeness }, or null. */
+export function knownPhrase(text, language) {
+  // [how it's said, what it means], the same thing for most phrases.
+  const phrases = (PHRASES[language] ?? []).map(p => (Array.isArray(p) ? p : [p, p]));
+  const edges = new Set(phrases.flatMap(([spoken]) => edgeSounds(spoken)));
+  const clearWords = edgeSounds(text).filter(w => edges.has(w));
+  let best = null;
+  for (const [spoken, phrase] of phrases) {
+    // A command word that came through clearly can't stand for another one.
+    if (!clearWords.every(w => soundOf(spoken).includes(w))) {
+      continue;
+    }
+    const likeness = soundAlike(text, spoken);
+    if (likeness >= (RISKY_PHRASE.test(phrase) ? SAME_SOUND_RISKY : SAME_SOUND) && likeness > (best?.likeness ?? 0)) {
+      best = { phrase, likeness };
+    }
+  }
+  return best;
+}
+
+/** Is the language pickLanguage() returns little more than a guess? */
+export function isUnsureLanguage({ language = "", probs = {} } = {}) {
+  return !(language in VOICE_LANGS) && Object.values(fourOdds(probs)).every(p => p < UNSURE_ODDS);
+}
+
 const CSS = `
-#btn-mic {
+#btn-mic, #btn-talk {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
@@ -118,7 +339,7 @@ const CSS = `
   color: var(--pouli-muted);
   cursor: pointer;
 }
-#btn-mic svg {
+#btn-mic svg, #btn-talk svg {
   width: 16px;
   height: 16px;
   fill: none;
@@ -127,7 +348,10 @@ const CSS = `
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#btn-mic:hover { color: var(--pouli-text); background: var(--pouli-surface-hover); }
+#btn-mic:hover, #btn-talk:hover { color: var(--pouli-text); background: var(--pouli-surface-hover); }
+#btn-talk:focus-visible { outline: 2px solid var(--pouli-accent); outline-offset: -2px; }
+#btn-talk.on { background: var(--pouli-accent); color: #fff; }
+#btn-talk.on:hover { background: var(--pouli-accent); color: #fff; opacity: 0.85; }
 #btn-mic:disabled { opacity: 0.4; cursor: default; }
 #btn-mic:focus-visible { outline: 2px solid var(--pouli-accent); outline-offset: -2px; }
 #btn-mic.recording {
@@ -170,6 +394,9 @@ const CSS = `
 // Line icons for the 🎤 button (same style as the panel's other icons).
 const MIC_ICON = ["M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z", "M5 11a7 7 0 0 0 14 0M12 18v3"];
 const STOP_ICON = ["M7 7h10v10H7z"];
+// Speech bubble with sound bars: Talk mode.
+const TALK_ICON = ["M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.6A8 8 0 1 1 21 12z", "M9 10.5v3M12 9v6M15 10.5v3"];
+const TALK_TITLE = "Talk mode: speak with Pouli, and it answers out loud";
 
 function setIcon(button, paths) {
   const doc = button.ownerDocument;
@@ -234,12 +461,38 @@ export function attachVoiceUI(api) {
     langSel.appendChild(opt);
   }
   langSel.value = forcedLanguage() || "auto";
-  langSel.addEventListener("change", () => Services.prefs.setStringPref(PREF_LANG, langSel.value));
+  langSel.addEventListener("change", () => {
+    Services.prefs.setStringPref(PREF_LANG, langSel.value);
+    switchTalkLanguage();
+  });
   api.quickActions?.appendChild(langSel);
 
   if (!PouliVoice.isInstalled()) {
     mic.disabled = true;
     mic.title = "Dictation isn't installed in this copy of Mov.";
+  }
+
+  // 🗣 Talk mode, when both dictation and Pouli Talk are installed.
+  let talkOn = false;
+  // Talk mode: the first part of a sentence cut by a pause, and its language.
+  let carry = "";
+  let carryLanguage = "";
+  // Talk mode: counts language changes, so words heard in the old one are dropped.
+  let languageSwitches = 0;
+  // Talk mode: done once the language model has made room for Whisper.
+  let gpuReady = Promise.resolve();
+  // Talk mode: how many times in a row Pouli asked to hear it again.
+  let askedAgain = 0;
+  let talkBtn = null;
+  if (PouliVoice.isInstalled() && api.talk?.isInstalled?.()) {
+    talkBtn = doc.createElement("button");
+    talkBtn.type = "button";
+    talkBtn.id = "btn-talk";
+    setIcon(talkBtn, TALK_ICON);
+    talkBtn.title = TALK_TITLE;
+    talkBtn.setAttribute("aria-label", "Talk mode");
+    talkBtn.setAttribute("aria-pressed", "false");
+    api.inputArea.insertBefore(talkBtn, mic);
   }
 
   let recording = null;
@@ -294,11 +547,13 @@ export function attachVoiceUI(api) {
     input.dispatchEvent(new win.Event("input", { bubbles: true }));
   }
 
-  async function startListening() {
+  async function startListening({ quiet = false } = {}) {
     if (working || recording || mic.disabled) {
       return;
     }
-    cue("listen");
+    if (!quiet) {
+      cue("listen");
+    }
     try {
       recording = await startRecording(win);
     } catch (err) {
@@ -312,7 +567,10 @@ export function attachVoiceUI(api) {
     mic.classList.add("recording");
     setIcon(mic, STOP_ICON);
     mic.title = "Stop: the text goes into the box";
-    if (handsFree()) {
+    if (talkOn) {
+      setState(carry ? `🗣 “${carry.slice(-40)}” … go on` : "🗣 Listening… (Talk mode)");
+      watchForPause(recording.stream);
+    } else if (handsFree()) {
       setState("🎙 Listening… just pause when you're done");
       watchForPause(recording.stream);
     } else {
@@ -320,7 +578,7 @@ export function attachVoiceUI(api) {
     }
     recordTimer = win.setTimeout(stopListening, MAX_RECORD_MS);
     // Load the speech model while the user talks.
-    PouliVoice.ensureRunning(win).catch(() => {});
+    gpuReady.then(() => PouliVoice.ensureRunning(win, forcedLanguage())).catch(() => {});
   }
 
   async function stopListening() {
@@ -337,19 +595,63 @@ export function attachVoiceUI(api) {
     working = true;
     mic.disabled = true;
     setState("✍️ Writing it down…");
+    let toTalk = null;
+    let goOn = false; // Talk mode: listen for the rest of the sentence
+    const switchesBefore = languageSwitches;
+    const switched = () => talkOn && languageSwitches !== switchesBefore;
     try {
       const wav = await toWav16k(win, await rec.stop());
       console.log(`[PouliVoice] Recorded ${wav.seconds.toFixed(1)} s, loudness ${wav.rms.toFixed(4)}`);
-      if (wav.seconds < 0.4 || wav.rms < SILENCE_RMS) {
-        cue("error");
-        api.showToast("I didn't hear anything. Click 🎤 and speak a little louder.");
+      if (switched()) {
+        goOn = true;
         return;
       }
-      await PouliVoice.ensureRunning(win);
+      if (wav.seconds < 0.4 || wav.rms < SILENCE_RMS) {
+        if (talkOn && carry) {
+          // Nothing more came: send what was said so far.
+          toTalk = { text: carry, language: carryLanguage };
+          carry = "";
+          return;
+        }
+        cue("error");
+        if (talkOn) {
+          talkOff("Talk mode paused: I didn't hear anything. Click 🗣 to talk again.");
+        } else {
+          api.showToast("I didn't hear anything. Click 🎤 and speak a little louder.");
+        }
+        return;
+      }
+      await gpuReady;
+      await PouliVoice.ensureRunning(win, forcedLanguage());
       const heard = await hear(wav.blob);
+      if (switched()) {
+        goOn = true; // another language was picked meanwhile: listen again in that one
+        return;
+      }
       if (!heard.text) {
         cue("error");
-        api.showToast("I didn't catch that. Click 🎤 and try again.");
+        if (talkOn) {
+          talkOff("Talk mode paused: I didn't catch that. Click 🗣 to talk again.");
+        } else {
+          api.showToast("I didn't catch that. Click 🎤 and try again.");
+        }
+        return;
+      }
+      if (talkOn) {
+        const text = carry ? `${carry} ${heard.text}` : heard.text;
+        if (!carry && UNFINISHED.test(heard.text)) {
+          // A pause mid-sentence ("…and search for"): keep listening.
+          carry = text;
+          carryLanguage = heard.language;
+          goOn = true;
+          return;
+        }
+        // Twice at most: after that, Pouli makes the best of it.
+        const unclear = heard.unclear && !carry && askedAgain < 2;
+        askedAgain = unclear ? askedAgain + 1 : 0;
+        cue(unclear ? "error" : "heard");
+        carry = "";
+        toTalk = { text, language: heard.language, unclear }; // answered out loud, not put in the box
         return;
       }
       cue("heard");
@@ -357,20 +659,150 @@ export function attachVoiceUI(api) {
       insertText(heard.text);
       // Hands-free sends only what was just said. Dictating into text you're
       // already writing just adds to it.
-      if (handsFree() && boxWasEmpty) {
+      if (heard.unclear) {
+        api.showToast("I'm not sure I heard that right. Check the text before you send it.");
+      } else if (handsFree() && boxWasEmpty) {
         scheduleSend(heard);
       }
     } catch (err) {
       console.error("[PouliVoice] Dictation failed:", err);
       cue("error");
       api.showNotice(`Dictation failed: ${err?.message || err}`);
+      talkOff();
     } finally {
       working = false;
       mic.classList.remove("working");
       mic.disabled = !PouliVoice.isInstalled();
       mic.title = micTitle();
       setState("");
+      if (toTalk) {
+        runTalk(toTalk);
+      } else if (goOn && talkOn) {
+        startListening({ quiet: !switched() });
+      }
     }
+  }
+
+  // ── Talk mode ──
+  function talkStart() {
+    if (talkOn || !talkBtn) {
+      return;
+    }
+    talkOn = true;
+    talkBtn.classList.add("on");
+    talkBtn.setAttribute("aria-pressed", "true");
+    talkBtn.title = "Talk mode is on: click to end it. Esc stops Pouli speaking.";
+    api.showToast("Talk mode: just speak. Pouli answers out loud.");
+    gpuReady = Promise.resolve(api.talk.prepare?.()).catch(err => {
+      console.warn("[PouliVoice] Couldn't make room on the graphics card:", err);
+    });
+    listenNext();
+  }
+
+  /** Throw away the recording in progress. */
+  function dropRecording() {
+    if (!recording) {
+      return;
+    }
+    win.clearTimeout(recordTimer);
+    stopWatch();
+    const rec = recording;
+    recording = null;
+    rec.cancel();
+    mic.classList.remove("recording");
+    setIcon(mic, MIC_ICON);
+    mic.title = micTitle();
+    setState("");
+  }
+
+  /**
+   * Another language picked in Talk mode: it's the user's turn, now. Whatever
+   * was being heard, written or spoken in the old language is dropped, and
+   * Pouli listens again in the new one.
+   */
+  function switchTalkLanguage() {
+    if (!talkOn) {
+      return; // dictation reads the choice when the recording ends
+    }
+    languageSwitches++;
+    carry = "";
+    if (recording) {
+      dropRecording();
+      startListening();
+    } else if (!working) {
+      api.talk.interrupt(); // runTalk then listens again
+    } // else: stopListening sees the change and listens again
+  }
+
+  function talkOff(message = "") {
+    if (!talkOn) {
+      return;
+    }
+    talkOn = false;
+    carry = "";
+    talkBtn.classList.remove("on");
+    talkBtn.setAttribute("aria-pressed", "false");
+    talkBtn.title = TALK_TITLE;
+    api.talk.stop();
+    api.talk.release?.();
+    dropRecording();
+    if (message) {
+      api.showToast(message);
+    }
+  }
+
+  /** Listen again, once Pouli is free. */
+  function listenNext() {
+    if (!talkOn || recording || working) {
+      return;
+    }
+    if (api.isBusy()) {
+      win.setTimeout(listenNext, 500);
+      return;
+    }
+    startListening();
+  }
+
+  /** Talk mode: answer what was said (written and spoken), then listen again. */
+  async function runTalk(heard) {
+    if (!talkOn) {
+      return;
+    }
+    let outcome;
+    try {
+      outcome =
+        heard.unclear && api.talk.askAgain
+          ? await api.talk.askAgain(heard.text, heard.language)
+          : await api.talk.run(heard.text, heard.language);
+    } catch (err) {
+      console.error("[PouliVoice] Talk mode failed:", err);
+      outcome = "error";
+    }
+    if (!talkOn) {
+      return;
+    }
+    if (outcome === "error") {
+      talkOff("Talk mode stopped after an error.");
+      return;
+    }
+    listenNext();
+  }
+
+  talkBtn?.addEventListener("click", () => (talkOn ? talkOff() : talkStart()));
+
+  // Pouli talks in one window at a time. When it starts talking in another
+  // window, Talk mode here stops: it would hear that voice and take it for
+  // the user.
+  try {
+    const { onVoiceTaken } = ChromeUtils.importESModule("chrome://browser/content/pouli/PouliTalk.sys.mjs");
+    const forget = onVoiceTaken(speakingWin => {
+      if (speakingWin !== win && talkOn) {
+        talkOff("Pouli is talking in another window, so Talk mode stopped here.");
+      }
+    });
+    win.addEventListener("unload", forget, { once: true });
+  } catch (err) {
+    console.error("[PouliVoice] Couldn't watch Pouli Talk:", err);
   }
 
   /**
@@ -415,7 +847,9 @@ export function attachVoiceUI(api) {
         }
         // At least 0.3 s of speech before a pause can end it.
         const spoke = speechFrames >= 3;
-        if ((spoke && now - lastSpeech >= END_SILENCE_MS) || (!spoke && now - started >= NO_SPEECH_MS)) {
+        const endSilence = talkOn ? TALK_END_SILENCE_MS : END_SILENCE_MS;
+        const noSpeech = talkOn ? TALK_NO_SPEECH_MS : NO_SPEECH_MS;
+        if ((spoke && now - lastSpeech >= endSilence) || (!spoke && now - started >= noSpeech)) {
           stopListening();
         }
       }, WATCH_EVERY_MS);
@@ -480,26 +914,110 @@ export function attachVoiceUI(api) {
   async function hear(blob) {
     const signal = win.AbortSignal.timeout(90_000);
     let language = forcedLanguage();
+    let guess = false;
+    let res = null;
     if (!language) {
       const tDet = Date.now();
       const det = await PouliVoice.detectLanguage(blob, { win, signal });
-      const last = lastLanguage();
-      language = pickLanguage(det.probs, last, uiLanguage());
+      const detMs = Date.now() - tDet;
+      language = trustedLanguage(det.probs);
+      let how = "sure";
+      if (!language && detMs < SLOW_DETECTION_MS) {
+        const takes = [];
+        for (const code of Object.keys(VOICE_LANGS)) {
+          const take = await PouliVoice.transcribe(blob, {
+            win,
+            language: code,
+            prompt: WHISPER_PROMPT[code] || "",
+            signal,
+            once: true,
+          });
+          takes.push({ language: code, text: cleanHeard(take.text), fit: take.fit });
+        }
+        res = bestTake(takes, det.probs);
+        how = `best fit: ${takes.map(t => `${t.language} ${t.fit?.toFixed(2) ?? "?"}`).join(", ")}`;
+        if (res) {
+          language = res.language;
+          guess = res.fit < POOR_FIT;
+        } else if (takes.some(t => Number.isFinite(t.fit))) {
+          return { text: "", language: "" }; // only noise: nothing was said
+        }
+      }
+      if (!language) {
+        language = pickLanguage(det.probs, lastLanguage(), uiLanguage());
+        guess = isUnsureLanguage(det);
+        how = "odds only";
+      }
+      if (guess) {
+        api.showToast(
+          `I wasn't sure which language that was, so I heard it as ${VOICE_LANGS[language]}. If that's wrong, choose yours in the 🎙 menu.`
+        );
+      }
       const odds = Object.keys(VOICE_LANGS)
         .map(c => `${c} ${(Number(det.probs[c]) || 0).toFixed(2)}`)
         .join(", ");
       console.log(
-        `[PouliVoice] Language: ${language} (Whisper ${det.language}: ${odds}; last ${last || "none"}; ${((Date.now() - tDet) / 1000).toFixed(1)} s)`
+        `[PouliVoice] Language: ${language} (${how}; odds: ${odds}; ${((Date.now() - tDet) / 1000).toFixed(1)} s)`
       );
     }
-    const tStt = Date.now();
-    const res = await PouliVoice.transcribe(blob, { win, language, prompt: WHISPER_PROMPT[language] || "", signal });
-    console.log(`[PouliVoice] Heard (${language}, ${((Date.now() - tStt) / 1000).toFixed(1)} s): ${res.text}`);
-    Services.prefs.setStringPref(PREF_LAST, language);
-    return { text: cleanHeard(res.text), language };
+    if (!res) {
+      const tStt = Date.now();
+      res = await PouliVoice.transcribe(blob, {
+        win,
+        language,
+        prompt: WHISPER_PROMPT[language] || "",
+        signal,
+        ownModel: !!forcedLanguage(),
+      });
+      // Not what was said: the console can end up in bug reports.
+      console.log(
+        `[PouliVoice] Heard ${String(res.text || "").length} characters (${language}, ${((Date.now() - tStt) / 1000).toFixed(1)} s)`
+      );
+    }
+    // A guess must not steer the next sentences.
+    if (!guess) {
+      Services.prefs.setStringPref(PREF_LAST, language);
+    }
+    let text = cleanHeard(res.text);
+    let unclear = false;
+    if (text && Number.isFinite(res.fit) && res.fit < DOUBTFUL_FIT) {
+      const known = knownPhrase(text, language);
+      if (known) {
+        text = known.phrase;
+      } else {
+        unclear = res.fit < UNCLEAR_FIT;
+      }
+      console.log(
+        `[PouliVoice] Doubtful (fit ${res.fit.toFixed(2)}): ` +
+          (known ? `sounds like a known phrase (${known.likeness.toFixed(2)})` : unclear ? "unclear" : "kept as heard")
+      );
+    }
+    return { text, language, unclear };
   }
 
-  mic.addEventListener("click", () => (recording ? stopListening() : startListening()));
+  mic.addEventListener("click", () => {
+    if (recording) {
+      stopListening();
+    } else if (talkOn && api.talk.isSpeaking()) {
+      api.talk.stop(); // cut Pouli short; Talk mode then listens
+    } else {
+      startListening();
+    }
+  });
+
+  // Esc in Talk mode: stop Pouli speaking (then it listens), or end Talk
+  // mode while it is listening.
+  doc.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !talkOn) {
+      return;
+    }
+    e.preventDefault();
+    if (api.talk.isSpeaking()) {
+      api.talk.stop();
+    } else if (recording) {
+      talkOff();
+    }
+  });
 
   // Ctrl+Shift+Space: start / stop dictating while the panel has focus.
   doc.addEventListener("keydown", e => {
@@ -523,6 +1041,7 @@ export function attachVoiceUI(api) {
 
   win.addEventListener("unload", () => {
     Services.prefs.removeObserver(PREF_AUTO_SEND, prefObserver);
+    talkOff();
     cancelPendingSend();
     stopWatch();
     recording?.cancel();

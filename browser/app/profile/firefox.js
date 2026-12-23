@@ -3710,6 +3710,16 @@ pref("browser.pouli.voice.language", "auto");
 pref("browser.pouli.voice.sounds", true);
 // Hands-free dictation: stop on a pause and send by itself (1.5 s to step in).
 pref("browser.pouli.voice.autoSend", true);
+// Mov: which graphics card speech recognition uses (0 = the first, 1 = the next).
+pref("browser.pouli.voice.gpuIndex", 0);
+// Mov: graphics memory (MiB) kept free for speech recognition in Talk mode, on
+// cards too small for both it and the language model. 0 = don't.
+pref("browser.pouli.voice.gpuReserveMiB", 1024);
+// Mov: Pouli Talk (Supertonic 3 voice: English, Turkish, Arabic, Greek).
+// Voice: a key from VOICES in PouliTalk.sys.mjs (F1-F5, M1-M5); speed:
+// "0.85", "1", "1.15" or "1.3".
+pref("browser.pouli.talk.voice", "F2");
+pref("browser.pouli.talk.speed", "1");
 pref("browser.pouli.memory.enabled", true);
 pref("browser.pouli.memory.allowPrivateSaves", false);
 // Mov status bar under the page (Pouli mode, ads/trackers blocked, zoom).

@@ -17,17 +17,26 @@ EXTRA_JS_MODULES += [
     "PouliVoiceUI.sys.mjs",
 ]
 
-# Strictly alphabetical: '*' comes before 'l'
+# The DLL patterns start with "/" (the source root) on purpose: a relative
+# "bin/*.dll" keeps its folder and ends up in bin/bin/, away from the .exe.
+# Strictly alphabetical: '/' comes before 'b'
 FINAL_TARGET_FILES.browser.components.pouli.bin += [
-    "bin/*.dll",
+    "/browser/components/pouli/bin/*.dll",
     "bin/llama-server.exe",
 ]
 
 # Speech-to-text engine (whisper.cpp). Its own folder: its ggml DLLs are a
 # different build from llama.cpp's.
 FINAL_TARGET_FILES.browser.components.pouli.whisper += [
-    "whisper/*.dll",
+    "/browser/components/pouli/whisper/*.dll",
     "whisper/whisper-server.exe",
+]
+
+# Text-to-speech helper (Pouli Talk): Mov's pouli-talk.exe on sherpa-onnx and
+# ONNX Runtime. Gitignored binaries, like bin/ and whisper/.
+FINAL_TARGET_FILES.browser.components.pouli.talk += [
+    "/browser/components/pouli/talk/*.dll",
+    "talk/pouli-talk.exe",
 ]
 
 JAR_MANIFESTS += ["jar.mn"]

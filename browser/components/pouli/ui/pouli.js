@@ -27,7 +27,13 @@ const { PouliEdition, tierConfig, modelConfig } = ChromeUtils.importESModule(
 const { attachVoiceUI } = ChromeUtils.importESModule(
   "resource:///modules/PouliVoiceUI.sys.mjs"
 );
-const { runBrowserCommand, looksLikeBrowserAction, mightBeSpokenCommand, asksAboutPage, ACTION_TEXT, factSubject, lookupWikipedia, textLanguage } =
+const { PouliVoice } = ChromeUtils.importESModule(
+  "resource:///modules/PouliVoice.sys.mjs"
+);
+const { PouliTalk, speak: talkSpeak, createSpeaker, speechLanguage, speakableText, UNSUPPORTED_LANGUAGE } = ChromeUtils.importESModule(
+  "chrome://browser/content/pouli/PouliTalk.sys.mjs"
+);
+const { runBrowserCommand, looksLikeBrowserAction, mightBeSpokenCommand, asksAboutPage, ACTION_TEXT, factSubject, lookupWikipedia, textLanguage, isOffline } =
   ChromeUtils.importESModule(
   "resource:///modules/PouliAgent.sys.mjs"
 );
@@ -163,15 +169,27 @@ function renderMath(latex, displayMode = false) {
   } catch (err) {
     console.warn("[Pouli] KaTeX render error:", err);
   }
-  return displayMode ? `\\[${latex}\\]` : `\\(${latex}\\)`;
+  // No KaTeX: show the source, escaped (this ends up in innerHTML).
+  return escapeHtml(displayMode ? `\\[${latex}\\]` : `\\(${latex}\\)`);
 }
+
+function escapeHtml(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// Code and maths are swapped for placeholders while the rest is formatted.
+// They use private-use characters, removed from the text first, so a reply
+// (or a page it quotes) can't fake one.
+const PH_OPEN = "\uE010";
+const PH_CLOSE = "\uE011";
 
 function formatMarkdown(text) {
   if (!text) return "";
+  text = String(text).replace(/[\uE010\uE011]/g, "");
 
   const codeBlocks = [];
   let safe = text.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (match, code) => {
-    const placeholder = `__CODE_BLOCK_${codeBlocks.length}__`;
+    const placeholder = `${PH_OPEN}C${codeBlocks.length}${PH_CLOSE}`;
     codeBlocks.push(
       code
         .replace(/&/g, "&amp;")
@@ -183,23 +201,24 @@ function formatMarkdown(text) {
 
   const mathBlocks = [];
   safe = safe.replace(/\\\[([\s\S]*?)\\\]/g, (match, math) => {
-    const placeholder = `__MATH_BLOCK_${mathBlocks.length}__`;
+    const placeholder = `${PH_OPEN}M${mathBlocks.length}${PH_CLOSE}`;
     mathBlocks.push(renderMath(math, true));
     return placeholder;
   });
   safe = safe.replace(/\$\$([\s\S]*?)\$\$/g, (match, math) => {
-    const placeholder = `__MATH_BLOCK_${mathBlocks.length}__`;
+    const placeholder = `${PH_OPEN}M${mathBlocks.length}${PH_CLOSE}`;
     mathBlocks.push(renderMath(math, true));
     return placeholder;
   });
 
   safe = safe.replace(/\\\(([\s\S]*?)\\\)/g, (match, math) => {
-    const placeholder = `__MATH_BLOCK_${mathBlocks.length}__`;
+    const placeholder = `${PH_OPEN}M${mathBlocks.length}${PH_CLOSE}`;
     mathBlocks.push(renderMath(math, false));
     return placeholder;
   });
-  safe = safe.replace(/\$([^$\n]+)\$/g, (match, math) => {
-    const placeholder = `__MATH_BLOCK_${mathBlocks.length}__`;
+  // Inline $…$, but not money ("$5 and $10").
+  safe = safe.replace(/(?<![\\$\w])\$(?=\S)([^$\n]+?)(?<=\S)\$(?!\d)/g, (match, math) => {
+    const placeholder = `${PH_OPEN}M${mathBlocks.length}${PH_CLOSE}`;
     mathBlocks.push(renderMath(math, false));
     return placeholder;
   });
@@ -221,13 +240,10 @@ function formatMarkdown(text) {
   safe = safe.replace(/^# (.*$)/gim, "<h1>$1</h1>");
   safe = safe.replace(/\n/g, "<br>");
 
-  safe = safe.replace(/__MATH_BLOCK_(\d+)__/g, (match, idx) => {
-    return mathBlocks[Number(idx)];
-  });
+  safe = safe.replace(/\uE010M(\d+)\uE011/g, (match, idx) => mathBlocks[Number(idx)] ?? "");
 
-  safe = safe.replace(/__CODE_BLOCK_(\d+)__/g, (match, idx) => {
-    return `<pre><code>${codeBlocks[Number(idx)].trim()}</code></pre>`;
-  });
+  safe = safe.replace(/\uE010C(\d+)\uE011/g, (match, idx) =>
+    codeBlocks[Number(idx)] === undefined ? "" : `<pre><code>${codeBlocks[Number(idx)].trim()}</code></pre>`);
 
   return safe;
 }
@@ -501,6 +517,240 @@ function attachPin(messageEl, rawText, { source, usedPage = false }) {
     });
   });
   messageEl.appendChild(btn);
+  if (source !== "user") {
+    attachReport(messageEl, rawText);
+    const speakBtn = attachSpeak(messageEl, rawText);
+    // Talk mode: this is the answer to what was just said.
+    finishTalkTurn(rawText, speakBtn);
+  }
+}
+
+// ── Pouli Talk: read a reply aloud ───────────────────────────────
+// 🔊 next to 📌 on every reply. English only for now; other replies say so.
+// Talk mode (PouliVoiceUI) speaks each answer while it is being written:
+// talkTurn is the answer being spoken, from the question until the reply's
+// 📌 appears (finishTalkTurn), then until the last word has played.
+let talking = null; // { btn, handle } while a reply is being read
+let talkTurn = null; // { speaker, language, abort, finished, resolveFinished } in Talk mode
+let talkInstalledCache = null;
+
+function talkInstalled() {
+  if (talkInstalledCache === null) {
+    try {
+      talkInstalledCache = PouliTalk.isInstalled();
+    } catch (err) {
+      talkInstalledCache = false;
+    }
+  }
+  return talkInstalledCache;
+}
+
+function setSpeakState(btn, state) {
+  btn.dataset.state = state;
+  btn.textContent = state === "idle" ? "🔊" : state === "loading" ? "…" : "⏹";
+  btn.title = state === "idle" ? "Read aloud" : "Stop reading";
+  btn.setAttribute("aria-label", btn.title);
+}
+
+function stopTalking() {
+  const turn = talkTurn;
+  if (turn) {
+    talkTurn = null;
+    turn.finished = true;
+    turn.speaker.stop();
+    turn.resolveFinished();
+  }
+  const current = talking;
+  if (!current) {
+    return;
+  }
+  talking = null;
+  current.handle.stop();
+  setSpeakState(current.btn, "idle");
+}
+
+/** Talk mode: drop this turn, both the answer being written and the voice. */
+function interruptTalkTurn() {
+  talkTurn?.abort.abort();
+  stopTalking();
+}
+
+/** Talk mode: the reply so far, while it streams. */
+function pushTalkTurn(content) {
+  if (talkTurn && !talkTurn.finished && content && PouliGuardrails.verifyOutput(content).safe) {
+    talkTurn.speaker.push(content);
+  }
+}
+
+/** Talk mode: the whole reply is there; `btn` is its 🔊, which becomes ⏹. */
+function finishTalkTurn(text, btn = null) {
+  const turn = talkTurn;
+  if (!turn || turn.finished) {
+    return;
+  }
+  turn.finished = true;
+  turn.spokeSomething = !!String(text || "").trim();
+  turn.speaker.finish(text);
+  if (btn && !turn.speaker.stopped) {
+    talking = { btn, handle: turn.speaker };
+    setSpeakState(btn, turn.speaker.started ? "playing" : "loading");
+  }
+  turn.resolveFinished();
+}
+
+/**
+ * Talk mode: answer what was said, out loud and in the chat. Resolves with
+ * handleMessage's outcome once the answer has been spoken (or stopped).
+ */
+async function talkTurnRun(text, language) {
+  stopTalking();
+  const turn = { finished: false, language, abort: new AbortController() };
+  turn.finishedPromise = new Promise(resolve => (turn.resolveFinished = resolve));
+  turn.speaker = createSpeaker(window, {
+    onStart: () => {
+      if (talking?.handle === turn.speaker) {
+        setSpeakState(talking.btn, "playing");
+      }
+    },
+    onUnsupported: () => showToast(UNSUPPORTED_LANGUAGE),
+    language, // the language the user spoke, a hint for the answer's
+  });
+  talkTurn = turn;
+  let outcome = await handleMessage(text, { fromInput: true, voice: { language, talk: true, signal: turn.abort.signal } });
+  // "Summarize this page" runs after the command returns: wait for it.
+  while (talkTurn === turn && !turn.finished && busy) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  if (talkTurn === turn && !turn.finished) {
+    finishTalkTurn(""); // nothing to say (an error, a saved memory…)
+  }
+  console.log(`[PouliTalk] Turn ${outcome}: ${turn.spokeSomething ? "answer spoken" : "nothing to say"}`);
+  try {
+    await turn.speaker.done;
+  } catch (err) {
+    console.error("[Pouli] Pouli Talk failed:", err);
+    showToast(`Pouli Talk couldn't speak: ${err?.message || "unknown error"}`);
+    outcome = "error";
+  }
+  if (talking?.handle === turn.speaker) {
+    setSpeakState(talking.btn, "idle");
+    talking = null;
+  }
+  if (talkTurn === turn) {
+    talkTurn = null;
+  }
+  return outcome;
+}
+
+const SAY_AGAIN = {
+  en: "I didn't quite catch that. Could you say it again?",
+  tr: "Tam anlayamadım. Tekrar söyler misin?",
+  ar: "لم أفهم ذلك جيدًا. هل يمكنك أن تعيده؟",
+  el: "Δεν το κατάλαβα καλά. Μπορείς να το ξαναπείς;",
+};
+
+/**
+ * Talk mode: the words don't fit what was heard, so ask again instead of
+ * answering something the user never said. Not part of the chat history.
+ */
+async function askAgain(heard, language) {
+  const userMsg = addMessage("user", heard);
+  userMsg.classList.add("voice");
+  const reply = SAY_AGAIN[language] || SAY_AGAIN.en;
+  const message = addMessage("ai", reply);
+  await readAloud(attachSpeak(message, reply), reply);
+}
+
+async function readAloud(btn, rawText) {
+  if (talking?.btn === btn) {
+    stopTalking();
+    return;
+  }
+  stopTalking();
+  if (!speechLanguage(speakableText(rawText))) {
+    showToast(UNSUPPORTED_LANGUAGE);
+    return;
+  }
+  setSpeakState(btn, "loading");
+  const handle = talkSpeak(window, rawText, {
+    onStart: () => {
+      if (talking?.handle === handle) {
+        setSpeakState(btn, "playing");
+      }
+    },
+  });
+  talking = { btn, handle };
+  try {
+    await handle.done;
+  } catch (err) {
+    if (err?.name !== "AbortError" && talking?.handle === handle) {
+      console.error("[Pouli] Pouli Talk failed:", err);
+      showToast(`Pouli Talk couldn't speak: ${err?.message || "unknown error"}`);
+    }
+  }
+  if (talking?.handle === handle) {
+    talking = null;
+    setSpeakState(btn, "idle");
+  }
+}
+
+function attachSpeak(messageEl, rawText) {
+  if (!rawText?.trim() || !talkInstalled()) {
+    return null;
+  }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "pin-btn speak-btn";
+  setSpeakState(btn, "idle");
+  btn.addEventListener("click", e => {
+    e.stopPropagation();
+    readAloud(btn, rawText);
+  });
+  messageEl.appendChild(btn);
+  return btn;
+}
+
+window.addEventListener("unload", stopTalking);
+
+// ── Report an answer (Microsoft Store policy 11.16) ───────────────
+// ⚑ on every reply. Nothing is sent by Mov: the answer is copied, and the
+// user's own mail app opens with it filled in, to send or not.
+const REPORT_PREF = "browser.pouli.report.address";
+
+function reportAnswer(rawText) {
+  const address = Services.prefs.getStringPref(REPORT_PREF, "issa@movbrowser.com");
+  const version = Services.appinfo.version;
+  const answer = String(rawText).trim().slice(0, 1500);
+  const body =
+    `What's wrong with this answer?\n\n\n` +
+    `--- Pouli Mou's answer (Mov ${version}) ---\n${answer}`;
+  navigator.clipboard?.writeText(body).catch(() => {});
+  const url =
+    `mailto:${address}?subject=${encodeURIComponent("Pouli Mou answer report")}` +
+    `&body=${encodeURIComponent(body)}`;
+  try {
+    hostWindow()?.openTrustedLinkIn(url, "current");
+  } catch (err) {
+    console.error("[Pouli] Couldn't open the mail app:", err);
+  }
+  showToast(`Answer copied. Send it to ${address} with what's wrong; nothing is sent automatically.`);
+}
+
+function attachReport(messageEl, rawText) {
+  if (!rawText?.trim()) {
+    return;
+  }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "pin-btn report-btn";
+  btn.textContent = "⚑";
+  btn.title = "Report this answer";
+  btn.setAttribute("aria-label", btn.title);
+  btn.addEventListener("click", e => {
+    e.stopPropagation();
+    reportAnswer(rawText);
+  });
+  messageEl.appendChild(btn);
 }
 
 // ── Memory: "remember that …" in chat ────────────────────────────
@@ -601,6 +851,7 @@ function createLiveReply(el, tier, initialText) {
         updateDot("ready"); // the model is answering, so the engine is fine
       }
       latest = update;
+      pushTalkTurn(update.content);
       if (!frame) {
         frame = setTimeout(render, 120);
       }
@@ -814,9 +1065,22 @@ const VISUAL_QUESTION =
 // Pages with less text than this are probably images/photos/canvases.
 const LOW_TEXT_CHARS = 300;
 
+/**
+ * Text from a web page (or Wikipedia) going inside <source_document>: it
+ * can't close the tag early and pass the rest off as the user's own words.
+ */
+function documentText(text) {
+  return String(text ?? "").replace(/<\s*\/?\s*source_document/gi, "‹source_document");
+}
+function documentTitle(title) {
+  return documentText(title).replace(/["<>\n]/g, " ").slice(0, 200);
+}
+
 /** Screenshot of the visible part of the current tab, ready for the model. */
 async function captureActiveTab() {
-  const win = Services.wm.getMostRecentWindow("navigator:browser");
+  // This panel's window, not the most recent one: with two windows open,
+  // window B's tab must never end up in window A's chat (or memory).
+  const win = hostWindow();
   const browser = win?.gBrowser?.selectedBrowser;
   const windowGlobal = browser?.browsingContext?.currentWindowGlobal;
   if (!windowGlobal) {
@@ -1437,7 +1701,7 @@ function initLookupToggle() {
 
 // ── Page text extraction (PageAssist) ────────────────────────────
 async function getActiveTabText() {
-  const win = Services.wm.getMostRecentWindow("navigator:browser");
+  const win = hostWindow(); // this panel's window (see captureActiveTab)
   const browser = win?.gBrowser?.selectedBrowser;
   if (!browser) return { text: "", title: "" };
 
@@ -1502,6 +1766,9 @@ sumBtn.addEventListener("click", async () => {
   clearSystemNotices();
 
   const thinking = addMessage("ai", "Reading and analyzing page...");
+  const tier = Pouli.currentTier;
+  const turn = talkTurn; // Talk mode: the spoken request this summary answers
+  let live = null;
 
   try {
     const page = await getActiveTabText();
@@ -1511,7 +1778,17 @@ sumBtn.addEventListener("click", async () => {
       return;
     }
 
-    const res = await Pouli.summarize(page.text, "", { tier: Pouli.currentTier });
+    // Talk mode: a spoken summary (sentences, no bullet list). Streamed, so
+    // Pouli starts speaking after the first sentences, not the last.
+    live = createLiveReply(thinking, tier, "Reading and analyzing page...");
+    const res = await Pouli.summarize(page.text, "", {
+      tier,
+      speaking: !!turn,
+      language: turn?.language || "",
+      onDelta: live.onDelta,
+      signal: turn ? AbortSignal.any([live.signal, turn.abort.signal]) : live.signal,
+    });
+    live.stop();
     clearNotice();
     updateDot("ready");
     thinking.innerHTML = formatMarkdown(res.text);
@@ -1523,6 +1800,12 @@ sumBtn.addEventListener("click", async () => {
       history.push({ role: "assistant", content: res.text });
     }
   } catch (e) {
+    live?.stop();
+    if (e?.name === "AbortError") {
+      thinking.textContent = "Stopped.";
+      setBusy(false);
+      return;
+    }
     thinking.remove();
     if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
       showNotice("Cannot run query: another window holds a different model. Close the other window to proceed.");
@@ -1542,11 +1825,14 @@ function sendChat() {
 /**
  * Everything the user types or says comes in here, so both work the same:
  * browser actions ("open YouTube") go to the agent, everything else to the
- * chat, in the selected mode. `voice`: { language, onUserMessage(el) }.
- * Returns "action", "chat", "memory", "blocked", "error" or "ignored".
+ * chat, in the selected mode. `voice`: { language, onUserMessage(el), signal }.
+ * Returns "action", "chat", "memory", "blocked", "stopped", "error" or "ignored".
  */
 async function handleMessage(text, { fromInput = false, voice = null } = {}) {
   if ((!text && !attachedImages.length) || busy) return "ignored";
+  if (!voice?.talk) {
+    stopTalking(); // a new question ends the old answer being read
+  }
   if (!text) {
     text = attachedImages.length > 1 ? "Describe these images." : "Describe this image.";
   }
@@ -1606,8 +1892,10 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
 
   // Browser actions, typed or spoken: the agent does them in the selected mode.
   // Short spoken messages try the agent too, in case a command was misheard.
-  if (!images.length && (looksLikeBrowserAction(text) || (voice && mightBeSpokenCommand(text)))) {
-    const outcome = await runAction(text, voice?.language || "", !!voice);
+  // (Offline, a spoken question with no action word goes straight to the chat:
+  // there are no websites to open.)
+  if (!images.length && (looksLikeBrowserAction(text) || (voice && !isOffline() && mightBeSpokenCommand(text)))) {
+    const outcome = await runAction(text, voice?.language || "", !!voice, voice?.signal || null);
     if (outcome !== "none") {
       return outcome;
     }
@@ -1630,7 +1918,7 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
       pageText = page.text?.trim() || "";
       if (pageText) {
         const snippet = truncate(pageText, 3000);
-        enginePrompt = `${text}\n\n<source_document title="${page.title}">\n${snippet}\n</source_document>`;
+        enginePrompt = `${text}\n\n<source_document title="${documentTitle(page.title)}">\n${documentText(snippet)}\n</source_document>`;
       }
     } catch (err) {
       console.warn("[Pouli] Failed to attach page text:", err);
@@ -1666,7 +1954,7 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
       note.textContent = "🌐 Couldn't check Wikipedia (no connection or no article), so this answer is from Pouli's own knowledge.";
     }
     if (lookup) {
-      enginePrompt = `${text}\n\n<source_document title="Wikipedia: ${lookup.title}">\n${lookup.extract}\n</source_document>\n\n` +
+      enginePrompt = `${text}\n\n<source_document title="Wikipedia: ${documentTitle(lookup.title)}">\n${documentText(lookup.extract)}\n</source_document>\n\n` +
         "Use the Wikipedia text above to answer. Don't mention a \"source document\" or \"context\"; " +
         "if you refer to it, say \"according to Wikipedia\". If it is about something else, answer from " +
         "your own knowledge and say the answer may be inaccurate.";
@@ -1685,15 +1973,19 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
   const live = createLiveReply(
     thinking,
     activeTier,
-    images.length ? "🖼️ Looking at the image… (can take ~20 seconds)" : waitingText(activeTier, "", text)
+    images.length ? "🖼️ Looking at the image… (can take ~20 seconds)" : waitingText(activeTier, "", voice?.talk ? "" : text)
   );
 
   try {
     const res = await Pouli.generate(history, 3, {
       tier: activeTier,
       onDelta: live.onDelta,
-      signal: live.signal,
+      signal: voice?.signal ? AbortSignal.any([live.signal, voice.signal]) : live.signal,
       images,
+      // Talk mode: answer like talking, not like writing.
+      speaking: !!voice?.talk,
+      // Spoken messages: answer in the language that was spoken.
+      language: voice?.language || "",
     });
     live.stop();
     clearNotice();
@@ -1757,10 +2049,10 @@ function addSourceLink(el, label, url) {
 
 /**
  * Let the agent try the message as a browser action. Returns "action",
- * "blocked" or "error", or "none" when the model called no tool (then the
+ * "blocked", "stopped" or "error", or "none" when the model called no tool (then the
  * normal chat answers, with memory and the selected mode's thinking).
  */
-async function runAction(text, language, isVoice) {
+async function runAction(text, language, isVoice, signal = null) {
   setBusy(true);
   const tier = Pouli.currentTier || "fast";
   const t0 = Date.now();
@@ -1769,6 +2061,7 @@ async function runAction(text, language, isVoice) {
   try {
     result = await runBrowserCommand(text, {
       win: hostWindow(),
+      signal,
       language,
       tier,
       voice: isVoice,
@@ -1779,6 +2072,9 @@ async function runAction(text, language, isVoice) {
   } catch (e) {
     status.remove();
     setBusy(false);
+    if (e?.name === "AbortError") {
+      return "stopped";
+    }
     updateDot("error");
     if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
       showNotice("Another window holds the AI engine. Close it and try again.");
@@ -1790,6 +2086,7 @@ async function runAction(text, language, isVoice) {
   setBusy(false);
   if (result.blocked) {
     status.innerHTML = formatMarkdown(result.reply);
+    finishTalkTurn(result.reply);
     return "blocked";
   }
   if (!result.actions.length) {
@@ -1806,7 +2103,8 @@ async function runAction(text, language, isVoice) {
   }
   const reply = result.reply || "Done.";
   status.innerHTML = formatMarkdown(reply);
-  const icons = result.actions.map(a => ACTION_TEXT[a.name]?.split(" ")[0]).filter(Boolean);
+  finishTalkTurn(reply);
+  const icons = result.actions.filter(a => !a.skipped).map(a => ACTION_TEXT[a.name]?.split(" ")[0]).filter(Boolean);
   addMetrics(status, { inferenceTime: Date.now() - t0 }, tier, 0, icons.length ? [icons.join("")] : []);
   history.push({ role: "user", content: text }, { role: "assistant", content: reply });
   updateDot("ready");
@@ -1847,6 +2145,7 @@ inputEl.addEventListener("paste", e => {
 });
 
 clearBtn.addEventListener("click", () => {
+  stopTalking();
   activeAbort?.abort();
   clearAttachment();
   clearImages();
@@ -1892,6 +2191,24 @@ function attachEditionUI() {
     hostWindow,
     // The mode the user picked; voice commands use it too.
     currentTier: () => Pouli.currentTier || "fast",
+    // Pouli Talk: stop reading aloud (the mic opening, for example).
+    stopSpeaking: stopTalking,
+    // Talk mode (PouliVoiceUI): answer out loud, then let it listen again.
+    talk: {
+      isInstalled: talkInstalled,
+      // Talk mode on/off: on a small graphics card, share it with Whisper.
+      prepare: async () => {
+        if (PouliVoice.sharesFastGpu) {
+          await PouliNative.makeRoomForVoice(Pouli.currentTier || "fast", () => PouliVoice.stop());
+        }
+      },
+      release: () => PouliNative.releaseVoiceRoom(),
+      run: talkTurnRun,
+      askAgain,
+      stop: stopTalking,
+      interrupt: interruptTalkTurn,
+      isSpeaking: () => !!talkTurn || !!talking,
+    },
   };
   try {
     attachVoiceUI(api);
