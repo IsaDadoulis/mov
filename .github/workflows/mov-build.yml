@@ -186,15 +186,31 @@ jobs:
         run: |
           Set-Location $env:SRC
           $py = "$env:MOZILLABUILD\python3\python3.exe"
+          $dist = (Get-Item "obj-*\dist").FullName
+          # The build doesn't put Pouli's helpers where the packager looks for
+          # them (build-msix.ps1 does that on the laptop), so do it here.
+          foreach ($d in "bin", "whisper", "talk") {
+            $to = "$dist\bin\browser\components\pouli\$d"
+            New-Item -ItemType Directory -Force $to | Out-Null
+            Copy-Item "$env:SRC\browser\components\pouli\$d\*" $to -Force
+            if (-not (Get-ChildItem $to -File)) { throw "No stand-ins in $to" }
+          }
+          # package_name.txt is written when the zip is complete. After that comes
+          # the setup.exe, which the Store doesn't use and whose script only works
+          # on the laptop (it has a path on E: in it): it may fail.
           & $py mach package
-          if ($LASTEXITCODE -ne 0) { throw "mach package failed ($LASTEXITCODE)" }
-          $zip = Get-ChildItem "obj-*\dist\mov-*.en-US.win64.zip" | Select-Object -First 1
+          $code = $LASTEXITCODE
+          if (-not (Test-Path "$dist\package_name.txt")) { throw "mach package failed ($code)" }
+          if ($code -ne 0) { Write-Host "::warning::Only the setup.exe wasn't made ($code). The Store package doesn't need it." }
+          $zip = Get-ChildItem "$dist\mov-*.en-US.win64.zip" | Select-Object -First 1
           if (-not $zip) { throw "No mov-*.en-US.win64.zip" }
+          $out = "$env:RUNNER_TEMP\out"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # Also uploaded, so hours of building aren't lost if the next step fails.
+          Copy-Item $zip.FullName $out
           $makeappx = Get-ChildItem "$env:MOZBUILD_STATE_PATH\vs\Windows Kits\10\bin\*\x64\makeappx.exe" |
             Sort-Object FullName | Select-Object -Last 1
           if (-not $makeappx) { throw "makeappx.exe not found" }
-          $out = "$env:RUNNER_TEMP\out"
-          New-Item -ItemType Directory -Force $out | Out-Null
           # The same call as in build-msix.ps1.
           & $py mach repackage msix --input $zip.FullName --arch x86_64 --channel unofficial `
             --identity-name MovPouli.MovBrowser --publisher "CN=04243D4C-9809-4A33-8B38-92524C44999A" `
@@ -206,9 +222,11 @@ jobs:
           foreach ($f in "sha256", "commit") { if (-not (Test-Path "$out\mov-base.$f")) { throw "mov-base.$f is missing" } }
           Write-Host "SHA-256: $hash"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload the result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mov-base-msix
           path: ${{ runner.temp }}\out
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
