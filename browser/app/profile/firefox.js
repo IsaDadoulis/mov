@@ -3757,3 +3757,35 @@ pref("extensions.systemAddon.update.enabled", false);
 pref("browser.tabs.crashReporting.sendReport", false);
 pref("browser.crashReports.unsubmittedCheck.autoSubmit2", false);
 pref("default-browser-agent.enabled", false);
+
+// ── Mov: help, legal and download links that a user can open go to Mov's site ──
+pref("toolkit.datacollection.infoURL", "https://movbrowser.com/privacy");
+pref("datareporting.policy.firstRunURL", "https://movbrowser.com/privacy");
+pref("datareporting.healthreport.infoURL", "https://movbrowser.com/privacy");
+pref("extensions.recommendations.privacyPolicyUrl", "https://movbrowser.com/privacy");
+pref("extensions.recommendations.themeRecommendationUrl", "");
+pref("browser.geolocation.warning.infoURL", "https://movbrowser.com/support/");
+pref("browser.xr.warning.infoURL", "https://movbrowser.com/support/");
+pref("browser.lna.warning.infoURL", "https://movbrowser.com/support/");
+pref("browser.contentblocking.report.lockwise.how_it_works.url", "https://movbrowser.com/support/");
+pref("browser.contentblocking.report.social.url", "https://movbrowser.com/support/");
+pref("browser.contentblocking.report.cookie.url", "https://movbrowser.com/support/");
+pref("browser.contentblocking.report.tracker.url", "https://movbrowser.com/support/");
+pref("browser.contentblocking.report.fingerprinter.url", "https://movbrowser.com/support/");
+pref("browser.contentblocking.report.cryptominer.url", "https://movbrowser.com/support/");
+pref("browser.backup.template.fallback-download.release", "https://movbrowser.com/");
+pref("browser.backup.template.fallback-download.beta", "https://movbrowser.com/");
+pref("browser.backup.template.fallback-download.aurora", "https://movbrowser.com/");
+pref("browser.backup.template.fallback-download.nightly", "https://movbrowser.com/");
+pref("browser.backup.template.fallback-download.esr", "https://movbrowser.com/");
+// No adverts for Mozilla's other products on the private window page.
+pref("browser.vpn_promo.enabled", false);
+pref("browser.promo.focus.enabled", false);
+// UITour lets www.mozilla.org highlight and open parts of the browser's own UI.
+pref("browser.uitour.enabled", false);
+// Vertical tabs' drag-to-pin hint shows the Firefox logo and mascot.
+pref("sidebar.verticalTabs.dragToPinPromo.dismissed", true);
+// Breach alerts in the site panel send people to Mozilla Monitor.
+pref("browser.urlbar.trustPanel.breachAlerts.featureGate", false);
+// "Same settings, new look!": there was no old look in Mov.
+pref("browser.settings-redesign.promo.dismissed", true);

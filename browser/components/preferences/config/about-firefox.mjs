@@ -579,7 +579,7 @@ SettingGroupManager.registerGroups({
             l10nId: "support-share-ideas",
             control: "moz-box-link",
             controlAttrs: {
-              href: "https://connect.mozilla.org/",
+              href: "https://movbrowser.com/support",
             },
           },
         ],

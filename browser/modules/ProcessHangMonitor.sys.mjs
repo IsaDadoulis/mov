@@ -498,7 +498,7 @@ export var ProcessHangMonitor = {
 
       buttons.unshift({
         label: bundle.getString("processHang.add-on.learn-more.text"),
-        link: "https://support.mozilla.org/kb/warning-unresponsive-script#w_other-causes",
+        link: "https://movbrowser.com/support",
       });
     } else {
       let scriptBrowser = report.scriptBrowser;

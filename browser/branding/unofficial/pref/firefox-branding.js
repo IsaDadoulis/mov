@@ -4,13 +4,13 @@
 
 // This file contains branding-specific prefs.
 
-pref("startup.homepage_override_url", "https://movbrowser.com/whatsnew");
+pref("startup.homepage_override_url", "https://movbrowser.com/whats-new");
 pref("startup.homepage_welcome_url", "https://movbrowser.com/welcome");
 pref("startup.homepage_welcome_url.additional", "");
 
 // Support and Feedback URLs routed to your brand
 pref("app.support.baseURL", "https://movbrowser.com/support/");
-pref("app.feedback.baseURL", "https://movbrowser.com/feedback/");
+pref("app.feedback.baseURL", "https://movbrowser.com/support/");
 
 // Disable Mozilla Sync / FxA in Settings
 pref("identity.fxaccounts.enabled", false);
@@ -24,7 +24,7 @@ pref("toolkit.telemetry.enabled", false);
 pref("app.update.interval", 86400);
 pref("app.update.promptWaitTime", 86400);
 pref("app.update.url.manual", "https://movbrowser.com/download");
-pref("app.update.url.details", "https://movbrowser.com/releasenotes");
+pref("app.update.url.details", "https://movbrowser.com/whats-new");
 pref("app.update.checkInstallTime.days", 2);
 pref("app.update.badgeWaitTime", 0);
 

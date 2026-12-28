@@ -10,7 +10,7 @@ default-bookmarks-title = Bookmarks
 default-bookmarks-heading = Bookmarks
 
 # Firefox links folder name
-default-bookmarks-firefox-heading = Mozilla Firefox
+default-bookmarks-firefox-heading = { -brand-short-name }
 
 # link title for https://www.mozilla.org/firefox/help/
 default-bookmarks-firefox-get-help = Get Help

@@ -82,6 +82,10 @@ community-2 = { -brand-short-name } is designed by <label data-l10n-name="commun
 
 helpus = Want to help? <label data-l10n-name="helpus-donateLink">Make a donation</label> or <label data-l10n-name="helpus-getInvolvedLink">get involved!</label>
 
+# Mov's own About texts.
+mov-about-made-by = { -brand-short-name } is an independent browser made by <label data-l10n-name="mov-site-link">{ -vendor-short-name }</label>. It is based on Firefox and is not affiliated with Mozilla.
+mov-about-help = Want to help? <label data-l10n-name="mov-support-link">Support { -brand-short-name }</label> or <label data-l10n-name="mov-source-link">see the source code</label>.
+
 bottomLinks-license = Licensing Information
 bottom-links-terms = Terms of Use
 bottom-links-privacy = Privacy Notice

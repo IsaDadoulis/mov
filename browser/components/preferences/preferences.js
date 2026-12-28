@@ -224,7 +224,7 @@ var scrollOffsets;
 const CONFIG_PANES = Object.freeze({
   about: {
     l10nId: "about-firefox-header",
-    iconSrc: "chrome://browser/skin/sidebar/firefox.svg",
+    iconSrc: "chrome://branding/content/mov-mono.svg",
     groupIds: ["updates", "support"],
     module: "chrome://browser/content/preferences/config/about-firefox.mjs",
     visible: () => srdSectionPrefs.all,
@@ -421,10 +421,9 @@ const CONFIG_PANES = Object.freeze({
   },
   sync: {
     l10nId: "account-sync-section",
-    iconSrc: "chrome://browser/skin/fxa/avatar-empty.svg",
+    iconSrc: "chrome://browser/skin/preferences/category-general.svg",
     groupIds: [
       "defaultBrowserSync",
-      "accountDisabled",
       "account",
       "sync",
       "importBrowserData",
@@ -557,7 +556,8 @@ function init_all() {
   let categorySync = document.getElementById("category-sync");
   if (redesignEnabled) {
     categorySync.setAttribute("data-l10n-id", "pane-account-sync-title2");
-    categorySync.iconSrc = "chrome://browser/skin/fxa/avatar-empty.svg";
+    categorySync.iconSrc =
+      "chrome://browser/skin/preferences/category-general.svg";
     categorySync.hidden = false;
   } else if (accountsEnabled) {
     categorySync.hidden = false;
