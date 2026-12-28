@@ -51,6 +51,23 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TMP=D:\tmp"
           Write-Host "$free GB free on D:"
 
+      - name: Hide the machine's own Visual Studio
+        run: |
+          # Rust's "cc" helper looks for an installed Visual Studio by itself and
+          # puts its headers before Mozilla's. GitHub's is newer than Mozilla's
+          # compiler accepts ("expected Clang 22 or newer", Dec 28). Mozilla's own
+          # build machines have none, so take its C++ part out of the way.
+          $roots = "C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio"
+          foreach ($root in $roots) {
+            foreach ($vc in @(Get-Item "$root\*\*\VC" -ErrorAction SilentlyContinue)) {
+              Rename-Item -LiteralPath $vc.FullName -NewName "VC-hidden"
+              Write-Host "Hidden: $($vc.FullName)"
+            }
+          }
+          foreach ($root in $roots) {
+            if (Test-Path "$root\*\*\VC") { throw "A Visual Studio in $root is still visible" }
+          }
+
       - name: Get the source
         env:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
