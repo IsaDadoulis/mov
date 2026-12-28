@@ -128,15 +128,38 @@ jobs:
           key: mov-sccache-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mov-sccache-
 
+      # Normally about 7 minutes. It downloads 2 GB of Windows tools from
+      # Microsoft, and that once hung until the time limit (Dec 28), so a try
+      # that takes too long is stopped and started again.
       - name: Configure
-        timeout-minutes: 45
+        id: configure1
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          Set-Location $env:SRC
+          & "$env:MOZILLABUILD\python3\python3.exe" mach configure
+          if ($LASTEXITCODE -ne 0) { throw "mach configure failed ($LASTEXITCODE)" }
+
+      - name: Configure, second try
+        id: configure2
+        if: steps.configure1.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          Set-Location $env:SRC
+          & "$env:MOZILLABUILD\python3\python3.exe" mach configure
+          if ($LASTEXITCODE -ne 0) { throw "mach configure failed ($LASTEXITCODE)" }
+
+      - name: Configure, last try
+        if: steps.configure1.outcome == 'failure' && steps.configure2.outcome == 'failure'
+        timeout-minutes: 30
         run: |
           Set-Location $env:SRC
           & "$env:MOZILLABUILD\python3\python3.exe" mach configure
           if ($LASTEXITCODE -ne 0) { throw "mach configure failed ($LASTEXITCODE)" }
 
       - name: Build
-        timeout-minutes: 270
+        timeout-minutes: 255
         run: |
           Set-Location $env:SRC
           & "$env:MOZILLABUILD\python3\python3.exe" mach build
