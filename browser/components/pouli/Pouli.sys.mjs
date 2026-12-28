@@ -169,6 +169,17 @@ const SPOKEN_STYLE =
 // Greek in Turkish, saying it can't speak Greek.
 const REPLY_LANGUAGES = { en: "English", tr: "Turkish", ar: "Arabic", el: "Greek" };
 
+// "What time is it?" in Pouli's four languages.
+const ASKS_TIME =
+  /\bwhat(?:'s| is)? the time\b|\bwhat time\b|\btime is it\b|saat(?:in)? kaç|(?:قديش|كم|شو)\s+(?:هي\s+)?ال?ساعة|الساعة\s+(?:كم|قديش)|τι ώρα/i;
+
+// Things that change by the hour: exchange rates, prices, weather, scores.
+// Unasked, the small model makes up a number.
+const ASKS_LIVE =
+  /\b(?:exchange rates?|weather|forecast|stock prices?|(?:dollar|euro|lira|gold|bitcoin) (?:rate|price|today|now)|(?:price|rate) of (?:the )?(?:dollar|euro|lira|gold|bitcoin|oil)|who won|match score)\b|(?:dolar|euro|avro|altın|bitcoin|sterlin)(?:\s+(?:kuru|fiyatı|bugün))*\s+(?:kaç|ne kadar)|döviz kuru|dolar kuru|euro kuru|hava durumu|hava(?:lar)? (?:bugün |yarın )?nasıl|سعر\s+(?:ال)?(?:صرف|دولار|يورو|ذهب|ليرة|بيتكوين)|صرف\s+(?:ال)?(?:ليرة|دولار|يورو)|(?:ال)?طقس|(?:ισοτιμία|(?:τι|πώς είναι ο) καιρό|τιμή του (?:δολαρίου|ευρώ|χρυσού))/i;
+// …but not when the user wants the idea explained.
+const ASKS_MEANING = /\b(?:explain|mean(?:s|ing)?|what (?:is|are) (?:an? )?(?:exchange rates?|weather)|how do(?:es)?|why)\b|nedir|ne demek|açıkla|neden|شو يعني|ما معنى|اشرح|ليش|لماذا|τι σημαίνει|εξήγησε|γιατί/i;
+
 export const Pouli = {
   _status: "idle",
   _error: null,
@@ -376,6 +387,23 @@ export const Pouli = {
     // very start, so the memory travels inside the latest user message.
     const dialog = [...windowedDialog];
     let systemContent = systemPrompt;
+    // The model has no clock, and made up "12:00" (Dec 24).
+    if (ASKS_TIME.test(userIntent) && dialog.at(-1)?.role === "user") {
+      const now = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      dialog[dialog.length - 1] = {
+        ...dialog.at(-1),
+        content: `${dialog.at(-1).content}\n\n[Added by Mov, not written by the user: the user's clock shows ${now}.]`,
+      };
+    }
+    if (ASKS_LIVE.test(userIntent) && !ASKS_MEANING.test(userIntent) && !hasPageContext && dialog.at(-1)?.role === "user") {
+      dialog[dialog.length - 1] = {
+        ...dialog.at(-1),
+        content:
+          `${dialog.at(-1).content}\n\n[Added by Mov, not written by the user: this asks for live information, which ` +
+          "you don't have. Say so in one short sentence, give no number, result or estimate, and say that the user can " +
+          "ask you to search the web for it.]",
+      };
+    }
     // Last, after the message itself, so it outweighs earlier turns. Only in
     // what the model gets now: the history keeps the user's own words.
     if (replyLanguage && dialog.at(-1)?.role === "user") {

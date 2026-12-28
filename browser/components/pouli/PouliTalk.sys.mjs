@@ -966,6 +966,16 @@ export function respellHomographs(sentence) {
   return out + text.slice(last);
 }
 
+// Pouli's name as each voice should say it. With Latin letters the Greek voice
+// said "Póli Móou" and the Turkish one "Pauli Mao" (Dec 24). Speech only: on
+// screen the name stays "Pouli Mou". English and Arabic say it right as it is.
+const SPOKEN_NAME = { el: ["Πουλί", "μου"], tr: ["Puli", "Mu"] };
+
+function sayName(text, language) {
+  const name = SPOKEN_NAME[language];
+  return name ? text.replace(/\bPouli(\s+Mou)?\b/gi, (_, mou) => (mou ? name.join(" ") : name[0])) : text;
+}
+
 /** A reply → the pieces to send to the voice, in order. */
 export function prepareSpeech(markdown, language = "en") {
   // A cue that came out empty (a second code block) leaves "Then:." behind.
@@ -974,7 +984,7 @@ export function prepareSpeech(markdown, language = "en") {
     return splitSentences(normalizeText(plain)).map(respellHomographs);
   }
   if (LOCAL[language]) {
-    return splitSentences(normalizeLocal(plain, language));
+    return splitSentences(normalizeLocal(sayName(plain, language), language));
   }
   return splitSentences(plain.replace(/\s+/g, " ").trim());
 }

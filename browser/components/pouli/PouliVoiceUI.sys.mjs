@@ -179,9 +179,12 @@ export function trustedLanguage(probs) {
 
 /** The same few words over and over: Whisper lost the thread. */
 function isLoop(text) {
-  const words = text.toLowerCase().split(/\s+/);
-  return words.length >= 8 && new Set(words).size < words.length / 2;
+  const words = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean);
+  return words.length >= 5 && new Set(words).size < words.length / 2;
 }
+
+/** Words someone may have said, not a subtitle credit or a loop. */
+const isSpeech = text => !!text && !CAPTION_GHOST.test(text) && !isLoop(text);
 
 /**
  * Of one sentence written down in several languages, the version that fits the
@@ -191,7 +194,7 @@ export function bestTake(takes, probs) {
   const odds = fourOdds(probs);
   let best = null;
   for (const take of takes) {
-    if (!take.text || !Number.isFinite(take.fit) || CAPTION_GHOST.test(take.text) || isLoop(take.text)) {
+    if (!Number.isFinite(take.fit) || !isSpeech(take.text)) {
       continue;
     }
     const score =
@@ -219,7 +222,7 @@ const PHRASES = {
   tr: [
     "Vikipedi'yi aç", "Wikipedia'yı aç", "YouTube'u aç", "Google'ı aç", "Yeni sekme aç", "Bu sekmeyi kapat",
     "Bu sayfayı özetle", "Birinci sekmeye geç", "İkinci sekmeye geç", "Üçüncü sekmeye geç", "Geri dön",
-    "Aşağı kaydır", "Yukarı kaydır", "Yakınlaştır", "Uzaklaştır", "Merhaba Pouli Mou, nasılsın?", "Merhaba, nasılsın?",
+    "Merhaba, kimsin?", "Günaydın, nasılsın?", "Saat kaç?", "Aşağı kaydır", "Yukarı kaydır", "Yakınlaştır", "Uzaklaştır", "Merhaba Pouli Mou, nasılsın?", "Merhaba, nasılsın?",
   ],
   ar: [
     "افتح ويكيبيديا", "افتح موقع ويكيبيديا", "افتح يوتيوب", "افتح تبويبًا جديدًا", "أغلق هذا التبويب", "لخّص هذه الصفحة",
@@ -230,11 +233,14 @@ const PHRASES = {
     ["سكر هالتاب", "أغلق هذا التبويب"], ["سكر هي الصفحة", "أغلق هذا التبويب"], ["لخصلي هالصفحة", "لخّص هذه الصفحة"],
     ["لخصلي هي الصفحة", "لخّص هذه الصفحة"], ["رجاع لورا", "ارجع إلى الخلف"], ["نزل لتحت", "مرّر للأسفل"],
     ["طلاع لفوق", "مرّر للأعلى"], ["كبر الصفحة", "كبّر الصفحة"],
+    "مرحبا، مين إنت؟", "مرحبا، كيفك؟", "شو أخبارك؟", "شو سعر صرف الليرة السورية؟", "شو سعر الدولار اليوم؟", "قديش الساعة؟",
   ],
   el: [
     "Άνοιξε τη Βικιπαίδεια", "Άνοιξε το YouTube", "Άνοιξε το Google", "Άνοιξε νέα καρτέλα", "Κλείσε αυτή την καρτέλα",
     "Συνόψισε αυτή τη σελίδα", "Πήγαινε στην πρώτη καρτέλα", "Πήγαινε στη δεύτερη καρτέλα",
     "Πήγαινε στην τρίτη καρτέλα", "Πήγαινε πίσω", "Κύλισε κάτω", "Κύλισε πάνω", "Μεγέθυνση", "Σμίκρυνση",
+    "Καλημέρα, πώς είσαι;", "Καλησπέρα, πώς είσαι;", "Ποια είσαι;", "Τι ώρα είναι;",
+    "Καλημέρα, τι κάνεις;", "Καλησπέρα, τι κάνεις;", "Γεια σου, ποια είσαι;", "Πώς σε λένε;",
     "Γεια σου Πουλί μου, τι κάνεις;", "Γεια σου, τι κάνεις;", "Γεια, πώς είσαι;", "Μιλάω ελληνικά",
   ],
 };
@@ -969,6 +975,26 @@ export function attachVoiceUI(api) {
         signal,
         ownModel: !!forcedLanguage(),
       });
+      // The hint helps with commands but can bend other sentences. When the
+      // fit is poor, see what Whisper hears without it (Dec 24: "محبا، ميني،
+      // ته" with the hint, "محبا مين انت" without).
+      if (Number.isFinite(res.fit) && (res.fit < DOUBTFUL_FIT || !isSpeech(res.text))) {
+        const plain = await PouliVoice.transcribe(blob, {
+          win,
+          language,
+          signal,
+          ownModel: !!forcedLanguage(),
+          once: true,
+        });
+        const better =
+          !isSpeech(res.text) || (plain.fit > res.fit + 0.15 && !knownPhrase(cleanHeard(res.text), language));
+        if (better && isSpeech(plain.text) && Number.isFinite(plain.fit)) {
+          res = plain;
+        }
+        if (!isSpeech(res.text)) {
+          return { text: "", language }; // only noise: nothing was said
+        }
+      }
       // Not what was said: the console can end up in bug reports.
       console.log(
         `[PouliVoice] Heard ${String(res.text || "").length} characters (${language}, ${((Date.now() - tStt) / 1000).toFixed(1)} s)`

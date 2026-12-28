@@ -1,0 +1,175 @@
+# Full Windows build of Mov on GitHub's own machine (free for public repos), so
+# the laptop doesn't have to. It starts when an esr-* branch is pushed.
+#
+# Result: the artifact "mov-base-msix" (Mov without the AI models and helpers).
+# On the laptop:  build-msix.ps1 -From <downloaded zip> -Version <Store version>
+#
+# GitHub stops a job after 6 hours. The compiler's results are kept (sccache),
+# so if a build runs out of time, "Re-run jobs" continues where it stopped.
+name: Mov build (Windows)
+
+on:
+  push:
+    branches: ["esr-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mov-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SRC: C:\mov
+      MOZILLABUILD: C:\mozilla-build
+      MOZBUILD_STATE_PATH: C:\mozbuild
+      MOZCONFIG: C:\mov\mozconfig
+      SCCACHE_DIR: C:\sccache
+      SCCACHE_CACHE_SIZE: 8G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      RUSTUP_TOOLCHAIN: "1.92.0" # the same as on the laptop
+      MACH_HIDE_DEV_DRIVE_SUGGESTION: "1"
+      MACH_NO_TERMINAL_FOOTER: "1"
+    steps:
+      - name: Disk space
+        run: |
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n="FreeGB";e={[math]::Round($_.Free/1GB)}}
+          $free = [math]::Round((Get-PSDrive C).Free / 1GB)
+          if ($free -lt 80) {
+            Write-Host "Making room: removing the Android SDK and other languages' tools"
+            foreach ($d in "C:\Android", "C:\hostedtoolcache\windows\go", "C:\hostedtoolcache\windows\CodeQL", "C:\tools\ghc*", "C:\ghcup") {
+              if (Test-Path $d) { cmd /c "rmdir /s /q `"$d`"" }
+            }
+            $free = [math]::Round((Get-PSDrive C).Free / 1GB)
+          }
+          if ($free -lt 45) { throw "Only $free GB free on C:. Mozilla asks for at least 40." }
+          Write-Host "$free GB free on C:"
+
+      - name: Get the source
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+          git clone --depth 1 --branch $env:REF_NAME $env:REPO_URL $env:SRC
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
+          $head = git -C $env:SRC rev-parse HEAD
+          if ($head -ne $env:COMMIT) { throw "Got $head, expected $env:COMMIT. Push again or re-run the newest build." }
+
+      - name: Mozilla's build tools and Rust
+        run: |
+          $setup = "$env:RUNNER_TEMP\MozillaBuildSetup.exe"
+          curl.exe -fsSL --retry 5 -o $setup https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't download MozillaBuild" }
+          Get-FileHash $setup | Format-List
+          Get-AuthenticodeSignature $setup | Format-List Status, SignerCertificate
+          Start-Process $setup -ArgumentList "/S" -Wait
+          if (-not (Test-Path "$env:MOZILLABUILD\python3\python3.exe")) { throw "MozillaBuild isn't in $env:MOZILLABUILD" }
+          Write-Host "MozillaBuild $(Get-Content $env:MOZILLABUILD\VERSION)"
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't install Rust $env:RUSTUP_TOOLCHAIN" }
+
+      - name: Build settings
+        run: |
+          # The laptop's mozconfig, plus what a clean, small machine needs.
+          @'
+          ac_add_options --with-branding=browser/branding/unofficial
+          ac_add_options --enable-update-channel=release
+          ac_add_options --disable-updater
+          ac_add_options --disable-maintenance-service
+          # Download Mozilla's own compiler and Windows SDK, the same ones the laptop has.
+          ac_add_options --enable-bootstrap
+          ac_add_options --with-ccache=sccache
+          # Not part of the packaged browser: saves hours and tens of GB.
+          ac_add_options --disable-tests
+          ac_add_options --disable-debug-symbols
+          '@ | Set-Content -Encoding utf8NoBOM -Path $env:MOZCONFIG
+          if (-not (Select-String -Quiet -SimpleMatch "disable-updater" -Path $env:MOZCONFIG)) { throw "mozconfig wasn't written" }
+          # Pouli's helper programs aren't in git. The build only needs the names;
+          # build-msix.ps1 replaces all of these with the real ones on the laptop.
+          $pouli = "$env:SRC\browser\components\pouli"
+          foreach ($f in "bin\llama-server.exe", "bin\placeholder.dll", "whisper\whisper-server.exe",
+                         "whisper\placeholder.dll", "talk\pouli-talk.exe", "talk\placeholder.dll") {
+            New-Item -ItemType Directory -Force (Split-Path "$pouli\$f") | Out-Null
+            [IO.File]::WriteAllText("$pouli\$f", "MOV-PLACEHOLDER")
+            if (-not (Test-Path "$pouli\$f")) { throw "Couldn't create $f" }
+          }
+
+      - name: Earlier compiler results
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\sccache
+          key: mov-sccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mov-sccache-
+
+      - name: Configure
+        timeout-minutes: 45
+        run: |
+          Set-Location $env:SRC
+          & "$env:MOZILLABUILD\python3\python3.exe" mach configure
+          if ($LASTEXITCODE -ne 0) { throw "mach configure failed ($LASTEXITCODE)" }
+
+      - name: Build
+        timeout-minutes: 270
+        run: |
+          Set-Location $env:SRC
+          & "$env:MOZILLABUILD\python3\python3.exe" mach build
+          if ($LASTEXITCODE -ne 0) { throw "mach build failed ($LASTEXITCODE)" }
+
+      - name: Close the compiler cache
+        if: always() && steps.cache.conclusion == 'success'
+        continue-on-error: true
+        run: |
+          $sccache = "$env:MOZBUILD_STATE_PATH\sccache\sccache.exe"
+          if (Test-Path $sccache) { & $sccache --show-stats; & $sccache --stop-server }
+          Get-PSDrive C | Format-Table Name, @{n="FreeGB";e={[math]::Round($_.Free/1GB)}}
+          exit 0
+
+      - name: Keep the compiler results for the next run
+        if: always() && steps.cache.conclusion == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\sccache
+          key: mov-sccache-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Package
+        run: |
+          Set-Location $env:SRC
+          $py = "$env:MOZILLABUILD\python3\python3.exe"
+          & $py mach package
+          if ($LASTEXITCODE -ne 0) { throw "mach package failed ($LASTEXITCODE)" }
+          $zip = Get-ChildItem "obj-*\dist\mov-*.en-US.win64.zip" | Select-Object -First 1
+          if (-not $zip) { throw "No mov-*.en-US.win64.zip" }
+          $makeappx = Get-ChildItem "$env:MOZBUILD_STATE_PATH\vs\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName | Select-Object -Last 1
+          if (-not $makeappx) { throw "makeappx.exe not found" }
+          $out = "$env:RUNNER_TEMP\out"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # The same call as in build-msix.ps1.
+          & $py mach repackage msix --input $zip.FullName --arch x86_64 --channel unofficial `
+            --identity-name MovPouli.MovBrowser --publisher "CN=04243D4C-9809-4A33-8B38-92524C44999A" `
+            --publisher-display-name "Mov Pouli" --makeappx $makeappx.FullName --unsigned --output "$out\mov-base.msix"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$out\mov-base.msix")) { throw "mach repackage msix failed ($LASTEXITCODE)" }
+          $hash = (Get-FileHash "$out\mov-base.msix" -Algorithm SHA256).Hash
+          [IO.File]::WriteAllText("$out\mov-base.sha256", $hash)
+          [IO.File]::WriteAllText("$out\mov-base.commit", "$(git rev-parse HEAD)")
+          foreach ($f in "sha256", "commit") { if (-not (Test-Path "$out\mov-base.$f")) { throw "mov-base.$f is missing" } }
+          Write-Host "SHA-256: $hash"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mov-base-msix
+          path: ${{ runner.temp }}\out
+          if-no-files-found: error
+          retention-days: 30

@@ -79,6 +79,8 @@ const ARABIC_MODEL_NAMES = [
   "ggml-whisper-large-v3-turbo-arabic-dialectal-v2-q5_0.bin",
 ];
 
+const ARABIC_MODELS = () => PouliEdition.voice?.arabicModelFiles ?? ARABIC_MODEL_NAMES;
+
 // whisper-server reports full names ("turkish"); everything else uses codes ("tr").
 const LANG_CODES = { english: "en", turkish: "tr", arabic: "ar", greek: "el" };
 function langCode(name) {
@@ -126,13 +128,13 @@ class VoiceEngineManager {
 
   /** The model for a language ("" or anything but "ar": the one for all languages). */
   #modelFor(language) {
-    const arabic = language === "ar" ? findVoiceModel(PouliEdition.voice?.arabicModelFiles ?? ARABIC_MODEL_NAMES) : null;
+    const arabic = language === "ar" ? findVoiceModel(ARABIC_MODELS()) : null;
     return arabic ?? findVoiceModel(this.#modelNames);
   }
 
   /** Does Arabic have its own model on this PC? */
   hasArabicModel() {
-    return !!findVoiceModel(PouliEdition.voice?.arabicModelFiles ?? ARABIC_MODEL_NAMES);
+    return !!findVoiceModel(ARABIC_MODELS());
   }
 
   /** whisper-server.exe: an edition's own build first, else Mov's (browser/components/pouli/whisper). */
@@ -336,7 +338,9 @@ class VoiceEngineManager {
     if (once) {
       form.append("temperature_inc", "0.0");
     }
-    if (prompt) {
+    // The Arabic model was trained without hints and gets worse with one
+    // (Dec 24, Isa's Syrian: "صار، صار، صار…", and الصورية for سورية).
+    if (prompt && !ARABIC_MODELS().includes(this.#modelName)) {
       form.append("prompt", prompt);
     }
     const res = await win.fetch(`${this.#base}/inference`, { method: "POST", body: form, signal });

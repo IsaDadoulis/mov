@@ -5,6 +5,10 @@
 #   powershell -ExecutionPolicy Bypass -File .\build-msix.ps1
 #   powershell -ExecutionPolicy Bypass -File .\build-msix.ps1 -Version 153.0.1.0
 #
+# With a build made on GitHub (.github/workflows/mov-build.yml) instead of the
+# one on this computer:
+#   powershell -ExecutionPolicy Bypass -File .\build-msix.ps1 -Version 153.9.0.0 -From C:\path\mov-base-msix.zip
+#
 # Every Store update needs a HIGHER version than the last one submitted,
 # and the last number must stay 0 (e.g. 153.0.1.0, 153.0.2.0, 154.0.0.0).
 
@@ -15,7 +19,8 @@ param(
   [string]$Work = "D:\MovMSIX",
   [string]$Models = (Join-Path $env:LOCALAPPDATA "Mov\pouli\models"),
   [string]$MakeAppx = "C:\Users\isada\.mozbuild\vs\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe",
-  [switch]$SkipPackage
+  [switch]$SkipPackage,
+  [string]$From = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +54,33 @@ if ($Version -notmatch '^\d+\.\d+\.\d+\.0$') {
   Fail "Version must look like 153.0.0.0 (four numbers, the last one 0)."
 }
 if (-not (Test-Path $MakeAppx)) { Fail "makeappx.exe not found at $MakeAppx" }
+if ($From) {
+  if (-not (Test-Path $From -PathType Leaf)) { Fail "File not found: $From" }
+  $From = (Resolve-Path $From).ProviderPath
+}
+
+# Pouli's engine, dictation and voice helpers -> $pouliDir. Always a fresh copy:
+# comparing file counts would ship an old helper after an update.
+function Copy-Helpers([string]$pouliDir) {
+  foreach ($part in @(
+      @{ Dir = "bin"; Exe = "llama-server.exe" },
+      @{ Dir = "whisper"; Exe = "whisper-server.exe" },
+      @{ Dir = "talk"; Exe = "pouli-talk.exe" })) {
+    $partSrc = Join-Path $Src "browser\components\pouli\$($part.Dir)"
+    $partDst = Join-Path $pouliDir $part.Dir
+    if (-not (Test-Path (Join-Path $partSrc $part.Exe))) { Fail "$($part.Exe) not found in $partSrc" }
+    if (Test-Path $partDst) { Remove-Item $partDst -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $partDst | Out-Null
+    $files = Get-ChildItem $partSrc -File
+    foreach ($f in $files) {
+      Copy-Item $f.FullName $partDst -Force
+      if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash (Join-Path $partDst $f.Name)).Hash) {
+        Fail "Copy of $($part.Dir)\$($f.Name) is incomplete."
+      }
+    }
+    Ok "$($part.Dir): $($files.Count) files"
+  }
+}
 
 # 0. Pre-flight: models present and enough disk space
 Step "Checking models and disk space"
@@ -80,28 +112,32 @@ Ok "$freeGB GB free on $($drive.Name):"
 
 Set-Location $Src
 
-# 0b. Put Pouli's helpers where mach package looks for them. Always a fresh copy:
-#     the build doesn't put them there itself, and comparing file counts would
-#     ship an old helper after an update.
-Step "Copying Pouli's engine, dictation and voice helpers into the build output"
-foreach ($part in @(
-    @{ Dir = "bin"; Exe = "llama-server.exe" },
-    @{ Dir = "whisper"; Exe = "whisper-server.exe" },
-    @{ Dir = "talk"; Exe = "pouli-talk.exe" })) {
-  $partSrc = Join-Path $Src "browser\components\pouli\$($part.Dir)"
-  $partDst = Join-Path $Src "$ObjDir\dist\bin\browser\components\pouli\$($part.Dir)"
-  if (-not (Test-Path (Join-Path $partSrc $part.Exe))) { Fail "$($part.Exe) not found in $partSrc" }
-  if (Test-Path $partDst) { Remove-Item $partDst -Recurse -Force }
-  New-Item -ItemType Directory -Force -Path $partDst | Out-Null
-  $files = Get-ChildItem $partSrc -File
-  foreach ($f in $files) {
-    Copy-Item $f.FullName $partDst -Force
-    if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash (Join-Path $partDst $f.Name)).Hash) {
-      Fail "Copy of $($part.Dir)\$($f.Name) is incomplete."
-    }
-  }
-  Ok "$($part.Dir): $($files.Count) files"
+$unpacked = Join-Path $Work "unpacked"
+if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
+
+if ($From) {
+# 1-2. The base MSIX comes from GitHub: check that it arrived whole.
+Step "Using the build from GitHub"
+$base = $From
+if ($From -match '\.zip$') {
+  $download = Join-Path $Work "github"
+  if (Test-Path $download) { Remove-Item $download -Recurse -Force }
+  Expand-Archive -LiteralPath $From -DestinationPath $download
+  $base = Join-Path $download "mov-base.msix"
+  if (-not (Test-Path $base)) { Fail "mov-base.msix isn't in $From" }
 }
+$hashFile = Join-Path (Split-Path $base) "mov-base.sha256"
+if (-not (Test-Path $hashFile)) { Fail "mov-base.sha256 is missing next to mov-base.msix. Use the zip as GitHub gave it." }
+if ((Get-FileHash $base -Algorithm SHA256).Hash -ne ([IO.File]::ReadAllText($hashFile)).Trim()) {
+  Fail "mov-base.msix is damaged (its SHA-256 doesn't match). Download it again."
+}
+$commitFile = Join-Path (Split-Path $base) "mov-base.commit"
+if (Test-Path $commitFile) { Ok "Built from commit $(([IO.File]::ReadAllText($commitFile)).Trim())" }
+Ok "Complete, SHA-256 matches"
+} else {
+# 0b. Put Pouli's helpers where mach package looks for them (the build doesn't).
+Step "Copying Pouli's engine, dictation and voice helpers into the build output"
+Copy-Helpers (Join-Path $Src "$ObjDir\dist\bin\browser\components\pouli")
 
 # 1. Fresh package from the current build
 if (-not $SkipPackage) {
@@ -117,20 +153,33 @@ Ok "Using $($zip.Name) (built $($zip.LastWriteTime))"
 # 2. MSIX from the package
 Step "Creating the base MSIX"
 $base = Join-Path $Work "mov-base.msix"
-$unpacked = Join-Path $Work "unpacked"
 if (Test-Path $base) { Remove-Item $base -Force }
-if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
 & .\mach repackage msix --input $zip.FullName --arch x86_64 --channel unofficial `
   --identity-name $IdentityName --publisher $Publisher `
   --publisher-display-name $PublisherDisplayName --makeappx $MakeAppx --unsigned --output $base
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $base)) { Fail "mach repackage msix failed." }
 Ok "Base MSIX created"
+}
 
 # 3. Unpack
 Step "Unpacking"
 & $MakeAppx unpack /p $base /d $unpacked /o | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "makeappx unpack failed." }
 Ok "Unpacked to $unpacked"
+$root = Get-ChildItem $unpacked -Recurse -Filter mov.exe | Select-Object -First 1
+if (-not $root) { Fail "mov.exe not found inside the package." }
+$pouli = Join-Path $root.DirectoryName "browser\components\pouli"
+$ini = Join-Path $root.DirectoryName "application.ini"
+$engine = [regex]::Match([IO.File]::ReadAllText($ini), '(?m)^Version=([0-9.]+)').Groups[1].Value
+if (-not $engine) { Fail "Couldn't read the engine version from application.ini." }
+Ok "Firefox engine $engine"
+if ($From) {
+  Step "Putting Pouli's real helpers into the GitHub build"
+  Copy-Helpers $pouli
+}
+# GitHub builds carry stand-ins for the helpers: none may be left.
+$standIns = @(Get-ChildItem $pouli -Recurse -Include *.exe, *.dll | Where-Object { $_.Length -lt 1KB })
+if ($standIns.Count -gt 0) { Fail "Not a real program: $($standIns[0].FullName)" }
 
 # 4. Manifest: exact Store identity and display names
 Step "Fixing the manifest"
@@ -160,9 +209,6 @@ foreach ($k in $checks.Keys) {
 
 # 5. Models into the package, next to the engine
 Step "Adding the AI models (about 10 GB, this takes a few minutes)"
-$root = Get-ChildItem $unpacked -Recurse -Filter mov.exe | Select-Object -First 1
-if (-not $root) { Fail "mov.exe not found inside the package." }
-$pouli = Join-Path $root.DirectoryName "browser\components\pouli"
 if (-not (Test-Path (Join-Path $pouli "bin\llama-server.exe"))) { Fail "llama-server.exe missing from the package." }
 $dest = Join-Path $pouli "models"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
@@ -200,6 +246,8 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $final)) { Fail "makeappx pack faile
 $gb = [math]::Round((Get-Item $final).Length / 1GB, 2)
 
 Write-Host ""
-Write-Host "Done: $final ($gb GB)" -ForegroundColor Green
+Write-Host "Done: $final ($gb GB, Firefox engine $engine)" -ForegroundColor Green
+Write-Host "Try it first, with a separate test profile:"
+Write-Host "  & '$($root.FullName)' -no-remote -profile '$(Join-Path $Work "test-profile")'"
 Write-Host "Upload it in Partner Center > Mov Browser > submission > Packages."
 Write-Host "Optional cleanup afterwards: Remove-Item '$unpacked' -Recurse -Force; Remove-Item '$base'"

@@ -373,10 +373,58 @@ const SITE_SEARCH = [
   [/imdb/i, q => `https://www.imdb.com/find/?q=${enc(q)}`],
   [/google maps|^maps$|maps\.google/i, q => `https://www.google.com/maps/search/${enc(q)}`],
 ];
-const WEB = /^(web|the web|internet|google|search engine|default)$/i;
+const WEB = /^(web|the web|internet|(?:www\.)?google(?:\.com?(?:\.\w+)?)?|search engine|default)$/i;
+// "Open a tab and go to Google" sometimes comes back as a search for "Google".
+const JUST_GOOGLE = /^\s*(google|غوغل|جوجل|قوقل|γκουγκλ)(\.com)?\s*$/i;
 // The user asked for the web or Google, in Pouli's four languages.
 const WEB_WORDS =
   /\b(web|internet|online|google|search engine)\b|internette|google'da|googledan|googlela|الإنترنت|الانترنت|جوجل|غوغل|διαδίκτυο|ίντερνετ|google/i;
+
+// Words around a site's name in "open X", in Pouli's four languages (Arabic as plainArabic() writes it).
+const OPEN_FILLER = new Set(
+  ("open go to visit launch show me the a an my site website page homepage home please can could you in new tab now for hey hi pouli mou " +
+    "aç açar mısın açsana git gir gider misin bana lütfen sitesi sitesini sitesine sitesinin siteyi sayfası sayfasını ana anasayfa anasayfasını yeni sekme sekmede bir " +
+    "افتح افتحي افتحلي فتح فتاح فتحي فتحلي لي روح روحي اذهب الى الي على علي ع شغل شغلي موقع صفحه صفحة الموقع الصفحه الصفحة الرئيسيه الرئيسية تبويب جديد جديده في ب من فضلك لو سمحت " +
+    "άνοιξε άνοιξέ ανοιξε ανοίξεις ανοίξω πήγαινε μου το τη την τον στο στη στην θέλω να μπορείς σε νέα καρτέλα σελίδα ιστοσελίδα αρχική παρακαλώ")
+    .split(" ")
+);
+
+/**
+ * "Open Wikipedia": was only the site itself asked for? The small model
+ * sometimes writes a page address of its own (Dec 24: "Vikipedi'yi aç" opened
+ * tr.wikipedia.org/wiki/Şahit). Then only the site's front page is opened.
+ * Anything else in the sentence ("Google Maps", an article's name, a typed
+ * address) keeps the model's address.
+ */
+export function onlySiteAsked(text, url) {
+  const t = plainArabic(text).toLocaleLowerCase("en").replace(/i\u0307/g, "i");
+  let host;
+  try {
+    host = new URL(url).host.replace(/^(?:www|m)\./, "");
+  } catch (_) {
+    return false;
+  }
+  if (/\w\/\w/.test(t)) {
+    return false;
+  }
+  const left = t
+    .replace(/(\p{L})['’`´]\p{L}+/gu, "$1") // Turkish endings: Vikipedi'yi, YouTube'u
+    .split(/[^\p{L}\p{M}\p{N}.-]+/u)
+    .map(w => w.replace(/^[.-]+|[.-]+$/g, ""))
+    .filter(w => w && !OPEN_FILLER.has(w));
+  if (left.length !== 1) {
+    return false;
+  }
+  const word = left[0].replace(/^www\./, "");
+  if (word === host || host.split(".").slice(0, -1).includes(word)) {
+    return true;
+  }
+  // The site's name in another language, with at most a short ending or article on it.
+  return SITE_SEARCH.some(([re]) => {
+    const name = word.match(re)?.[0];
+    return !!name && re.test(host) && word.length - name.length <= 3;
+  });
+}
 
 /**
  * Did the user name this site? The small model sometimes adds a site on its
@@ -551,7 +599,12 @@ async function executeTool(win, name, args, ctx = {}) {
   }
   switch (name) {
     case "navigate": {
-      const url = normalizeUrl(args.url);
+      let url = normalizeUrl(args.url);
+      if (url && new URL(url).href !== new URL("/", url).href && onlySiteAsked(ctx.text, url)) {
+        console.log(`[PouliAgent] Only the site was asked for: opening its front page, not ${url}`);
+        url = new URL("/", url).href;
+        args.url = url;
+      }
       const open = target => (args.new_tab ? openInNewTab(win, target) : win.openTrustedLinkIn(target, "current"));
       if (!url) {
         open(await searchUrl(String(args.url || "")));
@@ -565,10 +618,33 @@ async function executeTool(win, name, args, ctx = {}) {
       if (!query) {
         return "No search words were given.";
       }
+      if (JUST_GOOGLE.test(query)) {
+        args.opened = "https://www.google.com/";
+        if (args.new_tab) {
+          openInNewTab(win, args.opened);
+        } else {
+          win.openTrustedLinkIn(args.opened, "current");
+        }
+        return `Opened ${args.opened}`;
+      }
       let site = String(args.site || "").trim();
       if (site && !siteNamed(site, ctx.text)) {
         console.log(`[PouliAgent] Ignoring site "${site}": the user didn't name it.`);
         site = "";
+      }
+      // "Wikipedia aç" came back as a search for "Wikipedia" on Wikipedia, which
+      // opened its article about itself (Dec 24): open the front page instead.
+      const named = SITE_SEARCH.find(([re]) => re.test(query));
+      const front = [site ? await siteSearchUrl(query, site, ctx.language) : "", named?.[1](query, pickLang(ctx.language), "")]
+        .find(u => u && onlySiteAsked(ctx.text, u));
+      if (front) {
+        args.opened = new URL("/", front).href;
+        if (args.new_tab) {
+          openInNewTab(win, args.opened);
+        } else {
+          win.openTrustedLinkIn(args.opened, "current");
+        }
+        return `Opened ${args.opened}`;
       }
       let url;
       let where = "";
@@ -648,6 +724,81 @@ async function executeTool(win, name, args, ctx = {}) {
     default:
       return `Unknown action "${name}".`;
   }
+}
+
+// Did executeTool() do it?
+const DONE = /^(?:Opened|Showing|Closed|Switched|Went|Reloaded|Scrolled|Zoomed|That isn't a web address, so I searched)/;
+
+// "Open YouTube and search for…": more than one thing was asked for.
+const MORE_TO_DO =
+  /\b(?:and|then|after that)\b|(?<!\p{L})(?:ve|sonra|ardından)(?!\p{L})|(?<!\p{L})(?:ثم|بعدين|وبعدها|و(?:افتح|فتح|ابحث|دور|حط|حل|روح|شغل|اكتب|لخص|نزل|انزل|سكر|اغلق))|(?<!\p{L})(?:και|μετά)(?!\p{L})/iu;
+
+const REPLIES = {
+  en: {
+    open: x => `Opened ${x}.`, search: q => `Here are the results for “${q}”.`, new_tab: () => "Opened a new tab.",
+    close_tab: () => "Closed the tab.", switch_tab: n => `Switched to tab ${n}.`, go_back: () => "Went back.",
+    go_forward: () => "Went forward.", reload: () => "Reloaded the page.", scroll: () => "Scrolled.", zoom: () => "Changed the zoom.",
+  },
+  tr: {
+    open: x => `${x} açıldı.`, search: q => `“${q}” için sonuçlar burada.`, new_tab: () => "Yeni sekme açıldı.",
+    close_tab: () => "Sekme kapatıldı.", switch_tab: n => `${n}. sekmeye geçildi.`, go_back: () => "Geri dönüldü.",
+    go_forward: () => "İleri gidildi.", reload: () => "Sayfa yenilendi.", scroll: () => "Sayfa kaydırıldı.", zoom: () => "Yakınlaştırma değişti.",
+  },
+  ar: {
+    open: x => `فتحت ${x}.`, search: q => `هذه نتائج البحث عن «${q}».`, new_tab: () => "فتحت تبويبًا جديدًا.",
+    close_tab: () => "أغلقت التبويب.", switch_tab: n => `انتقلت إلى التبويب ${n}.`, go_back: () => "رجعت إلى الصفحة السابقة.",
+    go_forward: () => "تقدّمت إلى الصفحة التالية.", reload: () => "حدّثت الصفحة.", scroll: () => "حرّكت الصفحة.", zoom: () => "غيّرت حجم الصفحة.",
+  },
+  el: {
+    open: x => `Άνοιξα το ${x}.`, search: q => `Ορίστε τα αποτελέσματα για «${q}».`, new_tab: () => "Άνοιξα νέα καρτέλα.",
+    close_tab: () => "Έκλεισα την καρτέλα.", switch_tab: n => `Πήγα στην καρτέλα ${n}.`, go_back: () => "Πήγα πίσω.",
+    go_forward: () => "Πήγα μπροστά.", reload: () => "Ανανέωσα τη σελίδα.", scroll: () => "Μετακίνησα τη σελίδα.", zoom: () => "Άλλαξα το μέγεθος της σελίδας.",
+  },
+};
+
+/** "https://www.youtube.com/" → "YouTube", as it is said. */
+function siteLabel(address) {
+  let host = String(address || "");
+  try {
+    host = new URL(/^\w+:\/\//.test(host) ? host : `https://${host}`).host.replace(/^(?:www|m|\w\w)\./, "");
+  } catch (_) {}
+  const known = { "youtube.com": "YouTube", "google.com": "Google", "wikipedia.org": "Wikipedia" };
+  return known[host] || host;
+}
+
+/** What was just done, in the user's language, without asking the model to put it into words. */
+function doneReply({ name, args, result }, lang) {
+  const say = REPLIES[lang] ?? REPLIES.en;
+  if (name === "web_search" && !args.opened) {
+    return say.search(String(args.query || "").trim());
+  }
+  if (name === "navigate" && /^That isn't/.test(result)) {
+    return say.search(String(args.url || "").trim());
+  }
+  if (name === "navigate" || name === "web_search") {
+    return say.open(siteLabel(args.opened || args.url));
+  }
+  return say[name]?.(args.index) ?? "";
+}
+
+/**
+ * Is the request fulfilled after these actions? The small model doesn't always
+ * stop by itself: on Dec 24 it searched for the news, then switched to another
+ * tab and reloaded it, so the results were gone.
+ */
+export function isFulfilled(text, actions) {
+  const last = actions.at(-1);
+  if (!last || last.skipped || !DONE.test(last.result) || DEFERRED.has(last.name)) {
+    return false;
+  }
+  if (last.name === "web_search") {
+    return true;
+  }
+  if (MORE_TO_DO.test(plainArabic(text))) {
+    return false;
+  }
+  // "Google in a new tab" can start with the empty tab.
+  return last.name !== "new_tab" || String(text).trim().split(/\s+/).length <= 5;
 }
 
 /**
@@ -734,6 +885,10 @@ export async function runBrowserCommand(
     }
     // Summaries and reading aloud happen in the panel; no need to ask the model again.
     if (deferred.length) {
+      break;
+    }
+    if (isFulfilled(text, actions)) {
+      reply = doneReply(actions.at(-1), language || textLanguage(text));
       break;
     }
   }
