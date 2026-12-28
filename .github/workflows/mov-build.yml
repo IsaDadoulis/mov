@@ -27,11 +27,12 @@ jobs:
       run:
         shell: pwsh
     env:
-      SRC: C:\mov
+      # Everything big goes on D: (147 GB free; C: has only about 28).
+      SRC: D:\mov
       MOZILLABUILD: C:\mozilla-build
-      MOZBUILD_STATE_PATH: C:\mozbuild
-      MOZCONFIG: C:\mov\mozconfig
-      SCCACHE_DIR: C:\sccache
+      MOZBUILD_STATE_PATH: D:\mozbuild
+      MOZCONFIG: D:\mov\mozconfig
+      SCCACHE_DIR: D:\sccache
       SCCACHE_CACHE_SIZE: 8G
       SCCACHE_IDLE_TIMEOUT: "0"
       RUSTUP_TOOLCHAIN: "1.92.0" # the same as on the laptop
@@ -41,16 +42,14 @@ jobs:
       - name: Disk space
         run: |
           Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n="FreeGB";e={[math]::Round($_.Free/1GB)}}
-          $free = [math]::Round((Get-PSDrive C).Free / 1GB)
-          if ($free -lt 80) {
-            Write-Host "Making room: removing the Android SDK and other languages' tools"
-            foreach ($d in "C:\Android", "C:\hostedtoolcache\windows\go", "C:\hostedtoolcache\windows\CodeQL", "C:\tools\ghc*", "C:\ghcup") {
-              if (Test-Path $d) { cmd /c "rmdir /s /q `"$d`"" }
-            }
-            $free = [math]::Round((Get-PSDrive C).Free / 1GB)
-          }
-          if ($free -lt 45) { throw "Only $free GB free on C:. Mozilla asks for at least 40." }
-          Write-Host "$free GB free on C:"
+          if (-not (Test-Path D:\)) { throw "This machine has no D: drive" }
+          $free = [math]::Round((Get-PSDrive D).Free / 1GB)
+          if ($free -lt 60) { throw "Only $free GB free on D:." }
+          # Temporary files (compiler and Windows SDK downloads) go there too.
+          New-Item -ItemType Directory -Force D:\tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=D:\tmp"
+          Add-Content -Path $env:GITHUB_ENV -Value "TMP=D:\tmp"
+          Write-Host "$free GB free on D:"
 
       - name: Get the source
         env:
@@ -108,7 +107,7 @@ jobs:
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: C:\sccache
+          path: D:\sccache
           key: mov-sccache-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mov-sccache-
 
@@ -132,7 +131,7 @@ jobs:
         run: |
           $sccache = "$env:MOZBUILD_STATE_PATH\sccache\sccache.exe"
           if (Test-Path $sccache) { & $sccache --show-stats; & $sccache --stop-server }
-          Get-PSDrive C | Format-Table Name, @{n="FreeGB";e={[math]::Round($_.Free/1GB)}}
+          Get-PSDrive C, D | Format-Table Name, @{n="FreeGB";e={[math]::Round($_.Free/1GB)}}
           exit 0
 
       - name: Keep the compiler results for the next run
@@ -140,7 +139,7 @@ jobs:
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: C:\sccache
+          path: D:\sccache
           key: mov-sccache-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Package
