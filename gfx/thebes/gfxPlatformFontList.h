@@ -16,6 +16,7 @@
 #include "gfxFont.h"
 #include "gfxFontConstants.h"
 #include "gfxPlatform.h"
+#include "gfxUserFontSet.h"
 #include "SharedFontList.h"
 
 #include "base/process.h"
@@ -508,13 +509,13 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
    * values to be recorded in the new font entry and used for face selection,
    * in place of whatever inherent style attributes the resource may have.
    *
-   * This method takes ownership of the data block passed in as aFontData,
-   * and must ensure it is free()'d when no longer required.
+   * If the entry or the platform font instance wants to make sure the buffer
+   * persists, it should take a strong ref to aFontData.
    */
   virtual already_AddRefed<gfxFontEntry> MakePlatformFont(
       const nsACString& aFontName, WeightRange aWeightForEntry,
       StretchRange aStretchForEntry, SlantStyleRange aStyleForEntry,
-      const uint8_t* aFontData, uint32_t aLength) = 0;
+      FontData* aFontData) = 0;
 
   // get the standard family name on the platform for a given font name
   // (platforms may override, eg Mac)
@@ -555,11 +556,16 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
   // Keep track of userfont sets to notify when global fontlist changes occur.
   void AddUserFontSet(gfxUserFontSet* aUserFontSet) {
     AutoLock lock(mLock);
-    mUserFontSetList.Insert(aUserFontSet);
+    if (!aUserFontSet->mDestroying) {
+      mUserFontSetList.Insert(aUserFontSet);
+    }
   }
 
+  // Called from the font-set destructor, to notify that the set is being
+  // destroyed and should no longer be tracked here.
   void RemoveUserFontSet(gfxUserFontSet* aUserFontSet) {
     AutoLock lock(mLock);
+    aUserFontSet->mDestroying = true;
     mUserFontSetList.Remove(aUserFontSet);
   }
 
@@ -1117,7 +1123,7 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
   nsRefPtrHashtable<nsPtrHashKey<const mozilla::fontlist::Face>, gfxFontEntry>
       mFontEntries MOZ_GUARDED_BY(mLock);
 
-  mozilla::UniquePtr<FontPrefs> mFontPrefs;
+  mozilla::UniquePtr<FontPrefs> mFontPrefs MOZ_GUARDED_BY(mLock);
 
   RefPtr<gfxFontEntry> mDefaultFontEntry MOZ_GUARDED_BY(mLock);
 

@@ -84,7 +84,6 @@ static nsresult AvailableMaybeSeek(nsMultiplexInputStream::StreamData& aStream,
 nsMultiplexInputStream::nsMultiplexInputStream()
     : mLock("nsMultiplexInputStream lock"),
       mCurrentStream(0),
-      mStartedReadingCurrent(false),
       mStatus(NS_OK),
       mAsyncWaitFlags(0),
       mAsyncWaitRequestedCount(0),
@@ -277,8 +276,6 @@ nsMultiplexInputStream::Read(char* aBuf, uint32_t aCount, uint32_t* aResult) {
       *aResult += read;
       aCount -= read;
       aBuf += read;
-      mStartedReadingCurrent = true;
-
       mStreams[mCurrentStream].mCurrentPos += read;
     }
   }
@@ -336,8 +333,6 @@ nsMultiplexInputStream::ReadSegments(nsWriteSegmentFun aWriter, void* aClosure,
       NS_ASSERTION(aCount >= read, "Read more than requested");
       state.mOffset += read;
       aCount -= read;
-      mStartedReadingCurrent = true;
-
       mStreams[mCurrentStream].mCurrentPos += read;
     }
   }
@@ -397,7 +392,6 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
   nsresult rv;
 
   uint32_t oldCurrentStream = mCurrentStream;
-  bool oldStartedReadingCurrent = mStartedReadingCurrent;
 
   if (aWhence == NS_SEEK_SET) {
     int64_t remaining = aOffset;
@@ -413,7 +407,7 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
       // See if all remaining streams should be rewound
       if (remaining == 0) {
         if (i < oldCurrentStream ||
-            (i == oldCurrentStream && oldStartedReadingCurrent)) {
+            (i == oldCurrentStream && mStreams[i].mCurrentPos != 0)) {
           rv = stream->Seek(NS_SEEK_SET, 0);
           if (NS_WARN_IF(NS_FAILED(rv))) {
             return rv;
@@ -427,13 +421,7 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
       }
 
       // Get position in the current stream
-      int64_t streamPos;
-      if (i > oldCurrentStream ||
-          (i == oldCurrentStream && !oldStartedReadingCurrent)) {
-        streamPos = 0;
-      } else {
-        streamPos = mStreams[i].mCurrentPos;
-      }
+      int64_t streamPos = mStreams[i].mCurrentPos;
 
       // See if we need to seek the current stream forward or backward
       if (remaining < streamPos) {
@@ -444,7 +432,6 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
 
         mStreams[i].mCurrentPos = remaining;
         mCurrentStream = i;
-        mStartedReadingCurrent = remaining != 0;
 
         remaining = 0;
       } else if (remaining > streamPos) {
@@ -468,7 +455,6 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
 
           mStreams[i].mCurrentPos = newPos;
           mCurrentStream = i;
-          mStartedReadingCurrent = true;
 
           remaining -= newPos;
           NS_ASSERTION(remaining >= 0, "Remaining invalid");
@@ -478,7 +464,6 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
         MOZ_ASSERT(remaining != 0, "Zero remaining should be handled earlier");
         remaining = 0;
         mCurrentStream = i;
-        mStartedReadingCurrent = true;
       }
     }
 
@@ -503,7 +488,6 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
 
       mStreams[i].mCurrentPos += seek;
       mCurrentStream = i;
-      mStartedReadingCurrent = true;
 
       remaining -= seek;
     }
@@ -525,7 +509,6 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
 
       mStreams[i].mCurrentPos -= seek;
       mCurrentStream = i;
-      mStartedReadingCurrent = seek != pos;
 
       remaining -= seek;
     }
@@ -566,7 +549,6 @@ nsMultiplexInputStream::Seek(int32_t aWhence, int64_t aOffset) {
 
         mStreams[i].mCurrentPos = streamLength + remaining;
         mCurrentStream = i;
-        mStartedReadingCurrent = true;
         break;
       }
 
@@ -850,6 +832,16 @@ void nsMultiplexInputStream::SerializedComplexityInternal(
     uint32_t aMaxSize, uint32_t* aSizeUsed, uint32_t* aPipes,
     uint32_t* aTransferables, bool* aSerializeAsPipe) {
   mLock.AssertCurrentThreadOwns();
+
+  if (HasStartedReading()) {
+    NS_WARNING("Serializing partially-consumed multiplex stream as a pipe");
+    *aSerializeAsPipe = true;
+    *aSizeUsed = 0;
+    *aPipes = 1;
+    *aTransferables = 0;
+    return;
+  }
+
   CheckedUint32 totalSizeUsed = 0;
   CheckedUint32 totalPipes = 0;
   CheckedUint32 totalTransferables = 0;
@@ -954,10 +946,6 @@ void nsMultiplexInputStream::Serialize(InputStreamParams& aParams,
     }
   }
 
-  params.currentStream() = mCurrentStream;
-  params.status() = mStatus;
-  params.startedReadingCurrent() = mStartedReadingCurrent;
-
   aParams = std::move(params);
 
   MOZ_ASSERT(aSizeUsed);
@@ -990,11 +978,6 @@ bool nsMultiplexInputStream::Deserialize(const InputStreamParams& aParams) {
     }
   }
 
-  MutexAutoLock lock(mLock);
-  mCurrentStream = params.currentStream();
-  mStatus = params.status();
-  mStartedReadingCurrent = params.startedReadingCurrent();
-
   return true;
 }
 
@@ -1003,7 +986,7 @@ nsMultiplexInputStream::GetCloneable(bool* aCloneable) {
   MutexAutoLock lock(mLock);
   // XXXnsm Cloning a multiplex stream which has started reading is not
   // permitted right now.
-  if (mCurrentStream > 0 || mStartedReadingCurrent) {
+  if (HasStartedReading()) {
     *aCloneable = false;
     return NS_OK;
   }
@@ -1028,7 +1011,7 @@ nsMultiplexInputStream::Clone(nsIInputStream** aClone) {
 
   // XXXnsm Cloning a multiplex stream which has started reading is not
   // permitted right now.
-  if (mCurrentStream > 0 || mStartedReadingCurrent) {
+  if (HasStartedReading()) {
     return NS_ERROR_FAILURE;
   }
 
@@ -1063,7 +1046,7 @@ NS_IMETHODIMP
 nsMultiplexInputStream::Length(int64_t* aLength) {
   MutexAutoLock lock(mLock);
 
-  if (mCurrentStream > 0 || mStartedReadingCurrent) {
+  if (HasStartedReading()) {
     return NS_ERROR_NOT_AVAILABLE;
   }
 
@@ -1253,7 +1236,7 @@ nsMultiplexInputStream::AsyncLengthWait(nsIInputStreamLengthCallback* aCallback,
 
   MutexAutoLock lock(mLock);
 
-  if (mCurrentStream > 0 || mStartedReadingCurrent) {
+  if (HasStartedReading()) {
     return NS_ERROR_NOT_AVAILABLE;
   }
 

@@ -198,14 +198,21 @@ TimeStamp FontFaceSetDocumentImpl::GetNavigationStartTimeStamp() {
   return navStart;
 }
 
+// There may be outstanding style changes that will trigger the loading of new
+// fonts. If we're in the loaded state already, we need to flush layout to
+// initiate any such loads so that if mReady is currently resolved we replace it
+// with a new pending Promise. (That replacement will happen under this flush
+// call.)
 void FontFaceSetDocumentImpl::EnsureReady() {
   MOZ_ASSERT(NS_IsMainThread());
+  {
+    RecursiveMutexAutoLock lock(mMutex);
+    if (mStatus == FontFaceSetLoadStatus::Loading) {
+      return;
+    }
+  }
 
-  // There may be outstanding style changes that will trigger the loading of
-  // new fonts.  We need to flush layout to initiate any such loads so that
-  // if mReady is currently resolved we replace it with a new pending Promise.
-  // (That replacement will happen under this flush call.)
-  if (!ReadyPromiseIsPending() && mDocument) {
+  if (mDocument) {
     mDocument->FlushPendingNotifications(FlushType::Layout);
   }
 }
@@ -629,9 +636,10 @@ StyleLockedFontFaceRule* FontFaceSetDocumentImpl::FindRuleForEntry(
   NS_ASSERTION(!aFontEntry->mIsUserFontContainer, "only platform font entries");
   for (uint32_t i = 0; i < mRuleFaces.Length(); ++i) {
     FontFaceImpl* f = mRuleFaces[i].mFontFace;
-    gfxUserFontEntry* entry = f->GetUserFontEntry();
-    if (entry && entry->GetPlatformFontEntry() == aFontEntry) {
-      return f->GetRule();
+    if (gfxUserFontEntry* entry = f->GetUserFontEntry()) {
+      if (entry->PlatformFontEntryEquals(aFontEntry)) {
+        return f->GetRule();
+      }
     }
   }
   return nullptr;
@@ -715,10 +723,9 @@ bool FontFaceSetDocumentImpl::MightHavePendingFontLoads() {
 
   // And we also wait for any CSS style sheets to finish loading, as their
   // styles might cause new fonts to load.
-  if (css::Loader* loader = mDocument->GetExistingCSSLoader()) {
-    if (loader->HasPendingLoads()) {
-      return true;
-    }
+  if (css::Loader* loader = mDocument->GetExistingCSSLoader();
+      loader && loader->HasPendingNonDeferredLoads()) {
+    return true;
   }
 
   return false;

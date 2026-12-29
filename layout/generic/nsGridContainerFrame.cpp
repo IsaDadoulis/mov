@@ -4508,8 +4508,7 @@ NS_IMPL_FRAMEARENA_HELPERS(nsGridContainerFrame)
 
 nsContainerFrame* NS_NewGridContainerFrame(PresShell* aPresShell,
                                            ComputedStyle* aStyle) {
-  return new (aPresShell)
-      nsGridContainerFrame(aStyle, aPresShell->GetPresContext());
+  return new nsGridContainerFrame(aStyle, aPresShell->GetPresContext());
 }
 
 //----------------------------------------------------------------------
@@ -5755,21 +5754,20 @@ static nscoord MeasuringReflow(nsIFrame* aChild,
       nsIFrame::ReflowChildFlags::NoMoveFrame |
       nsIFrame::ReflowChildFlags::NoDeleteNextInFlowChild;
 
-  // Reflowing the child might invalidate the cache, so we declare the variable
-  // inside the if-statement to ensure it isn't accessed after it may have
-  // become invalid.
-  if (const GridItemCachedBAxisMeasurement* cachedMeasurement =
+  // NOTE: Reflowing or FinishReflowChild might invalidate the cache.
+  if (const auto* cachedMeasurement =
           aChild->GetProperty(GridItemCachedBAxisMeasurement::Prop());
       cachedMeasurement && cachedMeasurement->IsValidFor(aChild, aCBSize)) {
-    childSize.BSize(wm) = cachedMeasurement->BSize();
+    const nscoord cachedBSize = cachedMeasurement->BSize();
+    childSize.BSize(wm) = cachedBSize;
     childSize.ISize(wm) = aChild->ISize(wm);
     nsContainerFrame::FinishReflowChild(aChild, pc, childSize, &childRI, wm,
                                         LogicalPoint(wm), nsSize(), flags);
     GRID_LOG(
         "[perf] MeasuringReflow accepted cached value=%d, child=%p, "
         "aCBSize.ISize=%d",
-        cachedMeasurement->BSize(), aChild, aCBSize.ISize(wm));
-    return cachedMeasurement->BSize();
+        cachedBSize, aChild, aCBSize.ISize(wm));
+    return cachedBSize;
   }
 
   parent->ReflowChild(aChild, pc, childSize, childRI, wm, LogicalPoint(wm),
@@ -9250,7 +9248,8 @@ nsGridContainerFrame* nsGridContainerFrame::ParentGridContainerForSubgrid()
   }
   MOZ_ASSERT(p->IsGridContainerFrame());
   auto* parent = static_cast<nsGridContainerFrame*>(p);
-  MOZ_ASSERT(parent->HasSubgridItems());
+  // The parent only learns about its subgrid items when it reflows.
+  MOZ_ASSERT(parent->HasSubgridItems() || parent->IsSubtreeDirty());
   return parent;
 }
 
@@ -9263,7 +9262,7 @@ nscoord nsGridContainerFrame::ReflowChildren(GridReflowInput& aGridRI,
   nscoord bSize = aContentArea.BSize(wm);
   MOZ_ASSERT(aGridRI.mReflowInput);
   MOZ_ASSERT(aStatus.IsEmpty(), "Caller should pass a fresh reflow status!");
-  if (HidesContentForLayout()) {
+  if (HidesContentForLayout() && !GetNextContinuation()) {
     return bSize;
   }
 
@@ -9427,7 +9426,8 @@ void nsGridContainerFrame::Reflow(nsPresContext* aPresContext,
                                   nsReflowStatus& aStatus) {
   NormalizeChildLists();
 
-  if (IsHiddenByContentVisibilityOfInFlowParentForLayout()) {
+  if (IsHiddenByContentVisibilityOfInFlowParentForLayout() &&
+      !GetNextContinuation()) {
     return;
   }
 
@@ -10318,9 +10318,26 @@ bool nsGridContainerFrame::DrainSelfOverflowList() {
   return DrainAndMergeSelfOverflowList();
 }
 
+// A subgrid's Subgrid::mGridItems is rebuilt by the first-in-flow of its root
+// grid (see Grid::SubgridPlaceGridItems), not by the subgrid itself. A child
+// list change may only dirty a continuation of the root, so we need to dirty
+// its first-in-flow too.
+static void MarkRootGridFirstInFlowDirty(nsGridContainerFrame* aSubgrid) {
+  if (!aSubgrid->IsSubgrid()) {
+    return;
+  }
+  nsGridContainerFrame* root = aSubgrid;
+  do {
+    root = root->ParentGridContainerForSubgrid();
+  } while (root->IsSubgrid());
+  aSubgrid->PresShell()->FrameNeedsReflow(
+      root->FirstInFlow(), IntrinsicDirty::None, NS_FRAME_IS_DIRTY);
+}
+
 void nsGridContainerFrame::AppendFrames(ChildListID aListID,
                                         nsFrameList&& aFrameList) {
   NoteNewChildren(aListID, aFrameList);
+  MarkRootGridFirstInFlowDirty(this);
   nsContainerFrame::AppendFrames(aListID, std::move(aFrameList));
 }
 
@@ -10328,6 +10345,7 @@ void nsGridContainerFrame::InsertFrames(
     ChildListID aListID, nsIFrame* aPrevFrame,
     const nsLineList::iterator* aPrevFrameLine, nsFrameList&& aFrameList) {
   NoteNewChildren(aListID, aFrameList);
+  MarkRootGridFirstInFlowDirty(this);
   nsContainerFrame::InsertFrames(aListID, aPrevFrame, aPrevFrameLine,
                                  std::move(aFrameList));
 }
@@ -10341,6 +10359,7 @@ void nsGridContainerFrame::RemoveFrame(DestroyContext& aContext,
   SetDidPushItemsBitIfNeeded(aListID, aOldFrame);
 #endif
 
+  MarkRootGridFirstInFlowDirty(this);
   nsContainerFrame::RemoveFrame(aContext, aListID, aOldFrame);
 }
 

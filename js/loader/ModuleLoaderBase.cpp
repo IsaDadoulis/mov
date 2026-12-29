@@ -14,6 +14,7 @@
 #include "js/ColumnNumber.h"          // JS::ColumnNumberOneOrigin
 #include "js/ContextOptions.h"        // JS::ContextOptionsRef
 #include "js/ErrorReport.h"           // JSErrorBase
+#include "js/Exception.h"             // JS_IsThrowingOutOfMemory
 #include "js/friend/ErrorMessages.h"  // js::GetErrorMessage, JSMSG_*
 #include "js/Modules.h"  // JS::FinishLoadingImportedModule, JS::{G,S}etModuleResolveHook, JS::Get{ModulePrivate,ModuleScript,RequestedModule{s,Specifier,SourcePos}}, JS::SetModule{Load,Metadata}Hook
 #include "js/PropertyAndElement.h"  // JS_DefineProperty, JS_GetElement
@@ -23,9 +24,9 @@
 #include "mozilla/dom/AutoEntryScript.h"
 #include "mozilla/dom/ScriptLoadContext.h"
 #include "mozilla/CycleCollectedJSContext.h"  // nsAutoMicroTask
+#include "mozilla/mozalloc_oom.h"             // mozalloc_handle_oom
 #include "mozilla/Preferences.h"
 #include "mozilla/RefPtr.h"  // mozilla::StaticRefPtr
-#include "mozilla/StaticPrefs_dom.h"
 #include "nsContentUtils.h"
 #include "nsICacheInfoChannel.h"  // nsICacheInfoChannel
 #include "nsNetUtil.h"            // NS_NewURI
@@ -136,6 +137,25 @@ static bool CreateBadModuleTypeError(JSContext* aCx,
   return CreateError(aCx, JSEXN_TYPEERR, nullptr, filename, 0,
                      ColumnNumberOneOrigin(), nullptr, errMsg,
                      NothingHandleValue, aErrorOut);
+}
+
+static bool HandleFinishLoadingFailure(JSContext* aCx, bool aOk) {
+  if (aOk) {
+    return true;
+  }
+
+  if (JS_IsThrowingOutOfMemory(aCx)) {
+    mozalloc_handle_oom(0);
+  }
+
+  if (JS_IsExceptionPending(aCx)) {
+    // A dead object exception is thrown when a promise reaction becomes a dead
+    // wrapper. The promise has already been settled.
+    JS_ClearPendingException(aCx);
+    return true;
+  }
+
+  return false;
 }
 
 // https://html.spec.whatwg.org/#hostloadimportedmodule
@@ -325,12 +345,28 @@ bool ModuleLoaderBase::FinishLoadingImportedModule(
   LOG(("ScriptLoadRequest (%p): FinishLoadingImportedModule module (%p)",
        aRequest, module.get()));
   bool usePromise = aRequest->HasScriptLoadContext();
-  MOZ_ALWAYS_TRUE(JS::FinishLoadingImportedModule(aCx, referrer, moduleReqObj,
-                                                  payload, module, usePromise));
-  MOZ_ASSERT(!JS_IsExceptionPending(aCx));
+  bool ok = JS::FinishLoadingImportedModule(aCx, referrer, moduleReqObj,
+                                            payload, module, usePromise);
+  ok = HandleFinishLoadingFailure(aCx, ok);
   aRequest->ClearImport();
 
-  return true;
+  return ok;
+}
+
+// static
+bool ModuleLoaderBase::FinishLoadingImportedModuleFailed(JSContext* aCx,
+                                                         Handle<Value> aPayload,
+                                                         Handle<Value> aError) {
+  return HandleFinishLoadingFailure(
+      aCx, JS::FinishLoadingImportedModuleFailed(aCx, aPayload, aError));
+}
+
+// static
+bool ModuleLoaderBase::FinishLoadingImportedModuleFailedWithPendingException(
+    JSContext* aCx, Handle<Value> aPayload) {
+  return HandleFinishLoadingFailure(
+      aCx,
+      JS::FinishLoadingImportedModuleFailedWithPendingException(aCx, aPayload));
 }
 
 // static
@@ -584,6 +620,12 @@ nsresult ModuleLoaderBase::StartOrRestartModuleLoad(ModuleLoadRequest* aRequest,
     return rv;
   }
 
+  if (!aRequest->mLoadContext->IsPreload() &&
+      !ImportMap::IsMultipleImportMapsSupported()) {
+    LOG(("ScriptLoadRequest (%p): Disallow further import maps.", aRequest));
+    DisallowImportMaps();
+  }
+
   // Check whether the module has been fetched or is currently being fetched,
   // and if so wait for it rather than starting a new fetch.
   if (aRestart == RestartRequest::No &&
@@ -666,6 +708,9 @@ ModuleLoaderBase::SetModuleFetchFinishedAndGetWaitingRequests(
 
   ModuleMapKey moduleMapKey(aRequest->URI(), aRequest->mModuleType);
 
+  // The entry may be absent for an inline module, because we already finished
+  // fetching it, or because it was canceled and dropped by
+  // CancelFetchingModules. There is nothing to complete in those cases.
   auto entry = mFetchingModules.Lookup(moduleMapKey);
   if (!entry) {
     LOG(
@@ -1446,6 +1491,8 @@ bool ModuleLoaderBase::OnLoadRequestedModulesRejected(
     return true;
   }
 
+  bool ok = true;
+
   // TODO, Bug 1990416: Align the loading descendants behavior of dynamic import
   if (aRequest->IsDynamicImport()) {
     LOG(
@@ -1457,13 +1504,13 @@ bool ModuleLoaderBase::OnLoadRequestedModulesRejected(
     //   « reason »).
     Rooted<Value> payload(aCx, aRequest->mPayload);
     if (!error.isUndefined()) {
-      FinishLoadingImportedModuleFailed(aCx, payload, error);
+      ok = FinishLoadingImportedModuleFailed(aCx, payload, error);
     } else {
       nsAutoCString url;
       aRequest->URI()->GetSpec(url);
       JS_ReportErrorNumberASCII(aCx, js::GetErrorMessage, nullptr,
                                 JSMSG_DYNAMIC_IMPORT_FAILED, url.get());
-      FinishLoadingImportedModuleFailedWithPendingException(aCx, payload);
+      ok = FinishLoadingImportedModuleFailedWithPendingException(aCx, payload);
     }
     aRequest->SetErroredLoadingImports();
   } else if (moduleScript && !error.isUndefined()) {
@@ -1491,7 +1538,7 @@ bool ModuleLoaderBase::OnLoadRequestedModulesRejected(
 
   // Decrease the reference 'AddRef'ed when converting the hostDefined.
   aRequest->Release();
-  return true;
+  return ok;
 }
 
 bool ModuleLoaderBase::GetImportMapSRI(
@@ -1545,8 +1592,10 @@ void ModuleLoaderBase::CancelFetchingModules() {
     }
   }
 
-  // We don't clear mFetchingModules here, as the fetching requests might arrive
-  // after the global is still shutting down.
+  // Drop the canceled requests rather than leaving HasFetchingModules() true
+  // forever. A request's fetch may still complete (unsuccessfully) afterwards;
+  // OnFetchComplete tolerates the entry no longer being in mFetchingModules.
+  mFetchingModules.Clear();
 }
 
 void ModuleLoaderBase::Shutdown() {
@@ -1791,6 +1840,25 @@ void ModuleLoaderBase::CancelAndClearDynamicImports() {
   }
 }
 
+static void ReportImportMapParseErrorWhenSafe(
+    JSContext* aCx, nsIGlobalObject* aGlobal,
+    const JS::ExceptionStack& aExnStack) {
+  MOZ_ASSERT(NS_IsMainThread());
+  nsContentUtils::AddScriptRunner(NS_NewRunnableFunction(
+      "ReportImportMapParseErrorWhenSafe",
+      [global = nsCOMPtr<nsIGlobalObject>(aGlobal),
+       exception = JS::PersistentRooted<JS::Value>(aCx, aExnStack.exception()),
+       stack = JS::PersistentRooted<JSObject*>(aCx, aExnStack.stack())]() {
+        AutoJSAPI jsapi;
+        if (!jsapi.Init(global)) {
+          return;
+        }
+        JS::ExceptionStack exnStack(jsapi.cx(), exception, stack);
+        JS::SetPendingExceptionStack(jsapi.cx(), exnStack);
+        jsapi.ReportException();
+      }));
+}
+
 UniquePtr<ImportMap> ModuleLoaderBase::ParseImportMap(
     ScriptLoadRequest* aRequest) {
   AutoJSAPI jsapi;
@@ -1825,8 +1893,18 @@ UniquePtr<ImportMap> ModuleLoaderBase::ParseImportMap(
   // while registering an import map. Currently only inline import-maps are
   // supported, therefore parsing and registering import-maps will be executed
   // consecutively. To simplify the implementation, we didn't create the 'error
-  // to rethow' item and report the exception immediately(done in ~AutoJSAPI).
-  return ImportMap::ParseString(jsapi.cx(), text, aRequest->BaseURL(), warning);
+  // to rethow' item. Reporting the exception can run script, so it is reported
+  // once it is safe to run script.
+  UniquePtr<ImportMap> importMap =
+      ImportMap::ParseString(jsapi.cx(), text, aRequest->BaseURL(), warning);
+  if (!importMap) {
+    JS::ExceptionStack exnStack(jsapi.cx());
+    if (jsapi.HasException() && jsapi.StealExceptionAndStack(&exnStack)) {
+      ReportImportMapParseErrorWhenSafe(jsapi.cx(), GetGlobalObject(),
+                                        exnStack);
+    }
+  }
+  return importMap;
 }
 
 void ModuleLoaderBase::RegisterImportMap(UniquePtr<ImportMap> aImportMap,

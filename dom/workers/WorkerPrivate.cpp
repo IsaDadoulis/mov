@@ -1165,10 +1165,15 @@ class WorkerPrivate::MemoryReporter final : public nsIMemoryReporter {
 
   SharedMutex mMutex;
   WorkerPrivate* mWorkerPrivate;
+  // Outlives mWorkerPrivate and rejects dispatches once the worker has been
+  // destroyed, so CollectReports never has to keep the worker alive itself.
+  const nsCOMPtr<nsISerialEventTarget> mControlEventTarget;
 
  public:
   explicit MemoryReporter(WorkerPrivate* aWorkerPrivate)
-      : mMutex(aWorkerPrivate->mMutex), mWorkerPrivate(aWorkerPrivate) {
+      : mMutex(aWorkerPrivate->mMutex),
+        mWorkerPrivate(aWorkerPrivate),
+        mControlEventTarget(aWorkerPrivate->ControlEventTarget()) {
     aWorkerPrivate->AssertIsOnWorkerThread();
   }
 
@@ -1179,19 +1184,22 @@ class WorkerPrivate::MemoryReporter final : public nsIMemoryReporter {
  private:
   class FinishCollectRunnable;
 
-  class CollectReportsRunnable final : public MainThreadWorkerControlRunnable {
+  // Dispatched through mControlEventTarget, which wraps it in a control
+  // runnable. Cancel is a no-op so that draining the control queue of a dead
+  // worker only releases it, and the destructor still finishes the report.
+  class CollectReportsRunnable final : public CancelableRunnable {
     RefPtr<FinishCollectRunnable> mFinishCollectRunnable;
     const bool mAnonymize;
 
    public:
-    CollectReportsRunnable(WorkerPrivate* aWorkerPrivate,
-                           nsIHandleReportCallback* aHandleReport,
+    CollectReportsRunnable(nsIHandleReportCallback* aHandleReport,
                            nsISupports* aHandlerData, bool aAnonymize,
                            const nsACString& aPath);
 
-   private:
-    bool WorkerRun(JSContext* aCx, WorkerPrivate* aWorkerPrivate) override;
+    NS_IMETHOD Run() override;
+    nsresult Cancel() override { return NS_OK; }
 
+   private:
     ~CollectReportsRunnable() {
       if (NS_IsMainThread()) {
         mFinishCollectRunnable->Run();
@@ -1293,11 +1301,15 @@ WorkerPrivate::MemoryReporter::CollectReports(
     }
     path.AppendPrintf(", 0x%p)/", static_cast<void*>(mWorkerPrivate));
 
-    runnable = new CollectReportsRunnable(mWorkerPrivate, aHandleReport, aData,
-                                          aAnonymize, path);
+    runnable =
+        new CollectReportsRunnable(aHandleReport, aData, aAnonymize, path);
   }
 
-  if (!runnable->Dispatch(mWorkerPrivate)) {
+  // The worker may be destroyed by its parent thread at any point from here
+  // on. The event target checks for that atomically with the dispatch, and a
+  // failed dispatch releases the runnable here, which finishes the report.
+  if (NS_FAILED(mControlEventTarget->Dispatch(runnable.forget(),
+                                              NS_DISPATCH_NORMAL))) {
     return NS_ERROR_UNEXPECTED;
   }
 
@@ -1305,18 +1317,21 @@ WorkerPrivate::MemoryReporter::CollectReports(
 }
 
 WorkerPrivate::MemoryReporter::CollectReportsRunnable::CollectReportsRunnable(
-    WorkerPrivate* aWorkerPrivate, nsIHandleReportCallback* aHandleReport,
-    nsISupports* aHandlerData, bool aAnonymize, const nsACString& aPath)
-    : MainThreadWorkerControlRunnable("CollectReportsRunnable"),
+    nsIHandleReportCallback* aHandleReport, nsISupports* aHandlerData,
+    bool aAnonymize, const nsACString& aPath)
+    : CancelableRunnable(
+          "dom::WorkerPrivate::MemoryReporter::CollectReportsRunnable"),
       mFinishCollectRunnable(new FinishCollectRunnable(
           aHandleReport, aHandlerData, aAnonymize, aPath)),
       mAnonymize(aAnonymize) {}
 
-bool WorkerPrivate::MemoryReporter::CollectReportsRunnable::WorkerRun(
-    JSContext* aCx, WorkerPrivate* aWorkerPrivate) {
-  aWorkerPrivate->AssertIsOnWorkerThread();
+NS_IMETHODIMP
+WorkerPrivate::MemoryReporter::CollectReportsRunnable::Run() {
+  WorkerPrivate* workerPrivate = GetCurrentThreadWorkerPrivate();
+  MOZ_ASSERT(workerPrivate);
+  workerPrivate->AssertIsOnWorkerThread();
 
-  RefPtr<WorkerGlobalScope> scope = aWorkerPrivate->GlobalScope();
+  RefPtr<WorkerGlobalScope> scope = workerPrivate->GlobalScope();
   RefPtr<Performance> performance =
       scope ? scope->GetPerformanceIfExists() : nullptr;
   if (performance) {
@@ -1326,10 +1341,10 @@ bool WorkerPrivate::MemoryReporter::CollectReportsRunnable::WorkerRun(
     mFinishCollectRunnable->SetPerformanceSizes(userEntries, resourceEntries);
   }
 
-  mFinishCollectRunnable->SetSuccess(aWorkerPrivate->CollectRuntimeStats(
+  mFinishCollectRunnable->SetSuccess(workerPrivate->CollectRuntimeStats(
       &mFinishCollectRunnable->mCxStats, mAnonymize));
 
-  return true;
+  return NS_OK;
 }
 
 WorkerPrivate::MemoryReporter::FinishCollectRunnable::FinishCollectRunnable(
@@ -2698,6 +2713,8 @@ void WorkerPrivate::UpdateIsOnContentBlockingAllowList(
             shouldResistFingerprinting;
         ref->Private()->mLoadInfo.mShouldResistFingerprinting =
             shouldResistFingerprinting;
+        ref->Private()->mFontVisibilityProvider->SetShouldResistFingerprinting(
+            shouldResistFingerprinting);
       }));
 
   /* From:
@@ -2880,7 +2897,7 @@ WorkerPrivate::WorkerPrivate(
       mIsPrivilegedAddonGlobal(false),
       mTopLevelWorkerFinishedRunnableCount(0),
       mWorkerFinishedRunnableCount(0),
-      mFontVisibility(ComputeFontVisibility()) {
+      mFontVisibilityProvider(new WorkerFontVisibilityProvider(*this)) {
   LOG(WorkerLog(), ("WorkerPrivate::WorkerPrivate [%p]", this));
   MOZ_ASSERT_IF(!IsDedicatedWorker(), NS_IsMainThread());
 
@@ -3157,6 +3174,21 @@ already_AddRefed<WorkerPrivate> WorkerPrivate::Constructor(
     aLoadInfo = stackLoadInfo.ptr();
   }
 
+  // Until the worker is registered and holds mSelfRef, a failure destroys it
+  // on this thread. For a nested worker that is the parent's worker thread, so
+  // the main-thread-only load info members have to be proxy released.
+  RefPtr<WorkerPrivate> worker;
+  auto releaseLoadInfoOnFailure = MakeScopeExit([&] {
+    if (!parent) {
+      return;
+    }
+    if (worker) {
+      worker->ProxyReleaseMainThreadObjects();
+    } else if (stackLoadInfo) {
+      MOZ_ALWAYS_TRUE(stackLoadInfo->ProxyReleaseMainThreadObjects(parent));
+    }
+  });
+
   // NB: This has to be done before creating the WorkerPrivate, because it will
   // attempt to use static variables that are initialized in the RuntimeService
   // constructor.
@@ -3183,7 +3215,7 @@ already_AddRefed<WorkerPrivate> WorkerPrivate::Constructor(
   AgentClusterIdAndCoop idAndCoop = ComputeAgentClusterIdAndCoop(
       parent, aWorkerKind, aLoadInfo, aIsChromeWorker);
 
-  RefPtr<WorkerPrivate> worker = new WorkerPrivate(
+  worker = new WorkerPrivate(
       parent, aScriptURL, aIsChromeWorker, aWorkerKind, aRequestCredentials,
       aWorkerType, aWorkerName, aServiceWorkerScope, *aLoadInfo, std::move(aId),
       idAndCoop.mId, idAndCoop.mCoop, std::move(aCancellationCallback),
@@ -3215,6 +3247,7 @@ already_AddRefed<WorkerPrivate> WorkerPrivate::Constructor(
   // ClearSelfAndParentEventTargetRef().
   worker->mSelfRef = worker;
   worker->mParentRef = MakeRefPtr<WorkerParentRef>(worker);
+  releaseLoadInfoOnFailure.release();
 
   // Enable remote worker debugger when the worker is really scheduled.
   /*
@@ -4989,7 +5022,6 @@ bool WorkerPrivate::ChangePeerConnectionsInternal(bool aHasPeerConnections) {
 void WorkerPrivate::PropagateStorageAccessPermissionGrantedInternal() {
   auto data = mWorkerThreadAccessible.Access();
 
-  mLoadInfo.mUseRegularPrincipal = true;
   mLoadInfo.mUsingStorageAccess = true;
 
   WorkerGlobalScope* globalScope = GlobalScope();
@@ -6956,35 +6988,14 @@ WorkerPrivate::AutoPushEventLoopGlobal::~AutoPushEventLoopGlobal() {
   data->mCurrentEventLoopGlobal = std::move(mOldEventLoopGlobal);
 }
 
-// FontVisibilityProvider implementation
-FontVisibility WorkerPrivate::GetFontVisibility() const {
-  return mFontVisibility;
-}
-
-void WorkerPrivate::ReportBlockedFontFamily(const nsCString& aMsg) const {
-  MOZ_LOG(gFingerprinterDetection, mozilla::LogLevel::Info, ("%s", aMsg.get()));
-  nsContentUtils::ReportToConsoleByWindowID(NS_ConvertUTF8toUTF16(aMsg),
-                                            nsIScriptError::warningFlag,
-                                            "Security"_ns, WindowID());
-}
-
-bool WorkerPrivate::IsChrome() const { return IsChromeWorker(); }
-
-bool WorkerPrivate::IsPrivateBrowsing() const {
-  return mLoadInfo.mOriginAttributes.IsPrivateBrowsing();
-}
-
-nsICookieJarSettings* WorkerPrivate::GetCookieJarSettings() const {
-  return CookieJarSettings();
-}
-
-Maybe<FontVisibility> WorkerPrivate::MaybeInheritFontVisibility() const {
-  if (mParent) {
+static Maybe<FontVisibility> InheritedWorkerFontVisibility(
+    const WorkerPrivate& aWorkerPrivate) {
+  if (WorkerPrivate* parent = aWorkerPrivate.GetParent()) {
     // If we have a parent, we inherit the parent's font visibility.
-    return Some(mParent->GetFontVisibility());
+    return Some(parent->GetFontVisibility());
   }
 
-  dom::Document* doc = GetDocument();
+  dom::Document* doc = aWorkerPrivate.GetDocument();
   if (!doc) {
     return Nothing();
   }
@@ -6995,7 +7006,55 @@ Maybe<FontVisibility> WorkerPrivate::MaybeInheritFontVisibility() const {
   return Some(presContext->GetFontVisibility());
 }
 
-void WorkerPrivate::UserFontSetUpdated(gfxUserFontEntry*) {}
+WorkerFontVisibilityProvider::WorkerFontVisibilityProvider(
+    const WorkerPrivate& aWorkerPrivate)
+    : mShouldResistFingerprinting(
+          aWorkerPrivate.mLoadInfo.mShouldResistFingerprinting),
+      mOverriddenFingerprintingSettings(
+          aWorkerPrivate.mLoadInfo.mOverriddenFingerprintingSettings),
+      mIsChrome(aWorkerPrivate.IsChromeWorker()),
+      mIsPrivateBrowsing(aWorkerPrivate.IsPrivateBrowsing()),
+      mWindowID(aWorkerPrivate.WindowID()),
+      mCookieJarSettings(aWorkerPrivate.CookieJarSettings()),
+      mInheritedFontVisibility(InheritedWorkerFontVisibility(aWorkerPrivate)),
+      mFontVisibility(ComputeFontVisibility()) {}
+
+FontVisibility WorkerFontVisibilityProvider::GetFontVisibility() const {
+  return mFontVisibility;
+}
+
+bool WorkerFontVisibilityProvider::ShouldResistFingerprinting(
+    RFPTarget aTarget) const {
+  return mShouldResistFingerprinting &&
+         nsRFPService::IsRFPEnabledFor(mIsPrivateBrowsing, aTarget,
+                                       mOverriddenFingerprintingSettings);
+}
+
+void WorkerFontVisibilityProvider::ReportBlockedFontFamily(
+    const nsCString& aMsg) const {
+  MOZ_LOG(gFingerprinterDetection, mozilla::LogLevel::Info, ("%s", aMsg.get()));
+  nsContentUtils::ReportToConsoleByWindowID(NS_ConvertUTF8toUTF16(aMsg),
+                                            nsIScriptError::warningFlag,
+                                            "Security"_ns, mWindowID);
+}
+
+bool WorkerFontVisibilityProvider::IsChrome() const { return mIsChrome; }
+
+bool WorkerFontVisibilityProvider::IsPrivateBrowsing() const {
+  return mIsPrivateBrowsing;
+}
+
+nsICookieJarSettings* WorkerFontVisibilityProvider::GetCookieJarSettings()
+    const {
+  return mCookieJarSettings;
+}
+
+Maybe<FontVisibility> WorkerFontVisibilityProvider::MaybeInheritFontVisibility()
+    const {
+  return mInheritedFontVisibility;
+}
+
+void WorkerFontVisibilityProvider::UserFontSetUpdated(gfxUserFontEntry*) {}
 
 // -----------------------------------------------------------------------------
 // AutoSyncLoopHolder

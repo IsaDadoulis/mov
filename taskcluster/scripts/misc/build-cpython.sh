@@ -42,6 +42,7 @@ case `uname -s` in
         export CFLAGS=${sysroot_flags}
         export LDFLAGS="${LDFLAGS} ${sysroot_flags} -L${xz_prefix}/lib"
         configure_flags_extra=--with-openssl=/usr/local/opt/openssl
+        export DYLD_FALLBACK_LIBRARY_PATH=${xz_prefix}/lib:/usr/local/lib:/usr/lib
 
         # see https://bugs.python.org/issue44065
         sed -i -e 's,$CC --print-multiarch,:,' ${python_src}/configure
@@ -113,7 +114,7 @@ case `uname -s` in
         ${work_dir}/python/bin/python3 -c "import lzma"
 
         # We may not have access to system certificate on OSX
-        ${work_dir}/python/bin/python3 -m pip install certifi==2024.2.2
+        ${work_dir}/python/bin/python3 -m pip install certifi==2026.10.19
         ;;
     Linux)
         cp /usr/lib/$(uname -m)-linux-gnu/libffi.so.* ${work_dir}/python/lib/

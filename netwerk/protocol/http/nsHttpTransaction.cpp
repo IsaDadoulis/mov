@@ -54,6 +54,7 @@
 #include "nsITLSSocketControl.h"
 #include "nsIThrottledInputChannel.h"
 #include "nsITransport.h"
+#include "nsIWeakReferenceUtils.h"
 #include "nsMultiplexInputStream.h"
 #include "nsNetCID.h"
 #include "nsNetUtil.h"
@@ -160,16 +161,11 @@ void nsHttpTransaction::SetClassOfService(ClassOfService cos) {
 nsHttpTransaction::~nsHttpTransaction() {
   LOG(("Destroying nsHttpTransaction @%p\n", this));
 
-  if (mTokenBucketCancel) {
-    if (OnSocketThread()) {
-      mTokenBucketCancel->Cancel(NS_ERROR_ABORT);
-    } else {
-      MOZ_DIAGNOSTIC_ASSERT(false,
-                            "Token bucket not canceled before off-thread "
-                            "destruction");
-    }
-    mTokenBucketCancel = nullptr;
-  }
+  // A queued token bucket event keeps a strong reference to this transaction
+  // (TokenBucketCancelable::mEvent), so the transaction cannot be destroyed
+  // while still queued. By the time we get here the event has been admitted or
+  // canceled on the socket thread, which cleared mTokenBucketCancel.
+  MOZ_DIAGNOSTIC_ASSERT(!mTokenBucketCancel);
 
   // Force the callbacks and connection to be released right now
   {
@@ -313,22 +309,38 @@ nsresult nsHttpTransaction::Init(
   // socket thread. Parent-process upload streams are normalized to be cloneable
   // (see HttpBaseChannel's NormalizeUploadStream).
   nsCOMPtr<nsIInputStream> requestBodyClone;
-  if (mHasRequestBody && NS_SUCCEEDED(NS_CloneInputStream(
-                             requestBody, getter_AddRefs(requestBodyClone)))) {
-    requestBody = requestBodyClone;
+  if (mHasRequestBody) {
+    rv = NS_CloneInputStream(requestBody, getter_AddRefs(requestBodyClone));
+    if (NS_SUCCEEDED(rv)) {
+      requestBody = requestBodyClone;
+    } else if (XRE_IsParentProcess()) {
+      nsCOMPtr<nsISeekableStream> seekable = do_QueryInterface(requestBody);
+      if (seekable) {
+        // The channel can rewind this stream on the main thread, so reading it
+        // here would mean two threads sharing it.  InternalSetUploadStream
+        // refuses a stream that can't be cloned, so this shouldn't happen.
+        // The socket process gets its own deserialized copy, which may not be
+        // cloneable (e.g. a file stream sent as a descriptor), and nothing
+        // else touches it there, so sharing is fine.
+        MOZ_DIAGNOSTIC_ASSERT(false, "Upload stream should be cloneable");
+        return rv;
+      }
+    }
   }
 
   // Bug 2059211: cap the body stream at the declared Content-Length.  A body
   // stream whose backing data grew after the size was declared (e.g. a
   // FileBlobImpl whose file was extended via OPFS) could otherwise push excess
   // bytes onto a keep-alive connection, enabling HTTP request smuggling.
+  // A stream that ends short fails the read instead, since the server would
+  // otherwise wait forever for the rest of the body.
   nsCOMPtr<nsIInputStream> cappedRequestBody;
   if (mHasRequestBody && requestContentLength) {
     nsCOMPtr<nsIInputStream> bodyToWrap =
         requestBodyClone ? requestBodyClone.forget()
                          : nsCOMPtr<nsIInputStream>(requestBody);
-    cappedRequestBody =
-        new SlicedInputStream(bodyToWrap.forget(), 0, requestContentLength);
+    cappedRequestBody = new SlicedInputStream(
+        bodyToWrap.forget(), 0, requestContentLength, /* aExactLength */ true);
     requestBody = cappedRequestBody;
   }
 
@@ -457,6 +469,12 @@ void nsHttpTransaction::OnPendingQueueInserted(
     MutexAutoLock lock(mLock);
     mHashKeyOfConnectionEntry.Assign(aConnectionHashKey);
   }
+
+  MaybeStartHttp3BackupTimer();
+}
+
+void nsHttpTransaction::MaybeStartHttp3BackupTimer() {
+  MOZ_ASSERT(OnSocketThread(), "not on socket thread");
 
   // Don't create mHttp3BackupTimer if HTTPS RR is used or Happy Eyeballs is
   // enabled. The Happy Eyeballs state machine will handle fallback to h2.
@@ -864,6 +882,11 @@ nsresult nsHttpTransaction::ReadSegments(nsAHttpSegmentReader* reader,
   nsresult rv =
       mRequestStream->ReadSegments(ReadRequestSegment, this, count, countRead);
   mReader = nullptr;
+
+  // Body shorter than its Content-Length; see the SlicedInputStream in Init.
+  if (rv == NS_BASE_STREAM_INCOMPLETE) {
+    rv = NS_ERROR_NET_PARTIAL_TRANSFER;
+  }
 
   if (m0RTTInProgress && (mEarlyDataDisposition == EARLY_NONE) &&
       NS_SUCCEEDED(rv) && (*countRead > 0)) {
@@ -1462,10 +1485,11 @@ void nsHttpTransaction::Close(nsresult reason) {
 
   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
 
-  if (mTokenBucketCancel) {
-    mTokenBucketCancel->Cancel(reason);
-    mTokenBucketCancel = nullptr;
+  if (nsCOMPtr<nsICancelable> tokenBucketCancel =
+          do_QueryReferent(mTokenBucketCancel)) {
+    tokenBucketCancel->Cancel(reason);
   }
+  mTokenBucketCancel = nullptr;
 
   if (reason == NS_BINDING_RETARGETED) {
     LOG(("  close %p skipped due to ERETARGETED\n", this));
@@ -3225,8 +3249,16 @@ bool nsHttpTransaction::TryToRunPacedRequest() {
 
   mSubmittedRatePacing = true;
   mSynchronousRatePaceRequest = true;
-  (void)gHttpHandler->SubmitPacedRequest(this,
-                                         getter_AddRefs(mTokenBucketCancel));
+  nsCOMPtr<nsICancelable> cancelable;
+  (void)gHttpHandler->SubmitPacedRequest(this, getter_AddRefs(cancelable));
+  // If the event was dispatched synchronously, OnTokenBucketAdmitted already
+  // ran and cleared mTokenBucketCancel; there is nothing left to cancel. Only
+  // when the event is queued do we keep a weak reference so we can cancel it
+  // later. It is weak because the token bucket keeps the cancelable (and,
+  // through it, this transaction) alive while the event is queued.
+  if (!mPassedRatePacing) {
+    mTokenBucketCancel = do_GetWeakReference(cancelable);
+  }
   mSynchronousRatePaceRequest = false;
   return mPassedRatePacing;
 }
@@ -3246,10 +3278,11 @@ void nsHttpTransaction::OnTokenBucketAdmitted() {
 }
 
 void nsHttpTransaction::CancelPacing(nsresult reason) {
-  if (mTokenBucketCancel) {
-    mTokenBucketCancel->Cancel(reason);
-    mTokenBucketCancel = nullptr;
+  if (nsCOMPtr<nsICancelable> tokenBucketCancel =
+          do_QueryReferent(mTokenBucketCancel)) {
+    tokenBucketCancel->Cancel(reason);
   }
+  mTokenBucketCancel = nullptr;
 }
 
 //-----------------------------------------------------------------------------

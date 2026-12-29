@@ -2825,8 +2825,7 @@ NS_QUERYFRAME_TAIL_INHERITING(SVGDisplayContainerFrame)
 
 nsIFrame* NS_NewSVGTextFrame(mozilla::PresShell* aPresShell,
                              mozilla::ComputedStyle* aStyle) {
-  return new (aPresShell)
-      mozilla::SVGTextFrame(aStyle, aPresShell->GetPresContext());
+  return new mozilla::SVGTextFrame(aStyle, aPresShell->GetPresContext());
 }
 
 namespace mozilla {
@@ -3996,6 +3995,8 @@ already_AddRefed<DOMSVGPoint> SVGTextFrame::GetEndPositionOfChar(
     return nullptr;
   }
 
+  RefPtr<const gfxTextRun> textRun = it.TextRun();
+
   // We need to return the end position of the whole glyph.
   uint32_t startIndex = it.GlyphStartTextElementCharIndex();
   float zoom = it.GetTextFrame()->Style()->EffectiveZoom().ToFloat();
@@ -4005,7 +4006,6 @@ already_AddRefed<DOMSVGPoint> SVGTextFrame::GetEndPositionOfChar(
       GetGlyphAdvance(this, aElement, startIndex,
                       it.IsClusterAndLigatureGroupStart() ? &it : nullptr) /
       mFontSizeScaleFactor;
-  const gfxTextRun* textRun = it.TextRun();
   if (textRun->IsInlineReversed()) {
     advance = -advance;
   }
@@ -4048,7 +4048,7 @@ already_AddRefed<SVGRect> SVGTextFrame::GetExtentOfChar(
 
   nsTextFrame* textFrame = it.GetTextFrame();
   uint32_t startIndex = it.GlyphStartTextElementCharIndex();
-  const gfxTextRun* textRun = it.TextRun();
+  RefPtr<const gfxTextRun> textRun = it.TextRun();
 
   // Get the glyph advance.
   gfxFloat advance =
@@ -4762,7 +4762,7 @@ void SVGTextFrame::DoTextPathLayout() {
 
       MOZ_ASSERT(!mPositions[i].mClusterOrLigatureGroupMiddle);
 
-      const gfxTextRun* textRun = it.TextRun();
+      RefPtr<const gfxTextRun> textRun = it.TextRun();
       bool vertical = textRun->IsVertical();
 
       // Compute cumulative advances for each character of the cluster or
@@ -4909,6 +4909,15 @@ void SVGTextFrame::DoGlyphPositioning() {
   nsIFrame* kid = PrincipalChildList().FirstChild();
   if (kid && kid->IsSubtreeDirty()) {
     MOZ_ASSERT(false, "should have already reflowed the kid");
+    return;
+  }
+
+  if (kid && HasAnyStateBits(NS_STATE_SVG_TEXT_CORRESPONDENCE_DIRTY) &&
+      kid->HasAnyStateBits(NS_BLOCK_NEEDS_BIDI_RESOLUTION) &&
+      PresContext()->BidiEnabled()) {
+    // Resolving bidi creates continuation frames that haven't been reflowed,
+    // so wait for the next reflow to do that.
+    AddStateBits(NS_STATE_SVG_POSITIONING_DIRTY);
     return;
   }
 
@@ -5135,6 +5144,14 @@ void SVGTextFrame::UpdateGlyphPositioning() {
     return;
   }
 
+  if (HasAnyStateBits(NS_STATE_SVG_TEXT_IN_REFLOW)) {
+    // The anonymous block's frames are being modified (see
+    // MaybeResolveBidiForAnonymousBlockChild), so positions can't be computed
+    // now. Leave no stale positions behind for callers to iterate over.
+    mPositions.Clear();
+    return;
+  }
+
   if (HasAnyStateBits(NS_STATE_SVG_POSITIONING_DIRTY)) {
     DoGlyphPositioning();
   }
@@ -5147,7 +5164,15 @@ void SVGTextFrame::MaybeResolveBidiForAnonymousBlockChild() {
       PresContext()->BidiEnabled()) {
     MOZ_ASSERT(static_cast<nsBlockFrame*>(do_QueryFrame(kid)),
                "Expect anonymous child to be an nsBlockFrame");
+    // Inserting continuations can synchronously notify rendering observers,
+    // which may re-enter this frame (e.g. via a bbox query) or reflow its
+    // block and invalidate the line state that bidi resolution is holding.
+    const bool wasInReflow = HasAnyStateBits(NS_STATE_SVG_TEXT_IN_REFLOW);
+    AddStateBits(NS_STATE_SVG_TEXT_IN_REFLOW);
     nsBidiPresUtils::Resolve(static_cast<nsBlockFrame*>(kid));
+    if (!wasInReflow) {
+      RemoveStateBits(NS_STATE_SVG_TEXT_IN_REFLOW);
+    }
   }
 }
 

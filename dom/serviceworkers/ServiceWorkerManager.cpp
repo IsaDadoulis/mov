@@ -39,6 +39,7 @@
 #include "mozilla/dom/BindingUtils.h"
 #include "mozilla/dom/ClientHandle.h"
 #include "mozilla/dom/ClientManager.h"
+#include "mozilla/dom/ClientPrincipalUtils.h"
 #include "mozilla/dom/ClientSource.h"
 #include "mozilla/dom/ConsoleUtils.h"
 #include "mozilla/dom/ContentParent.h"
@@ -1599,6 +1600,19 @@ void ServiceWorkerManager::LocalizeAndReportToAllClients(
     const nsTArray<nsString>& aParamArray, uint32_t aFlags,
     const nsCString& aFilename, const nsString& aLine, uint32_t aLineNumber,
     uint32_t aColumnNumber) {
+  if (!NS_IsMainThread()) {
+    NS_DispatchToMainThread(NS_NewRunnableFunction(
+        "ServiceWorkerManager::LocalizeAndReportToAllClients",
+        [scope = aScope, stringKey = nsCString(aStringKey),
+         paramArray = aParamArray.Clone(), aFlags, filename = aFilename,
+         line = aLine, aLineNumber, aColumnNumber]() {
+          LocalizeAndReportToAllClients(scope, stringKey.get(), paramArray,
+                                        aFlags, filename, line, aLineNumber,
+                                        aColumnNumber);
+        }));
+    return;
+  }
+
   RefPtr<ServiceWorkerManager> swm = ServiceWorkerManager::GetInstance();
   if (!swm) {
     return;
@@ -2361,20 +2375,16 @@ void ServiceWorkerManager::DispatchFetchEvent(nsIInterceptedChannel* aChannel,
 
   MOZ_DIAGNOSTIC_ASSERT(serviceWorker);
 
+  // FIXME: This doesn't need to be a runnable anymore. Previously, this code
+  // was part of the child-intercept code path for content process workers, and
+  // used a runnable here to wait for the parent process to send permissions.
+  //
+  // Nowadays this is only ever called in the parent process, so the potential
+  // dispatch is unnecessary.
   RefPtr<ContinueDispatchFetchEventRunnable> continueRunnable =
       new ContinueDispatchFetchEventRunnable(serviceWorker->WorkerPrivate(),
                                              aChannel, loadGroup);
-
-  // When this service worker was registered, we also sent down the permissions
-  // for the runnable. They should have arrived by now, but we still need to
-  // wait for them if they have not.
-  RefPtr<PermissionManager> permMgr = PermissionManager::GetInstance();
-  if (permMgr) {
-    permMgr->WhenPermissionsAvailable(serviceWorker->Principal(),
-                                      continueRunnable);
-  } else {
-    continueRunnable->HandleError();
-  }
+  continueRunnable->Run();
 }
 
 ServiceWorkerLifetimeExtension ServiceWorkerManager::DetermineLifetimeForClient(
@@ -2497,6 +2507,18 @@ nsresult ServiceWorkerManager::GetClientRegistration(
 
   // If the document is controlled, the current worker MUST be non-null.
   if (!data->mRegistrationInfo->GetActive()) {
+    return NS_ERROR_NOT_AVAILABLE;
+  }
+
+  // Defense in depth: mControlledClients is keyed on the client id alone, so
+  // verify the client and the registration controlling it are same-origin
+  // before handing the registration back to a fetch event dispatch.  Every
+  // legitimately controlled client already satisfies this, since
+  // ClientSource::SetController() and ClientHandle::Control() both assert it.
+  if (NS_WARN_IF(!ClientMatchPrincipalInfo(aClientInfo.PrincipalInfo(),
+                                           data->mRegistrationInfo->GetActive()
+                                               ->Descriptor()
+                                               .PrincipalInfo()))) {
     return NS_ERROR_NOT_AVAILABLE;
   }
 

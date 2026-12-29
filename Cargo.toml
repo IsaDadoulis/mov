@@ -284,8 +284,6 @@ icu_collator_data = { path = "third_party/rust/icu_collator_data" }
 icu_normalizer = { path = "third_party/rust/icu_normalizer" }
 icu_normalizer_data = { path = "third_party/rust/icu_normalizer_data" }
 icu_collections = { path = "third_party/rust/icu_collections" }
-utf8_iter = { path = "third_party/rust/utf8_iter" }
-utf16_iter = { path = "third_party/rust/utf16_iter" }
 icu_properties = { path = "third_party/rust/icu_properties" }
 icu_properties_data = { path = "third_party/rust/icu_properties_data" }
 
@@ -358,6 +356,9 @@ rure = { path = "third_party/rust/rure" }
 
 # Patch zlib-rs to test a workaround for crashes on Intel Raptor Lake CPU.
 zlib-rs = { path = "third_party/rust/zlib-rs" }
+
+# Patch cssparser with a fix for bug 2089012.
+cssparser = { path = "third_party/rust/cssparser" }
 
 # To-be-published changes.
 unicode-bidi = { git = "https://github.com/servo/unicode-bidi", rev = "ca612daf1c08c53abe07327cb3e6ef6e0a760f0c" }

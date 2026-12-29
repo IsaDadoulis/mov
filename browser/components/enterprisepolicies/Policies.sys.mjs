@@ -39,6 +39,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   addPolicyPermission: "resource://gre/modules/PoliciesHelpers.sys.mjs",
   describePreferenceFailure: "resource://gre/modules/PoliciesHelpers.sys.mjs",
   reportFailure: "resource://gre/modules/PoliciesHelpers.sys.mjs",
+  SitePolicyUtils: "resource://gre/modules/SitePolicyUtils.sys.mjs",
 });
 
 const PREF_LOGLEVEL = "browser.policies.loglevel";
@@ -188,7 +189,11 @@ export var Policies = {
     onBeforeAddons(manager, param) {
       Services.obs.addObserver(function (subject) {
         let channel = subject.QueryInterface(Ci.nsIHttpChannel);
-        if (channel.URI.host.endsWith(".google.com")) {
+        if (
+          lazy.SitePolicyUtils.stripTrailingDots(channel.URI.host).endsWith(
+            ".google.com"
+          )
+        ) {
           channel.setRequestHeader("X-GoogApps-Allowed-Domains", param, true);
         }
       }, "http-on-modify-request");
@@ -1180,6 +1185,8 @@ export var Policies = {
     },
   },
 
+  DisableMacOSUserPolicies: {},
+
   DisableMasterPasswordCreation: {
     onBeforeUIStartup(manager, param) {
       if (param) {
@@ -1192,6 +1199,7 @@ export var Policies = {
     onBeforeUIStartup(manager, param) {
       if (param) {
         manager.disallowFeature("passwordReveal");
+        setAndLockPref("layout.forms.reveal-password-button.enabled", false);
       }
     },
   },
@@ -2507,16 +2515,16 @@ export var Policies = {
 
   PictureInPicture: {
     onBeforeAddons(manager, param) {
-      if ("Enabled" in param) {
-        PoliciesUtils.setDefaultPref(
-          "media.videocontrols.picture-in-picture.video-toggle.enabled",
-          param.Enabled
-        );
-      }
-      if (param.Locked) {
-        Services.prefs.lockPref(
-          "media.videocontrols.picture-in-picture.video-toggle.enabled"
-        );
+      for (const pref of [
+        "media.videocontrols.picture-in-picture.enabled",
+        "media.videocontrols.picture-in-picture.video-toggle.enabled",
+      ]) {
+        if ("Enabled" in param) {
+          PoliciesUtils.setDefaultPref(pref, param.Enabled);
+        }
+        if (param.Locked) {
+          Services.prefs.lockPref(pref);
+        }
       }
     },
   },

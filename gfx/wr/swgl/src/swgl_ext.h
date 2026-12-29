@@ -213,6 +213,12 @@ static void blendTextureLinearUpscale(S sampler, vec2 uv, int span,
   ivec2 i(clamp(uv, min_uv, max_uv));
   ivec2 frac = i;
   i >>= 7;
+  int32_t maxX = int32_t(sampler->width) - swgl_StepSize;
+  if (i.x.x < 0 || i.x.x > maxX) {
+    blendTextureLinearFallback<BLEND>(sampler, uv, span, uv_step, min_uv,
+                                      max_uv, color, buf);
+    return;
+  }
   P* row0 = (P*)sampler->buf + computeRow(sampler, ivec2_scalar(0, i.y.x));
   P* row1 = row0 + computeNextRowOffset(sampler, ivec2_scalar(0, i.y.x));
   I16 fracx = computeFracX(sampler, i, frac);
@@ -227,10 +233,17 @@ static void blendTextureLinearUpscale(S sampler, vec2 uv, int span,
   // one. However, due to the complication of upscaling, we may not necessarily
   // shift in all the next set of samples.
   for (P* end = buf + span; buf < end; buf += 4) {
+    Float prevX = uv.x;
     uv.x += uv_step.x;
     I32 ixn = cast(uv.x);
     I16 fracn = computeFracNoClamp(ixn);
     ixn >>= 7;
+    // Accumulated UV rounding must not step outside the row.
+    if (uint32_t(ixn.x) > uint32_t(maxX)) {
+      blendTextureLinearFallback<BLEND>(sampler, {prevX, uv.y}, int(end - buf),
+                                        uv_step, min_uv, max_uv, color, buf);
+      return;
+    }
     auto src0n = CONVERT(unaligned_load<packed_type>(&row0[ixn.x]),
                          signed_unpacked_type);
     auto src1n = CONVERT(unaligned_load<packed_type>(&row1[ixn.x]),
@@ -401,8 +414,10 @@ static P* blendTextureLinearDispatch(S sampler, vec2 uv, int span,
     // data from before the start of the row and require clamping.
     float beforeDist = max(0.0f, min_uv.x) - uv.x.x;
     if (beforeDist > 0) {
-      int before = clamp(int(ceil(beforeDist / uv_step.x)) * swgl_StepSize, 0,
-                         int(end - buf));
+      // Bound step counts to the remaining span before integer arithmetic.
+      int before = int(clamp(ceil(beforeDist / uv_step.x), 0.0f,
+                             float(span / swgl_StepSize))) *
+                   swgl_StepSize;
       buf = blendTextureLinearFallback<BLEND>(sampler, uv, before, uv_step,
                                               min_uv, max_uv, color, buf);
       uv.x += (before / swgl_StepSize) * uv_step.x;
@@ -427,7 +442,9 @@ static P* blendTextureLinearDispatch(S sampler, vec2 uv, int span,
           uv.x += (inside / swgl_StepSize) * uv_step.x;
         }
       } else if (filter == LINEAR_FILTER_UPSCALE) {
-        inside = min(int(insideDist / uv_step.x) * swgl_StepSize, inside);
+        inside =
+            int(min(insideDist / uv_step.x, float(inside / swgl_StepSize))) *
+            swgl_StepSize;
         if (inside > 0) {
           blendTextureLinearUpscale<BLEND>(sampler, uv, inside, uv_step, min_uv,
                                            max_uv, color, buf);

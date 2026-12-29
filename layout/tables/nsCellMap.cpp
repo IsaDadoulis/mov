@@ -178,8 +178,7 @@ static nsCellMap* FindMapFor(const nsTableRowGroupFrame* aRowGroup,
 nsCellMap* nsTableCellMap::GetMapFor(const nsTableRowGroupFrame* aRowGroup,
                                      nsCellMap* aStartHint) const {
   MOZ_ASSERT(aRowGroup, "Must have a rowgroup");
-  NS_ASSERTION(!aRowGroup->GetPrevInFlow(),
-               "GetMapFor called with continuation");
+  aRowGroup = static_cast<nsTableRowGroupFrame*>(aRowGroup->FirstInFlow());
   if (aStartHint) {
     nsCellMap* map = FindMapFor(aRowGroup, aStartHint, nullptr);
     if (map) {
@@ -246,8 +245,7 @@ void nsTableCellMap::Synchronize(nsTableFrame* aTableFrame) {
   nsCellMap* map = nullptr;
   for (uint32_t rgX = 0; rgX < orderedRowGroups.Length(); rgX++) {
     nsTableRowGroupFrame* rgFrame = orderedRowGroups[rgX];
-    map = GetMapFor(static_cast<nsTableRowGroupFrame*>(rgFrame->FirstInFlow()),
-                    map);
+    map = GetMapFor(rgFrame, map);
     if (map) {
       // XXX(Bug 1631371) Check if this should use a fallible operation as it
       // pretended earlier, or change the return type to void.
@@ -1700,7 +1698,7 @@ void nsCellMap::ExpandWithCells(nsTableCellMap& aMap,
     cellFrame->SetColIndex(startColIndex);
   }
   int32_t damageHeight =
-      std::min(GetRowGroup()->GetRowCount() - aRowIndex, aRowSpan);
+      std::max(0, std::min(GetRowGroup()->GetRowCount() - aRowIndex, aRowSpan));
   SetDamageArea(aColIndex, aRgFirstRowIndex + aRowIndex,
                 1 + endColIndex - aColIndex, damageHeight, aDamageArea);
 
@@ -2420,27 +2418,25 @@ void nsCellMap::DestroyCellData(CellData* aData) {
   if (mIsBC) {
     BCCellData* bcData = static_cast<BCCellData*>(aData);
     bcData->~BCCellData();
-    mPresContext->PresShell()->FreeByObjectID(eArenaObjectID_BCCellData,
-                                              bcData);
+    FrameArena::Free(eArenaObjectID_BCCellData, bcData);
   } else {
     aData->~CellData();
-    mPresContext->PresShell()->FreeByObjectID(eArenaObjectID_CellData, aData);
+    FrameArena::Free(eArenaObjectID_CellData, aData);
   }
 }
 
 CellData* nsCellMap::AllocCellData(nsTableCellFrame* aOrigCell) {
   if (mIsBC) {
-    BCCellData* data =
-        (BCCellData*)mPresContext->PresShell()->AllocateByObjectID(
-            eArenaObjectID_BCCellData, sizeof(BCCellData));
+    BCCellData* data = (BCCellData*)FrameArena::Allocate(
+        eArenaObjectID_BCCellData, sizeof(BCCellData));
     if (data) {
       new (data) BCCellData(aOrigCell);
     }
     return data;
   }
 
-  CellData* data = (CellData*)mPresContext->PresShell()->AllocateByObjectID(
-      eArenaObjectID_CellData, sizeof(CellData));
+  CellData* data = (CellData*)FrameArena::Allocate(eArenaObjectID_CellData,
+                                                   sizeof(CellData));
   if (data) {
     new (data) CellData(aOrigCell);
   }

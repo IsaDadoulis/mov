@@ -27,6 +27,7 @@
 #include "js/UniquePtr.h"
 #include "js/Utility.h"
 #include "threading/CpuCount.h"
+#include "util/Denormals.h"
 #include "vm/ErrorReporting.h"
 #include "vm/HelperThreadState.h"
 #include "vm/InternalThreadPool.h"
@@ -516,8 +517,8 @@ void GlobalHelperThreadState::trace(JSTracer* trc) {
 
 #ifdef DEBUG
     // Since we hold the helper thread lock here we must disable GCMarker's
-    // checking of the atom marking bitmap since that also relies on taking the
-    // lock.
+    // checking of the atom reference bitmap since that also relies on taking
+    // the lock.
     GCMarker* marker = nullptr;
     if (trc->isMarkingTracer()) {
       marker = GCMarker::fromTracer(trc);
@@ -663,6 +664,7 @@ void GlobalHelperThreadState::runTaskLocked(HelperThreadTask* task,
 
   {
     JS::AutoSuppressGCAnalysis nogc;
+    AutoAssertDenormalsEnabled denormals;
     task->runHelperThreadTask(locked);
   }
 

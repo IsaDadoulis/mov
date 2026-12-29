@@ -2329,9 +2329,6 @@ DocumentLoadListener::RedirectToRealChannel(
       args.timing() = std::move(mTiming);
     }
 
-    nsCOMPtr<nsILoadInfo> loadInfo = chan->LoadInfo();
-    cp->TransmitBlobDataIfBlobURL(args.uri(), loadInfo->GetOriginAttributes());
-
     if (CanonicalBrowsingContext* bc = GetDocumentBrowsingContext()) {
       if (bc->IsTop() && bc->IsActive()) {
         nsContentUtils::RequestGeckoTaskBurst();
@@ -2473,9 +2470,10 @@ void DocumentLoadListener::TriggerRedirectToRealChannel(
 
     // Validate that the target process, if specified, would be allowed to load
     // this principal, and fail the navigation if it would not.
-    // NOTE: Keep this in sync with the similar check in
+    // NOTE: Keep the AllowSystem condition in sync with the similar check in
     // BrowserParent::RecvNewWindowGlobal.
-    EnumSet<ValidatePrincipalOptions> validationOptions = {};
+    EnumSet<ValidatePrincipalOptions> validationOptions = {
+        ValidatePrincipalOptions::AllowNotLoadedOrigin};
     if (xpc::IsInAutomation()) {
       // Automation-Only: chrome://reftest/** + blank subframes
       bool isChromeReftest = false;
@@ -2491,7 +2489,7 @@ void DocumentLoadListener::TriggerRedirectToRealChannel(
            GetParentWindowContext()
                ->DocumentPrincipal()
                ->IsSystemPrincipal())) {
-        validationOptions += ValidatePrincipalOptions::AllowSystem;
+        validationOptions += ValidatePrincipalOptions::AlwaysAllowSystem;
       }
     }
     if (!contentParent->ValidatePrincipal(unsandboxedPrincipal,
@@ -2570,8 +2568,9 @@ void DocumentLoadListener::TriggerRedirectToRealChannel(
         .mParentWindowId = GetParentWindowContext()->InnerWindowId()});
   }
 
-  mParentProcessChannelHandle =
-      MakeRefPtr<ParentProcessChannelHandle>(expectedContext, mChannel);
+  mParentProcessChannelHandle = MakeRefPtr<ParentProcessChannelHandle>(
+      expectedContext, mChannel,
+      mLoadingSessionHistoryInfo ? mLoadingSessionHistoryInfo->mLoadId : 0);
 
   // If we didn't have any redirects, then we pass the REDIRECT_INTERNAL flag
   // for this channel switch so that it isn't recorded in session history etc.

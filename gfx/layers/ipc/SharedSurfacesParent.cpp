@@ -24,6 +24,10 @@ using namespace mozilla::gfx;
 StaticMutex SharedSurfacesParent::sMutex;
 StaticAutoPtr<SharedSurfacesParent> SharedSurfacesParent::sInstance;
 
+StaticMutex SharedSurfacesParent::sIdNamespaceMutex;
+MOZ_RUNINIT std::unordered_map<uint32_t, uint32_t>
+    SharedSurfacesParent::sIdNamespaces;
+
 void SharedSurfacesParent::MappingTracker::NotifyExpiredLocked(
     SourceSurfaceSharedDataWrapper* aSurface,
     const StaticMutexAutoLock& aAutoLock) {
@@ -236,6 +240,42 @@ void SharedSurfacesParent::RemoveAll(uint32_t aNamespace) {
 }
 
 /* static */
+void SharedSurfacesParent::AddIdNamespace(const wr::IdNamespace& aIdNamespace,
+                                          uint32_t aNamespace) {
+  StaticMutexAutoLock lock(sIdNamespaceMutex);
+  sIdNamespaces[aIdNamespace.mHandle] = aNamespace;
+}
+
+/* static */
+void SharedSurfacesParent::RemoveIdNamespace(
+    const wr::IdNamespace& aIdNamespace) {
+  StaticMutexAutoLock lock(sIdNamespaceMutex);
+  sIdNamespaces.erase(aIdNamespace.mHandle);
+}
+
+/* static */
+already_AddRefed<DataSourceSurface> SharedSurfacesParent::GetForIdNamespace(
+    const wr::IdNamespace& aIdNamespace, const wr::ExternalImageId& aId) {
+  uint32_t surfaceNamespace;
+  {
+    StaticMutexAutoLock lock(sIdNamespaceMutex);
+    auto i = sIdNamespaces.find(aIdNamespace.mHandle);
+    if (NS_WARN_IF(i == sIdNamespaces.end())) {
+      return nullptr;
+    }
+    surfaceNamespace = i->second;
+  }
+
+  if (NS_WARN_IF(surfaceNamespace !=
+                 static_cast<uint32_t>(wr::AsUint64(aId) >> 32))) {
+    MOZ_ASSERT_UNREACHABLE("Wrong namespace?");
+    return nullptr;
+  }
+
+  return Get(aId);
+}
+
+/* static */
 void SharedSurfacesParent::Add(const wr::ExternalImageId& aId,
                                SurfaceDescriptorShared&& aDesc,
                                base::ProcessId aPid) {
@@ -290,7 +330,7 @@ void SharedSurfacesParent::AddTrackingLocked(
     SourceSurfaceSharedDataWrapper* aSurface,
     const StaticMutexAutoLock& aAutoLock) {
   MOZ_ASSERT(!aSurface->GetExpirationState()->IsTracked());
-  MOZ_ASSERT(aSurface->GetConsumers() > 0);
+  MOZ_RELEASE_ASSERT(aSurface->GetConsumers() > 0);
   sInstance->mTracker.AddObjectLocked(aSurface, aAutoLock);
 }
 

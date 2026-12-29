@@ -428,12 +428,8 @@ nsSocketTransportService::AttachSocket(PRFileDesc* fd,
       ("nsSocketTransportService::AttachSocket [handler=%p]\n", handler));
 
 #ifdef XP_UNIX
-#  ifdef XP_DARWIN
-  // See the Darwin case in config/external/nspr/pr/moz.build
-  static constexpr PROsfd kFDs = 4096;
-#  else
+  // On Darwin this is the FD_SETSIZE from config/external/nspr/pr/moz.build.
   static constexpr PROsfd kFDs = 65536;
-#  endif
   PROsfd osfd = PR_FileDesc2NativeHandle(fd);
   // If the native fd exceeds what PR_Poll can handle, PR_Poll will treat it as
   // invalid (POLLNVAL) and networking degrades into hard-to-debug failures.
@@ -1188,6 +1184,25 @@ nsSocketTransportService::Run() {
   TimeStamp startOfIteration;
   TimeStamp startOfNextIteration;
 
+  TimeStamp shutdownStarted;
+  auto keepProcessingEvents = [&]() {
+    if (!mShuttingDown) {
+      return true;
+    }
+    if (shutdownStarted.IsNull()) {
+      shutdownStarted = TimeStamp::NowLoRes();
+    }
+
+    uint32_t shutdownGracePeriod =
+        StaticPrefs::network_socket_shutdown_process_events_ms();
+    if (!shutdownGracePeriod) {
+      return true;
+    }
+
+    return (TimeStamp::NowLoRes() - shutdownStarted).ToMilliseconds() <
+           (double)shutdownGracePeriod;
+  };
+
   for (;;) {
     bool pendingEvents = false;
     if (Telemetry::CanRecordPrereleaseData()) {
@@ -1223,7 +1238,7 @@ nsSocketTransportService::Run() {
       }
 
       mRawThread->HasPendingEvents(&pendingEvents);
-      if (!hadPriorityEvent && pendingEvents) {
+      if ((!hadPriorityEvent || mShuttingDown) && pendingEvents) {
         if (!mServingPendingQueue) {
           nsresult rv = Dispatch(
               NewRunnableMethod(
@@ -1260,7 +1275,7 @@ nsSocketTransportService::Run() {
       }
       AutoReadLock lock(mQueueLock);
       pendingEvents = pendingEvents || !mPriorityEventQueue.IsEmpty();
-    } while (pendingEvents);
+    } while (pendingEvents && keepProcessingEvents());
 
     bool goingOffline = false;
     // now that our event queue is empty, check to see if we should exit

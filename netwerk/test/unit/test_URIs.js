@@ -1022,7 +1022,7 @@ add_task(async function round_trip_invalid_ace_label() {
 add_task(async function test_bug1875119() {
   let uri1 = Services.io.newURI("file:///path");
   let uri2 = Services.io.newURI("resource://test/bla");
-  // type of uri2 is still SubstitutingURL which overrides the implementation of EnsureFile,
+  // type of uri2 is still SubstitutingURL which overrides the implementation of ResolveFile,
   // but it's scheme is now file.
   // See https://bugzilla.mozilla.org/show_bug.cgi?id=1876483 to disallow this
   uri2 = uri2.mutate().setSpec("file:///path2").finalize();
@@ -1032,6 +1032,22 @@ add_task(async function test_bug1875119() {
   // the expected behavior is for the call to not raise an NS_NOINTERFACE error anymore
   // but to be returning false instead (and so the test has been adjusted accordingly).
   Assert.ok(!uri1.equals(uri2), "Expect uri1.equals(uri2) to be false");
+});
+
+add_task(async function test_file_url_equality_does_not_resolve_files() {
+  const pairs = [
+    ["file:///foo/bar/", "file:///foo/bar"],
+    ["file:///foo/b%61r", "file:///foo/bar"],
+    ["jar:file:///foo/bar.jar/!/x", "jar:file:///foo/bar.jar!/x"],
+    ["jar:file:///foo/b%61r.jar!/x", "jar:file:///foo/bar.jar!/x"],
+  ];
+  for (let [a, b] of pairs) {
+    let uri1 = Services.io.newURI(a);
+    let uri2 = Services.io.newURI(b);
+    Assert.ok(!uri1.equals(uri2), `${a} != ${b}`);
+    Assert.ok(!uri2.equals(uri1), `${b} != ${a}`);
+    Assert.ok(!uri1.equalsExceptRef(uri2), `${a} != ${b} (except ref)`);
+  }
 });
 
 add_task(async function test_bug1843717() {

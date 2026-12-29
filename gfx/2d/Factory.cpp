@@ -119,10 +119,10 @@ namespace mozilla::gfx {
 FT_Library Factory::mFTLibrary = nullptr;
 StaticMutex Factory::mFTLock;
 
-already_AddRefed<SharedFTFace> FTUserFontData::CloneFace(int aFaceIndex) {
+already_AddRefed<SharedFTFace> FTUserFontData::CloneFace() {
   if (mFontData) {
-    RefPtr<SharedFTFace> face = Factory::NewSharedFTFaceFromData(
-        nullptr, mFontData, mLength, aFaceIndex, this);
+    RefPtr<SharedFTFace> face =
+        Factory::NewSharedFTFaceFromData(nullptr, mFontData, mFaceIndex, this);
     if (!face ||
         (FT_Select_Charmap(face->GetFace(), FT_ENCODING_UNICODE) != FT_Err_Ok &&
          FT_Select_Charmap(face->GetFace(), FT_ENCODING_MS_SYMBOL) !=
@@ -131,7 +131,7 @@ already_AddRefed<SharedFTFace> FTUserFontData::CloneFace(int aFaceIndex) {
     }
     return face.forget();
   }
-  FT_Face face = Factory::NewFTFace(nullptr, mFilename.c_str(), aFaceIndex);
+  FT_Face face = Factory::NewFTFace(nullptr, mFilename.c_str(), mFaceIndex);
   if (face) {
     return MakeAndAddRef<SharedFTFace>(face, this);
   }
@@ -425,6 +425,33 @@ already_AddRefed<NativeFontResource> Factory::CreateNativeFontResource(
   }
 }
 
+bool Factory::ValidateUnscaledFontDescriptor(FontType aType,
+                                             const uint8_t* aName,
+                                             size_t aNameLength,
+                                             std::string& aResultName,
+                                             uint32_t& aIndex) {
+  switch (aType) {
+#ifdef WIN32
+    case FontType::DWRITE:
+      return true;
+#elif defined(XP_DARWIN)
+    case FontType::MAC:
+      return true;
+#elif defined(MOZ_WIDGET_GTK)
+    case FontType::FONTCONFIG:
+      return UnscaledFontFontconfig::ValidateFontDescriptor(
+          aName, aNameLength, aResultName, aIndex);
+#elif defined(MOZ_WIDGET_ANDROID)
+    case FontType::FREETYPE:
+      return UnscaledFontFreeType::ValidateFontDescriptor(aName, aNameLength,
+                                                          aResultName, aIndex);
+#endif
+    default:
+      gfxWarning() << "Invalid type specified for UnscaledFont font descriptor";
+      return false;
+  }
+}
+
 already_AddRefed<UnscaledFont> Factory::CreateUnscaledFontFromFontDescriptor(
     FontType aType, const uint8_t* aData, uint32_t aDataLength,
     uint32_t aIndex) {
@@ -549,31 +576,18 @@ FT_Face Factory::NewFTFace(FT_Library aFTLibrary, const char* aFileName,
 already_AddRefed<SharedFTFace> Factory::NewSharedFTFace(FT_Library aFTLibrary,
                                                         const char* aFilename,
                                                         int aFaceIndex) {
-  FT_Face face = NewFTFace(aFTLibrary, aFilename, aFaceIndex);
-  if (!face) {
-    return nullptr;
-  }
-
-  RefPtr<FTUserFontData> data;
-#  ifdef ANDROID
-  // If the font has variations, we may later need to "clone" it in
-  // UnscaledFontFreeType::CreateScaledFont. To support this, we attach an
-  // FTUserFontData that records the filename used to instantiate the face.
-  if (face->face_flags & FT_FACE_FLAG_MULTIPLE_MASTERS) {
-    data = new FTUserFontData(aFilename);
-  }
-#  endif
-  return MakeAndAddRef<SharedFTFace>(face, data);
+  RefPtr<FTUserFontData> data = new FTUserFontData(aFilename, aFaceIndex);
+  return data->CloneFace();
 }
 
 FT_Face Factory::NewFTFaceFromData(FT_Library aFTLibrary, const uint8_t* aData,
-                                   size_t aDataSize, int aFaceIndex) {
+                                   uint32_t aLength, int aFaceIndex) {
   StaticMutexAutoLock lock(mFTLock);
   if (!aFTLibrary) {
     aFTLibrary = mFTLibrary;
   }
   FT_Face face;
-  if (FT_New_Memory_Face(aFTLibrary, aData, aDataSize, aFaceIndex, &face) !=
+  if (FT_New_Memory_Face(aFTLibrary, aData, aLength, aFaceIndex, &face) !=
       FT_Err_Ok) {
     return nullptr;
   }
@@ -581,10 +595,10 @@ FT_Face Factory::NewFTFaceFromData(FT_Library aFTLibrary, const uint8_t* aData,
 }
 
 already_AddRefed<SharedFTFace> Factory::NewSharedFTFaceFromData(
-    FT_Library aFTLibrary, const uint8_t* aData, size_t aDataSize,
-    int aFaceIndex, SharedFTFaceData* aSharedData) {
-  if (FT_Face face =
-          NewFTFaceFromData(aFTLibrary, aData, aDataSize, aFaceIndex)) {
+    FT_Library aFTLibrary, FontData* aFontData, int aFaceIndex,
+    SharedFTFaceData* aSharedData) {
+  if (FT_Face face = NewFTFaceFromData(aFTLibrary, aFontData->Data(),
+                                       aFontData->Length(), aFaceIndex)) {
     return MakeAndAddRef<SharedFTFace>(face, aSharedData);
   } else {
     return nullptr;

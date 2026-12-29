@@ -757,7 +757,7 @@ void Element::RecompileScriptEventListeners() {
 
     nsAutoString value;
     attrInfo.mValue->ToString(value);
-    SetEventHandler(GetEventNameForAttr(attr), value, true);
+    SetEventHandler(GetEventNameForAttr(attr), value);
   }
 }
 
@@ -1338,7 +1338,9 @@ void Element::AddToIdTable(nsAtom* aId) {
   NS_ASSERTION(HasID(), "Node doesn't have an ID?");
   if (IsInShadowTree()) {
     ShadowRoot* containingShadow = GetContainingShadow();
-    containingShadow->AddToIdTable(this, aId);
+    if (nsContentUtils::IsInSameAnonymousTree(this, containingShadow)) {
+      containingShadow->AddToIdTable(this, aId);
+    }
   } else {
     Document* doc = GetUncomposedDoc();
     if (doc && !IsInNativeAnonymousSubtree()) {
@@ -1355,9 +1357,12 @@ void Element::RemoveFromIdTable() {
   nsAtom* id = DoGetID();
   if (IsInShadowTree()) {
     ShadowRoot* containingShadow = GetContainingShadow();
-    // Check for containingShadow because it may have
-    // been deleted during unlinking.
-    if (containingShadow) {
+    // Check for containingShadow because it may have been deleted during
+    // unlinking. We can't use the stricter IsInSameAnonymousTree because our
+    // ancestors may have already been unbound.
+    if (containingShadow &&
+        IsInNativeAnonymousSubtree() ==
+            containingShadow->IsInNativeAnonymousSubtree()) {
       containingShadow->RemoveFromIdTable(this, id);
     }
   } else {
@@ -3464,8 +3469,7 @@ nsresult Element::LeaveLink(nsPresContext* aPresContext) {
   return nsDocShell::Cast(shell)->OnLeaveLink();
 }
 
-void Element::SetEventHandler(nsAtom* aEventName, const nsAString& aValue,
-                              bool aDefer) {
+void Element::SetEventHandler(nsAtom* aEventName, const nsAString& aValue) {
   Document* ownerDoc = OwnerDoc();
   if (ownerDoc->IsLoadedAsData()) {
     // Make this a no-op rather than throwing an error to avoid
@@ -3474,15 +3478,12 @@ void Element::SetEventHandler(nsAtom* aEventName, const nsAString& aValue,
   }
 
   MOZ_ASSERT(aEventName, "Must have event name!");
-  bool defer = true;
-  EventListenerManager* manager =
-      GetEventListenerManagerForAttr(aEventName, &defer);
+  EventListenerManager* manager = GetEventListenerManagerForAttr(aEventName);
   if (!manager) {
     return;
   }
 
-  defer = defer && aDefer;  // only defer if everyone agrees...
-  manager->SetEventHandler(aEventName, aValue, defer,
+  manager->SetEventHandler(aEventName, aValue,
                            !nsContentUtils::IsChromeDoc(ownerDoc), this);
 }
 
@@ -4210,9 +4211,8 @@ void Element::OnAttrSetButNotChanged(int32_t aNamespaceID, nsAtom* aName,
   }
 }
 
-EventListenerManager* Element::GetEventListenerManagerForAttr(nsAtom* aAttrName,
-                                                              bool* aDefer) {
-  *aDefer = true;
+EventListenerManager* Element::GetEventListenerManagerForAttr(
+    nsAtom* aAttrName) {
   return GetOrCreateListenerManager();
 }
 

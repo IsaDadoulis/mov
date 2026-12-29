@@ -1537,8 +1537,6 @@ dependencies = [
 [[package]]
 name = "cssparser"
 version = "0.37.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c9cdaae01d5ed7882b04d795e7f752f46ff52d2fa3b50a20d28c464510bba98"
 dependencies = [
  "cssparser-macros",
  "dtoa-short",
@@ -1618,7 +1616,7 @@ dependencies = [
 [[package]]
 name = "cubeb-pulse"
 version = "0.5.0"
-source = "git+https://github.com/mozilla/cubeb-pulse-rs?rev=5eb4d5bdb725d3d53e42cc88f82269fac2aa42b7#5eb4d5bdb725d3d53e42cc88f82269fac2aa42b7"
+source = "git+https://github.com/mozilla/cubeb-pulse-rs?rev=ff41e87c88204b69921968795d658efd59793fff#ff41e87c88204b69921968795d658efd59793fff"
 dependencies = [
  "cubeb-backend",
  "pulse",
@@ -3615,6 +3613,7 @@ dependencies = [
  "tinystr",
  "utf16_iter",
  "utf8_iter",
+ "utf_types",
  "zerovec",
 ]
 
@@ -3629,6 +3628,9 @@ dependencies = [
  "displaydoc",
  "potential_utf",
  "serde",
+ "utf16_iter",
+ "utf8_iter",
+ "utf_types",
  "yoke",
  "zerofrom",
  "zerovec",
@@ -3682,6 +3684,7 @@ dependencies = [
  "smallvec",
  "utf16_iter",
  "utf8_iter",
+ "utf_types",
  "write16",
  "zerovec",
 ]
@@ -4825,9 +4828,9 @@ checksum = "05015102dad0f7d61691ca347e9d9d9006685a64aefb3d79eecf62665de2153d"
 
 [[package]]
 name = "mio"
-version = "1.2.0"
+version = "1.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50b7e5b27aa02a74bac8c3f23f448f8d87ff11f92d3aac1a6ed369ee08cc56c1"
+checksum = "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee"
 dependencies = [
  "libc",
  "log",
@@ -5357,7 +5360,7 @@ checksum = "a2983372caf4480544083767bf2d27defafe32af49ab4df3a0b7fc90793a3664"
 [[package]]
 name = "naga"
 version = "29.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad#259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
+source = "git+https://github.com/gfx-rs/wgpu?rev=25694526f6df41d29011d5a8fd77bce11b49c3c3#25694526f6df41d29011d5a8fd77bce11b49c3c3"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -6492,7 +6495,7 @@ dependencies = [
 [[package]]
 name = "pulse"
 version = "0.3.0"
-source = "git+https://github.com/mozilla/cubeb-pulse-rs?rev=5eb4d5bdb725d3d53e42cc88f82269fac2aa42b7#5eb4d5bdb725d3d53e42cc88f82269fac2aa42b7"
+source = "git+https://github.com/mozilla/cubeb-pulse-rs?rev=ff41e87c88204b69921968795d658efd59793fff#ff41e87c88204b69921968795d658efd59793fff"
 dependencies = [
  "bitflags 2.10.0",
  "pulse-ffi",
@@ -6501,7 +6504,7 @@ dependencies = [
 [[package]]
 name = "pulse-ffi"
 version = "0.1.0"
-source = "git+https://github.com/mozilla/cubeb-pulse-rs?rev=5eb4d5bdb725d3d53e42cc88f82269fac2aa42b7#5eb4d5bdb725d3d53e42cc88f82269fac2aa42b7"
+source = "git+https://github.com/mozilla/cubeb-pulse-rs?rev=ff41e87c88204b69921968795d658efd59793fff#ff41e87c88204b69921968795d658efd59793fff"
 dependencies = [
  "libc",
 ]
@@ -6568,9 +6571,9 @@ dependencies = [
 
 [[package]]
 name = "quinn-udp"
-version = "0.6.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53412bac6247548e2164c7d7f67854aa104ea7d5901efd99622fdf05205496f6"
+checksum = "3ca72c3f2792761ab5fa848490694cbc728c7f659669ed4320c4c79c12150966"
 dependencies = [
  "cfg_aliases",
  "libc",
@@ -8693,17 +8696,27 @@ dependencies = [
 
 [[package]]
 name = "utf16_iter"
-version = "1.0.5"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a"
 dependencies = [
- "icu_collections",
+ "utf_types",
 ]
 
 [[package]]
 name = "utf8_iter"
-version = "1.0.4"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0"
 dependencies = [
- "icu_collections",
+ "utf_types",
 ]
+
+[[package]]
+name = "utf_types"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
@@ -9076,7 +9089,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core"
 version = "29.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad#259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
+source = "git+https://github.com/gfx-rs/wgpu?rev=25694526f6df41d29011d5a8fd77bce11b49c3c3#25694526f6df41d29011d5a8fd77bce11b49c3c3"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -9109,7 +9122,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-apple"
 version = "29.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad#259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
+source = "git+https://github.com/gfx-rs/wgpu?rev=25694526f6df41d29011d5a8fd77bce11b49c3c3#25694526f6df41d29011d5a8fd77bce11b49c3c3"
 dependencies = [
  "wgpu-hal",
 ]
@@ -9117,7 +9130,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-windows-linux-android"
 version = "29.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad#259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
+source = "git+https://github.com/gfx-rs/wgpu?rev=25694526f6df41d29011d5a8fd77bce11b49c3c3#25694526f6df41d29011d5a8fd77bce11b49c3c3"
 dependencies = [
  "wgpu-hal",
 ]
@@ -9125,7 +9138,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "29.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad#259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
+source = "git+https://github.com/gfx-rs/wgpu?rev=25694526f6df41d29011d5a8fd77bce11b49c3c3#25694526f6df41d29011d5a8fd77bce11b49c3c3"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -9166,7 +9179,7 @@ dependencies = [
 [[package]]
 name = "wgpu-naga-bridge"
 version = "29.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad#259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
+source = "git+https://github.com/gfx-rs/wgpu?rev=25694526f6df41d29011d5a8fd77bce11b49c3c3#25694526f6df41d29011d5a8fd77bce11b49c3c3"
 dependencies = [
  "naga",
  "wgpu-types",
@@ -9175,7 +9188,7 @@ dependencies = [
 [[package]]
 name = "wgpu-types"
 version = "29.0.0"
-source = "git+https://github.com/gfx-rs/wgpu?rev=259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad#259cbd02274bc45ceb0a32d98c7ad5c7ac95a5ad"
+source = "git+https://github.com/gfx-rs/wgpu?rev=25694526f6df41d29011d5a8fd77bce11b49c3c3#25694526f6df41d29011d5a8fd77bce11b49c3c3"
 dependencies = [
  "bitflags 2.10.0",
  "bytemuck",

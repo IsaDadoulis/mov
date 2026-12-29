@@ -1022,7 +1022,7 @@ void nsGenericHTMLElement::AfterSetAttr(int32_t aNamespaceID, nsAtom* aName,
 }
 
 EventListenerManager* nsGenericHTMLElement::GetEventListenerManagerForAttr(
-    nsAtom* aAttrName, bool* aDefer) {
+    nsAtom* aAttrName) {
   // Attributes on the body and frameset tags get set on the global object
   if ((mNodeInfo->Equals(nsGkAtoms::body) ||
        mNodeInfo->Equals(nsGkAtoms::frameset)) &&
@@ -1046,7 +1046,6 @@ EventListenerManager* nsGenericHTMLElement::GetEventListenerManagerForAttr(
     // override BindToTree for those classes and munge event listeners there?
     Document* document = OwnerDoc();
 
-    *aDefer = false;
     if ((win = document->GetInnerWindow())) {
       nsCOMPtr<EventTarget> piTarget(do_QueryInterface(win));
 
@@ -1056,8 +1055,7 @@ EventListenerManager* nsGenericHTMLElement::GetEventListenerManagerForAttr(
     return nullptr;
   }
 
-  return nsGenericHTMLElementBase::GetEventListenerManagerForAttr(aAttrName,
-                                                                  aDefer);
+  return nsGenericHTMLElementBase::GetEventListenerManagerForAttr(aAttrName);
 }
 
 #define EVENT(name_, id_, type_, struct_) /* nothing; handled by nsINode */
@@ -3415,7 +3413,8 @@ void nsGenericHTMLElement::GetInnerText(mozilla::dom::DOMString& aValue,
 }
 
 static already_AddRefed<nsINode> TextToNode(const nsAString& aString,
-                                            nsNodeInfoManager* aNim) {
+                                            nsNodeInfoManager* aNim,
+                                            bool* aStringModified) {
   nsString str;
   const char16_t* s = aString.BeginReading();
   const char16_t* end = aString.EndReading();
@@ -3440,6 +3439,7 @@ static already_AddRefed<nsINode> TextToNode(const nsAString& aString,
       if (s == end) {
         break;
       }
+      *aStringModified = true;
       str.Truncate();
       RefPtr<NodeInfo> ni = aNim->GetNodeInfo(
           nsGkAtoms::br, nullptr, kNameSpaceID_XHTML, nsINode::ELEMENT_NODE);
@@ -3462,8 +3462,12 @@ static already_AddRefed<nsINode> TextToNode(const nsAString& aString,
 
 void nsGenericHTMLElement::SetInnerTextInternal(
     const nsAString& aValue, MutationEffectOnScript aMutationEffectOnScript) {
-  RefPtr<nsINode> node = TextToNode(aValue, NodeInfo()->NodeInfoManager());
-  ReplaceChildren(node, IgnoreErrors(), aMutationEffectOnScript);
+  bool stringModified = false;
+  RefPtr<nsINode> node =
+      TextToNode(aValue, NodeInfo()->NodeInfoManager(), &stringModified);
+  ReplaceChildren(node, IgnoreErrors(),
+                  stringModified ? MutationEffectOnScript::DropTrustWorthiness
+                                 : aMutationEffectOnScript);
 }
 
 // https://html.spec.whatwg.org/#merge-with-the-next-text-node
@@ -3491,7 +3495,8 @@ void nsGenericHTMLElement::SetOuterText(const nsAString& aValue,
   RefPtr<nsINode> previous = GetPreviousSibling();
 
   nsNodeInfoManager* nim = NodeInfo()->NodeInfoManager();
-  RefPtr<nsINode> node = TextToNode(aValue, nim);
+  bool stringModified = false;
+  RefPtr<nsINode> node = TextToNode(aValue, nim, &stringModified);
   if (!node) {
     // This doesn't match the spec, see
     // https://github.com/whatwg/html/issues/7508
@@ -3549,8 +3554,10 @@ bool nsGenericHTMLElement::CheckPopoverValidity(
   }
 
   // 3. If any of the following are true:
-  //   - element is not connected;
-  if (!IsInComposedDoc()) {
+  //   - expectedToBeShowing is false and element is not connected;
+  const bool expectedToBeShowing =
+      aExpectedState == PopoverVisibilityState::Showing;
+  if (!expectedToBeShowing && !IsInComposedDoc()) {
     // 1. If throwExceptions is true, then throw an "InvalidStateError"
     //    DOMException.
     aRv.ThrowInvalidStateError("Element is not connected");
@@ -3558,8 +3565,9 @@ bool nsGenericHTMLElement::CheckPopoverValidity(
     return false;
   }
 
-  //   - element's node document is not fully active;
-  if (!OwnerDoc()->IsFullyActive()) {
+  //   - expectedToBeShowing is false and element's node document is not fully
+  //     active;
+  if (!expectedToBeShowing && !OwnerDoc()->IsFullyActive()) {
     aRv.ThrowInvalidStateError("Element's document is not fully active");
     return false;
   }

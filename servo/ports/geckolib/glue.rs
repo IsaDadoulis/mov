@@ -5060,10 +5060,8 @@ fn parse_property_into(
 ) -> Result<(), ()> {
     let value = unsafe { value.as_str_unchecked() };
 
-    if let Some(non_custom) = property_id.non_custom_id() {
-        if !non_custom.allowed_in_rule(rule_type.into()) {
-            return Err(());
-        }
+    if !property_id.allowed_in_rule(rule_type.into()) {
+        return Err(());
     }
 
     parse_one_declaration_into(
@@ -5209,6 +5207,7 @@ pub extern "C" fn Servo_ParseAndComputeViewTimelineInset(
         &data,
         &style,
         parent_style,
+        /* for_smil_animation = */ false,
         &mut conditions,
         container_size_query,
         &element,
@@ -7248,22 +7247,22 @@ pub extern "C" fn Servo_ResolveStyleLazily(
 
 #[no_mangle]
 pub extern "C" fn Servo_ReparentStyle(
-    style_to_reparent: &ComputedValues,
+    base_style: &ComputedValues,
     parent_style: &ComputedValues,
     layout_parent_style: &ComputedValues,
     element: Option<&RawGeckoElement>,
     raw_data: &PerDocumentStyleData,
 ) -> Strong<ComputedValues> {
-    use style::properties::FirstLineReparenting;
+    use style::properties::CascadeReparenting;
 
     let global_style_data = &*GLOBAL_STYLE_DATA;
     let guard = global_style_data.shared_lock.read();
     let doc_data = raw_data.borrow();
-    let inputs = CascadeInputs::new_from_style(style_to_reparent);
+    let inputs = CascadeInputs::new_from_style(base_style);
     let element = element.map(GeckoElement);
     // We need the pseudo-type to reparent stuff like anonymous boxes, but we don't store pseudo
     // identifiers in the style itself, so if there's no pseudo try the element as well.
-    let pseudo = style_to_reparent
+    let pseudo = base_style
         .pseudo()
         .or_else(|| element.and_then(|e| e.implemented_pseudo_element()));
 
@@ -7276,7 +7275,7 @@ pub extern "C" fn Servo_ReparentStyle(
             &StylesheetGuards::same(&guard),
             Some(parent_style),
             Some(layout_parent_style),
-            FirstLineReparenting::Yes { style_to_reparent },
+            CascadeReparenting::FirstLine { base_style },
             /* try_tactic = */ &Default::default(),
             /* rule_cache = */ None,
             &mut RuleCacheConditions::default(),
@@ -7301,6 +7300,7 @@ fn create_context_for_animation<'a>(
     per_doc_data: &'a PerDocumentStyleDataImpl,
     style: &'a ComputedValues,
     parent_style: Option<&'a ComputedValues>,
+    for_smil_animation: bool,
     rule_cache_conditions: &'a mut RuleCacheConditions,
     container_size_query: ContainerSizeQuery<'a>,
     element_context: &'a dyn ElementContext,
@@ -7313,6 +7313,7 @@ fn create_context_for_animation<'a>(
             style,
             parent_style,
         ),
+        for_smil_animation,
         per_doc_data.stylist.quirks_mode(),
         rule_cache_conditions,
         container_size_query,
@@ -7408,6 +7409,7 @@ pub extern "C" fn Servo_GetComputedKeyframeValues(
         &data,
         &style,
         parent_style,
+        /* for_smil_animation = */ false,
         &mut conditions,
         container_size_query,
         &element,
@@ -7548,6 +7550,7 @@ pub extern "C" fn Servo_GetAnimationValues(
         &data,
         &style,
         parent_style,
+        /* for_smil_animation = */ true,
         &mut conditions,
         container_size_query,
         &element,
@@ -7596,6 +7599,7 @@ pub extern "C" fn Servo_AnimationValue_Compute(
         &data,
         style,
         parent_style,
+        /* for_smil_animation = */ false,
         &mut conditions,
         container_size_query,
         &element,
@@ -8271,12 +8275,12 @@ fn relative_selector_invalidated_at(element: GeckoElement, result: &Invalidation
     }
 }
 
-fn add_relative_selector_attribute_dependency<'a>(
+fn add_relative_selector_attribute_dependency<'a, 'b>(
     element: &GeckoElement<'a>,
     scope: &Option<OpaqueElement>,
     invalidation_map: &'a InvalidationMap,
     attribute: &AtomIdent,
-    collector: &mut RelativeSelectorDependencyCollector<'a, GeckoElement<'a>>,
+    collector: &mut RelativeSelectorDependencyCollector<'a, 'b, GeckoElement<'a>>,
 ) {
     match invalidation_map
         .other_attribute_affecting_selectors
@@ -9090,14 +9094,14 @@ pub extern "C" fn Servo_CssUrl_IsLocalRef(url: &url::CssUrl) -> bool {
     url.is_fragment()
 }
 
-fn relative_selector_dependencies_for_id<'a>(
+fn relative_selector_dependencies_for_id<'a, 'b>(
     old_id: *const nsAtom,
     new_id: *const nsAtom,
     element: &GeckoElement<'a>,
     scope: Option<OpaqueElement>,
     quirks_mode: QuirksMode,
     invalidation_map: &'a InvalidationMap,
-    collector: &mut RelativeSelectorDependencyCollector<'a, GeckoElement<'a>>,
+    collector: &mut RelativeSelectorDependencyCollector<'a, 'b, GeckoElement<'a>>,
 ) {
     [old_id, new_id]
         .iter()
@@ -9116,13 +9120,13 @@ fn relative_selector_dependencies_for_id<'a>(
         });
 }
 
-fn relative_selector_dependencies_for_class<'a>(
+fn relative_selector_dependencies_for_class<'a, 'b>(
     classes_changed: &SmallVec<[Atom; 8]>,
     element: &GeckoElement<'a>,
     scope: Option<OpaqueElement>,
     quirks_mode: QuirksMode,
     invalidation_map: &'a InvalidationMap,
-    collector: &mut RelativeSelectorDependencyCollector<'a, GeckoElement<'a>>,
+    collector: &mut RelativeSelectorDependencyCollector<'a, 'b, GeckoElement<'a>>,
 ) {
     classes_changed.iter().for_each(|atom| {
         match invalidation_map.class_to_selector.get(atom, quirks_mode) {
@@ -9136,12 +9140,12 @@ fn relative_selector_dependencies_for_class<'a>(
     });
 }
 
-fn relative_selector_dependencies_for_custom_state<'a>(
+fn relative_selector_dependencies_for_custom_state<'a, 'b>(
     state: *const nsAtom,
     element: GeckoElement<'a>,
     scope: Option<OpaqueElement>,
     invalidation_map: &'a InvalidationMap,
-    collector: &mut RelativeSelectorDependencyCollector<'a, GeckoElement<'a>>,
+    collector: &mut RelativeSelectorDependencyCollector<'a, 'b, GeckoElement<'a>>,
 ) {
     unsafe {
         AtomIdent::with(state, |atom| {
@@ -11499,6 +11503,7 @@ pub unsafe extern "C" fn Servo_GetComputationSteps(
         &data,
         &style,
         parent_style,
+        /* for_smil_animation = */ false,
         &mut conditions,
         container_size_query,
         &element,

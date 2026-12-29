@@ -23,6 +23,7 @@
 #include "Http2StreamTunnel.h"
 #include "Http2WebTransportSession.h"
 #include "LoadContextInfo.h"
+#include "mozilla/CheckedInt.h"
 #include "mozilla/EndianUtils.h"
 #include "mozilla/glean/NetwerkMetrics.h"
 #include "mozilla/Preferences.h"
@@ -927,8 +928,13 @@ void Http2Session::CreateFrameHeader(charType dest, uint16_t frameLength,
 char* Http2Session::EnsureOutputBuffer(uint32_t spaceNeeded) {
   // this is an infallible allocation (if an allocation is
   // needed, which is probably isn't)
-  EnsureBuffer(mOutputQueueBuffer, mOutputQueueUsed + spaceNeeded,
-               mOutputQueueUsed, mOutputQueueSize);
+  CheckedInt<uint32_t> newSize =
+      CheckedInt<uint32_t>(mOutputQueueUsed) + spaceNeeded;
+  if (!newSize.isValid()) {
+    NS_ABORT_OOM(UINT32_MAX);
+  }
+  EnsureBuffer(mOutputQueueBuffer, newSize.value(), mOutputQueueUsed,
+               mOutputQueueSize);
   return mOutputQueueBuffer.get() + mOutputQueueUsed;
 }
 
@@ -1401,6 +1407,8 @@ void Http2Session::CleanupStream(Http2StreamBase* aStream, nsresult aResult,
     return;
   }
 
+  RefPtr<Http2Session> self(this);
+
   // don't reset a stream that has recevied a fin or rst
   if (!aStream->RecvdFin() && !aStream->RecvdReset() && aStream->StreamID() &&
       !(mInputFrameFinal &&
@@ -1533,6 +1541,14 @@ nsresult Http2Session::RecvHeaders(Http2Session* self) {
     self->mExpectedHeaderID = self->mInputFrameID;
   }
 
+  // END_STREAM is only set on the HEADERS frame but applies to the whole header
+  // block, so carry it over to the CONTINUATION frames.
+  if (isContinuation) {
+    self->mInputFrameFinal = self->mHeaderBlockEndStream;
+  } else {
+    self->mHeaderBlockEndStream = self->mInputFrameFinal;
+  }
+
   uint32_t priorityLen = 0;
   if (self->mInputFrameFlags & kFlag_PRIORITY) {
     priorityLen = 5;
@@ -1610,7 +1626,7 @@ nsresult Http2Session::RecvHeaders(Http2Session* self) {
 
   // make sure this is either the first headers or a trailer
   if (self->mInputFrameDataStream->AllHeadersReceived() &&
-      !(self->mInputFrameFlags & kFlag_END_STREAM)) {
+      !self->mInputFrameFinal) {
     // Any header block after the first that does *not* end the stream is
     // illegal.
     LOG3(("Http2Session::Illegal Extra HeaderBlock %p 0x%X\n", self,
@@ -1635,6 +1651,8 @@ nsresult Http2Session::RecvHeaders(Http2Session* self) {
   }
 
   if (!endHeadersFlag) {  // more are coming - don't process yet
+    // Keep the stream open until the header block is complete.
+    self->mInputFrameFinal = false;
     self->ResetDownstreamState();
     return NS_OK;
   }
@@ -1673,7 +1691,7 @@ nsresult Http2Session::ResponseHeadersComplete() {
   // so we don't have to use the nasty chunked parser for all h2, just in case).
   if (mInputFrameDataStream->AllHeadersReceived()) {
     LOG3(("Http2Session::ResponseHeadersComplete processing trailers"));
-    MOZ_ASSERT(mInputFrameFlags & kFlag_END_STREAM);
+    MOZ_ASSERT(mInputFrameFinal);
     nsresult rv = mInputFrameDataStream->ConvertResponseTrailers(
         &mDecompressor, mDecompressBuffer);
     if (NS_FAILED(rv)) {
@@ -3695,7 +3713,7 @@ nsresult Http2Session::OnReadSegment(const char* buf, uint32_t count,
   // for other routines to use - but this is an all-or-nothing function,
   // so if it will not all fit just return WOULD_BLOCK
 
-  if ((mOutputQueueUsed + count) > (mOutputQueueSize - kQueueReserved)) {
+  if (!OutputQueueHasRoom(count)) {
     return NS_BASE_STREAM_WOULD_BLOCK;
   }
 
@@ -3708,12 +3726,18 @@ nsresult Http2Session::OnReadSegment(const char* buf, uint32_t count,
   return NS_OK;
 }
 
+bool Http2Session::OutputQueueHasRoom(uint32_t aCount) const {
+  CheckedInt<uint32_t> needed =
+      CheckedInt<uint32_t>(mOutputQueueUsed) + aCount + kQueueReserved;
+  return needed.isValid() && needed.value() <= mOutputQueueSize;
+}
+
 nsresult Http2Session::CommitToSegmentSize(uint32_t count,
                                            bool forceCommitment) {
   if (mOutputQueueUsed && !mAttemptingEarlyData) FlushOutputQueue();
 
   // would there be enough room to buffer this if needed?
-  if ((mOutputQueueUsed + count) <= (mOutputQueueSize - kQueueReserved)) {
+  if (OutputQueueHasRoom(count)) {
     return NS_OK;
   }
 
@@ -3727,16 +3751,28 @@ nsresult Http2Session::CommitToSegmentSize(uint32_t count,
     RealignOutputQueue();
 
     // is there enough room now?
-    if ((mOutputQueueUsed + count) <= (mOutputQueueSize - kQueueReserved)) {
+    if (OutputQueueHasRoom(count)) {
       return NS_OK;
     }
   }
 
   // resize the buffers as needed
-  EnsureOutputBuffer(count + kQueueReserved);
+  CheckedInt<uint32_t> newSize =
+      CheckedInt<uint32_t>(mOutputQueueUsed) + count + kQueueReserved;
+  if (!newSize.isValid() ||
+      newSize.value() >
+          StaticPrefs::network_http_http2_max_output_queue_size()) {
+    LOG3(
+        ("Http2Session::CommitToSegmentSize %p output queue would exceed "
+         "the limit used=%u count=%u",
+         this, mOutputQueueUsed, count));
+    return NS_ERROR_OUT_OF_MEMORY;
+  }
 
-  MOZ_ASSERT((mOutputQueueUsed + count) <= (mOutputQueueSize - kQueueReserved),
-             "buffer not as large as expected");
+  EnsureBuffer(mOutputQueueBuffer, newSize.value(), mOutputQueueUsed,
+               mOutputQueueSize);
+
+  MOZ_ASSERT(OutputQueueHasRoom(count), "buffer not as large as expected");
 
   return NS_OK;
 }

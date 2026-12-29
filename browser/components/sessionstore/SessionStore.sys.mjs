@@ -6211,9 +6211,6 @@ var SessionStoreInternal = {
    */
   prepareConnectionToHost(tab, url) {
     if (url && !url.startsWith("about:")) {
-      let principal = Services.scriptSecurityManager.createNullPrincipal({
-        userContextId: tab.userContextId,
-      });
       let browsingContext = tab.linkedBrowser.browsingContext;
       let callbacks = {
         QueryInterface: ChromeUtils.generateQI(["nsIInterfaceRequestor"]),
@@ -6227,7 +6224,20 @@ var SessionStoreInternal = {
       };
       try {
         let uri = Services.io.newURI(url);
-        Services.io.speculativeConnect(uri, principal, callbacks, false);
+        let isPrivate = PrivateBrowsingUtils.isBrowserPrivate(
+          tab.linkedBrowser
+        );
+        Services.io.speculativeConnectWithOriginAttributes(
+          uri,
+          {
+            userContextId: tab.userContextId,
+            privateBrowsingId: isPrivate ? 1 : 0,
+            // Necko doesn't add the partitionKey when given origin attributes.
+            partitionKey: ChromeUtils.getPartitionKeyFromURL(url, "", false),
+          },
+          callbacks,
+          false
+        );
         return true;
       } catch (error) {
         // Can't setup speculative connection for this url.
@@ -8431,10 +8441,34 @@ var SessionStoreInternal = {
 
     // We have a user typed value, load that with fixup:
     let loadPromise = this._waitForStateStop(browser, tabData.userTypedValue);
-    browser.browsingContext.fixupAndLoadURIString(tabData.userTypedValue, {
-      loadFlags: Ci.nsIWebNavigation.LOAD_FLAGS_ALLOW_THIRD_PARTY_FIXUP,
-      triggeringPrincipal,
-    });
+    try {
+      browser.browsingContext.fixupAndLoadURIString(tabData.userTypedValue, {
+        loadFlags: Ci.nsIWebNavigation.LOAD_FLAGS_ALLOW_THIRD_PARTY_FIXUP,
+        triggeringPrincipal,
+      });
+    } catch (ex) {
+      // Bug 1986173: userTypedValue is the raw text that the user typed, not
+      // the search URL that the address bar built from it. If the text is a
+      // search term, fixup can fail if the search service, which is
+      // lazy-loaded, is not ready. In this case, restore the history entry and
+      // show the typed value in the address bar.
+      this._log.warn(`Could not load the typed value: ${ex}`);
+      this._restoreListeners.get(browser.permanentKey)?.unregister(false);
+      let { userTypedValue } = tabData;
+      return this._restoreTabEntry(browser, {
+        ...tabData,
+        userTypedValue: null,
+      }).then(() => {
+        if (browser.userTypedValue) {
+          return;
+        }
+        browser.userTypedValue = userTypedValue;
+        let win = browser.documentGlobal;
+        if (win.gBrowser.selectedBrowser == browser) {
+          win.gURLBar.setURI();
+        }
+      });
+    }
 
     return loadPromise;
   },

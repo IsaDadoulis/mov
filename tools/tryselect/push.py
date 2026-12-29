@@ -13,6 +13,7 @@ from mozbuild.base import MozbuildObject
 from mozversioncontrol import MissingVCSExtension, get_repository_object
 
 from .lando import push_to_lando_try
+from .util.project import get_project_topsrcdir, is_thunderbird_try
 
 GIT_CINNABAR_NOT_FOUND = """
 Could not detect `git-cinnabar`.
@@ -59,11 +60,24 @@ MACH_TRY_PUSH_TO_VCS = os.getenv("MACH_TRY_PUSH_TO_VCS") == "1"
 HG_TRY_URL = "ssh://hg.mozilla.org/try"
 MACH_TRY_REMOTE: Optional[str] = None
 
-TREEHERDER_LANDO_TRY_RUN_URL = "https://treeherder.mozilla.org/jobs?repo=try&landoInstance={lando_instance}&landoCommitID={job_id}"
+TREEHERDER_LANDO_TRY_RUN_URL = "https://treeherder.mozilla.org/jobs?repo={repo_name}&landoInstance={lando_instance}&landoCommitID={job_id}"
 
 here = os.path.abspath(os.path.dirname(__file__))
 build = MozbuildObject.from_environment(cwd=here)
-vcs = get_repository_object(build.topsrcdir)
+
+
+def get_try_repo(topsrcdir):
+    """Return the Treeherder repo name to use for a try push."""
+
+    # Thunderbird uses try-comm-central.
+    if is_thunderbird_try(build):
+        return "try-comm-central"
+
+    return "try"
+
+
+topsrcdir = get_project_topsrcdir(build)
+vcs = get_repository_object(topsrcdir)
 
 history_path = os.path.join(
     get_state_dir(specific_to_topsrcdir=True), "history", "try_task_configs.json"
@@ -198,9 +212,14 @@ def push_to_try(
     push_to_vcs=False,
     force_old_lando=False,
 ):
-    remote = os.environ.get("MACH_TRY_REMOTE") or MACH_TRY_REMOTE
-    metrics.mach_try.commit_prep.start()
     push = not stage_changes and not dry_run
+
+    if push and is_thunderbird_try(build):
+        remote = HG_TRY_URL + "-comm-central"
+    else:
+        remote = os.environ.get("MACH_TRY_REMOTE") or MACH_TRY_REMOTE
+
+    metrics.mach_try.commit_prep.start()
 
     if push and not remote:
         print(NO_REMOTE_CONFIGURED)
@@ -253,12 +272,14 @@ def push_to_try(
                 remote=remote,
             )
         else:
+            try_repo = get_try_repo(vcs.path)
             push_data = push_to_lando_try(
                 vcs,
                 commit_message,
                 changed_files,
                 metrics,
                 force_old_lando=force_old_lando,
+                repo_name=try_repo,
             )
             if not push_data:
                 sys.exit(1)
@@ -266,7 +287,9 @@ def push_to_try(
             job_id = push_data["lando_job_id"]
             if lando_instance and job_id:
                 treeherder_url = TREEHERDER_LANDO_TRY_RUN_URL.format(
-                    lando_instance=lando_instance, job_id=job_id
+                    repo_name=try_repo,
+                    lando_instance=lando_instance,
+                    job_id=job_id,
                 )
                 print(
                     f"try submission success in {push_data['duration']:.1f}s:\n"

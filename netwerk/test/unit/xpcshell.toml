@@ -77,6 +77,8 @@ prefs = ["network.xhr.block_sync_system_requests=false"] # Bug 721336
 
 ["test_alt-data_closeWithStatus.js"]
 
+["test_alt-data_failed_write.js"]
+
 ["test_alt-data_overwrite.js"]
 
 ["test_alt-data_simple.js"]
@@ -490,6 +492,8 @@ prefs = ["browser.cache.disk.encryption.enabled=true"]
 
 ["test_cache2-35-racing-onCacheEntryCheck.js"]
 
+["test_cache2-42-no_cache_writer_hang.js"]
+
 ["test_cache2_clear_with_principal.js"]
 run-sequentially = ["true"] # httpd server
 
@@ -655,6 +659,8 @@ skip-if = [
 
 ["test_dns_override_for_localhost.js"]
 
+["test_dns_prefetch_family.js"]
+
 ["test_dns_proxy_bypass.js"]
 
 ["test_dns_retry.js"]
@@ -730,6 +736,8 @@ skip-if = [
 
 ["test_gre_resources.js"]
 
+["test_h2_continuation_end_stream.js"]
+
 ["test_h2proxy_connection_limit.js"]
 run-sequentially = ["true"] # node server exceptions dont replay well
 
@@ -776,13 +784,13 @@ run-sequentially = ["true"] # node server exceptions dont replay well
 ["test_happy_eyeballs_h1_0rtt.js"]
 run-sequentially = ["true"] # TlsServer listens to the same port
 skip-if = [
-  "os == 'win' && appname == 'thunderbird' && msix", # Bug 2038668
+  "os == 'win' && msix", # Bug 1808049
 ]
 
 ["test_happy_eyeballs_h2_0rtt.js"]
 run-sequentially = ["true"] # TlsServer listens to the same port
 skip-if = [
-  "os == 'win' && appname == 'thunderbird' && msix", # Bug 2038668
+  "os == 'win' && msix", # Bug 1808049
 ]
 
 ["test_happy_eyeballs_h2_fallback.js"]
@@ -1044,6 +1052,16 @@ skip-if = [
   "os == 'android' && os_version == '14' && arch == 'x86_64'",
   "os == 'win' && os_version == '11.26100' && arch == 'x86_64' && msix", # Bug 1807931
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 1807931
+]
+
+["test_http3_ipv6_send_would_block.js"]
+run-sequentially = ["true"] # http3server + node server
+run-if = [
+  "!socketprocess_networking",
+]
+skip-if = [
+  "os == 'android'",
+  "os == 'win'",
 ]
 
 ["test_http3_kyber.js"]
@@ -1401,6 +1419,9 @@ usesNPM = true
 ["test_ntlm_proxy_auth.js"]
 
 ["test_ntlm_web_auth.js"]
+skip-if = [
+  "os == 'win'", # Bug 2092666 - NTLM changes in Windows 11 updated November 2026 (KB 5135557)
+]
 
 ["test_oblivious_http.js"]
 
@@ -1635,6 +1656,11 @@ run-if = [
 ["test_simple.js"]
 
 ["test_simple_unknown_uris.js"]
+
+["test_socket_above_fd_setsize.js"]
+run-if = [
+  "os == 'mac'",
+]
 
 ["test_sockettransportsvc_available.js"]
 
@@ -1897,6 +1923,8 @@ skip-if = [
 ["test_unescapestring.js"]
 
 ["test_unix_domain.js"]
+
+["test_upload_stream_normalization.js"]
 
 ["test_uri_mutator.js"]
 

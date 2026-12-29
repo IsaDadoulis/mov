@@ -819,7 +819,7 @@ ContStackArena::~ContStackArena() {
 /* static */
 UniqueContStackArena ContStackArena::create(ContStackAllocator* owner) {
   size_t arenaSize = owner->arenaSize();
-  void* arenaBase = gc::MapAlignedPages(arenaSize, ContStackAlignment);
+  void* arenaBase = gc::MapAlignedPagesAsStack(arenaSize, ContStackAlignment);
   if (!arenaBase) {
     return nullptr;
   }
@@ -1272,7 +1272,7 @@ void EmitFindHandler(MacroAssembler& masm, Register instance, Register tag,
 
   Label isNotNull1;
   masm.branchTestPtr(Assembler::NonZero, scratch1, scratch1, &isNotNull1);
-  masm.breakpoint();
+  masm.crash();
   masm.bind(&isNotNull1);
 
   // Linear search over linked-list of wasm::Handlers to find the matching

@@ -30,6 +30,7 @@
 #  include "debugger/ExecutionTracer.h"
 #endif
 #include "frontend/FrontendContext.h"
+#include "gc/AtomMarking.h"
 #include "gc/GC.h"
 #include "gc/PublicIterators.h"  // js::RealmsIter
 #include "irregexp/RegExpAPI.h"
@@ -1417,12 +1418,10 @@ SavedFrame* JSContext::getPendingExceptionStack() {
   return unwrappedExceptionStack();
 }
 
-#ifdef DEBUG
 const JS::Value& JSContext::getPendingExceptionUnwrapped() {
   MOZ_ASSERT(isExceptionPending());
   return unwrappedException();
 }
-#endif
 
 bool JSContext::isClosingGenerator() {
   return isExceptionPending() &&
@@ -1509,15 +1508,20 @@ bool JSContext::stackContainsAddress(uintptr_t address, JS::StackKind kind) {
 }
 
 void JSContext::resetJitStackLimit() {
-  // Note that, for now, we use the untrusted limit for ion. This is fine,
-  // because it's the most conservative limit, and if we hit it, we'll bail
-  // out of ion into the interpreter, which will do a proper recursion check.
+  // We use the untrusted-script limit because it's the most conservative one.
+  // When the jitStackLimit check fails, JIT code can call into C++ to do a more
+  // precise check and to handle interrupts. See the comment above
+  // requestInterrupt.
 #ifdef JS_SIMULATOR
-  jitStackLimit = jit::Simulator::StackLimit();
+  JS::NativeStackLimit limit = jit::Simulator::StackLimit();
 #else
-  jitStackLimit = nativeStackLimit[JS::StackForUntrustedScript];
+  JS::NativeStackLimit limit = nativeStackLimit[JS::StackForUntrustedScript];
 #endif
-  jitStackLimitNoInterrupt = jitStackLimit;
+  MOZ_ASSERT(limit != JS::NativeStackLimitMin);
+
+  // Note: this can race with requestInterrupt so don't read back jitStackLimit.
+  jitStackLimit = limit;
+  jitStackLimitNoInterrupt = limit;
 }
 
 void JSContext::initJitStackLimit() {
@@ -1551,6 +1555,71 @@ JSScript* JSContext::currentScript(jsbytecode** ppc,
     *ppc = iter.pc();
   }
   return script;
+}
+
+void JSContext::recordRef(JSAtom* atom) {
+  atomReferences().recordRef(this, atom);
+}
+
+bool JSContext::wrapOrRecordRefToId(JS::MutableHandle<jsid> id) {
+  if (id.isAtom()) {
+    atomReferences().recordRef(this, id.toAtom());
+    return true;
+  }
+
+  if (id.isSymbol()) {
+    Rooted<JS::Symbol*> symbol(this, id.toSymbol());
+    if (!wrapOrRecordRef(&symbol)) {
+      return false;
+    }
+
+    id.set(jsid::Symbol(symbol));
+    return true;
+  }
+
+  MOZ_ASSERT(!id.isGCThing());
+  return true;
+}
+
+bool JSContext::wrapOrRecordRefToValue(JS::MutableHandle<JS::Value> value) {
+  if (value.isString()) {
+    if (value.toString()->isAtom()) {
+      atomReferences().recordRef(this, &value.toString()->asAtom());
+    }
+    return true;
+  }
+
+  if (value.isSymbol()) {
+    Rooted<JS::Symbol*> symbol(this, value.toSymbol());
+    if (!wrapOrRecordRef(&symbol)) {
+      return false;
+    }
+
+    value.setSymbol(symbol);
+    return true;
+  }
+
+  MOZ_ASSERT(!value.isGCThing());
+  return true;
+}
+
+bool JSContext::wrapOrRecordRef(JS::MutableHandle<JS::Symbol*> symbol) {
+  MOZ_ASSERT_IF(!symbol->isUnique(), symbol->isShared());
+
+  if (!symbol->isUnique()) {
+    MOZ_ASSERT(symbol->isShared());
+    atomReferences().recordRef(this, symbol.get());
+    return true;
+  }
+
+  if (symbol->zone() == zone()) {
+    return true;
+  }
+
+  // Unwrap and re-wrap into current zone.
+  symbol.set(UnwrapSymbol(symbol));
+  symbol.set(JS::Symbol::wrap(this, symbol));
+  return bool(symbol);
 }
 
 #ifdef JS_CRASH_DIAGNOSTICS

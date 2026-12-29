@@ -587,7 +587,8 @@ void SVGTextPathObserver::OnRenderingChange() {
   if (text) {
     text->AddStateBits(NS_STATE_SVG_POSITIONING_DIRTY);
 
-    if (text->HasAnyStateBits(NS_STATE_SVG_TEXT_IN_REFLOW)) {
+    if (text->HasAnyStateBits(NS_STATE_SVG_TEXT_IN_REFLOW |
+                              NS_STATE_SVG_TEXT_CORRESPONDENCE_DIRTY)) {
       return;
     }
 
@@ -1328,7 +1329,9 @@ NS_DECLARE_FRAME_PROPERTY_RELEASABLE(OffsetPathProperty,
 template <class T>
 static T* GetEffectProperty(SVGReference* aReference, nsIFrame* aFrame,
                             const FramePropertyDescriptor<T>* aProperty) {
-  MOZ_ASSERT(!aFrame->GetPrevContinuation(), "Require first continuation");
+  // Continuations can come and go during reflow, and we don't need to observe
+  // the referenced element more than once for a given node.
+  aFrame = aFrame->FirstContinuation();
   if (!aReference) {
     return nullptr;
   }
@@ -1804,6 +1807,7 @@ void SVGObserverUtils::UpdateEffects(nsIFrame* aFrame) {
   aFrame->RemoveProperty(FilterProperty());
   aFrame->RemoveProperty(MaskProperty());
   aFrame->RemoveProperty(ClipPathProperty());
+  aFrame->RemoveProperty(OffsetPathProperty());
   aFrame->RemoveProperty(MarkerStartProperty());
   aFrame->RemoveProperty(MarkerMidProperty());
   aFrame->RemoveProperty(MarkerEndProperty());

@@ -643,6 +643,9 @@ struct InitContextDesc final {
 
 constexpr uint32_t kMaxTransformFeedbackSeparateAttribs = 4;
 
+// This matches ANGLE's IMPLEMENTATION_MAX_UNIFORM_BLOCK_SIZE.
+constexpr uint32_t kMaxUniformBlockSize = 64 * 1024;
+
 struct Limits final {
   ExtensionBits supportedExtensions;
 
@@ -663,7 +666,7 @@ struct Limits final {
 
   // Exts
   bool astcHdr = false;
-  std::array<uint8_t, 3> _padding;
+  std::array<uint8_t, 3> _padding = {};
   uint32_t maxColorDrawBuffers = 1;
   uint32_t maxMultiviewLayers = 0;
   uint64_t queryCounterBitsTimeElapsed = 0;

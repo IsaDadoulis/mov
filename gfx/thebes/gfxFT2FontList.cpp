@@ -108,21 +108,23 @@ already_AddRefed<SharedFTFace> FT2FontEntry::GetFTFace(bool aCommit) {
     NS_ASSERTION(item, "failed to find zip entry");
 
     uint32_t bufSize = item->RealSize();
-    uint8_t* fontDataBuf = static_cast<uint8_t*>(malloc(bufSize));
-    if (fontDataBuf) {
+    if (uint8_t* fontDataBuf = static_cast<uint8_t*>(malloc(bufSize))) {
       nsZipCursor cursor(item, reader, fontDataBuf, bufSize);
       cursor.Copy(&bufSize);
       NS_ASSERTION(bufSize == item->RealSize(), "error reading bundled font");
-      RefPtr<FTUserFontData> ufd = new FTUserFontData(fontDataBuf, bufSize);
-      face = ufd->CloneFace(mFTFontIndex);
+      // fontData takes ownership of fontDataBuf
+      auto fontData = MakeRefPtr<FontData>(std::move(fontDataBuf), bufSize);
+      auto ufd = MakeRefPtr<FTUserFontData>(fontData);
+      face = ufd->CloneFace();
       if (!face) {
         NS_WARNING("failed to create freetype face");
         return nullptr;
       }
     }
   } else {
-    RefPtr<FTUserFontData> fd = new FTUserFontData(mFilename.get());
-    face = fd->CloneFace(mFTFontIndex);
+    RefPtr<FTUserFontData> fd =
+        new FTUserFontData(mFilename.get(), mFTFontIndex);
+    face = fd->CloneFace();
     if (!face) {
       NS_WARNING("failed to create freetype face");
       return nullptr;
@@ -148,9 +150,9 @@ already_AddRefed<SharedFTFace> FT2FontEntry::GetFTFace(bool aCommit) {
   return face.forget();
 }
 
-FTUserFontData* FT2FontEntry::GetUserFontData() {
-  if (SharedFTFace* face = mFTFace) {
-    return static_cast<FTUserFontData*>(face->GetData());
+FontData* FT2FontEntry::GetUserFontData() {
+  if (mUserFontData) {
+    return mUserFontData->mFontData;
   }
   return nullptr;
 }
@@ -171,7 +173,9 @@ FT2FontEntry::~FT2FontEntry() {
   auto* face = mHBFace.exchange(nullptr);
   hb_face_destroy(face);
   if (mMMVar) {
+    // Scaled fonts may still be using the shared face.
     SharedFTFace* face = mFTFace;
+    AutoLockSharedFTFace lock(face);
     FT_Done_MM_Var(face->GetFace()->glyph->library, mMMVar);
   }
   if (mFTFace) {
@@ -213,7 +217,7 @@ gfxFont* FT2FontEntry::CreateFontInstance(const gfxFontStyle* aStyle) {
         varFace =
             Factory::NewSharedFTFace(nullptr, mFilename.get(), mFTFontIndex);
       } else {
-        varFace = face->GetData()->CloneFace(mFTFontIndex);
+        varFace = face->GetData()->CloneFace();
       }
       if (varFace) {
         gfxFT2FontBase::SetupVarCoords(GetMMVar(), settings,
@@ -253,11 +257,11 @@ gfxFont* FT2FontEntry::CreateFontInstance(const gfxFontStyle* aStyle) {
 /* static */
 already_AddRefed<FT2FontEntry> FT2FontEntry::CreateFontEntry(
     const nsACString& aFontName, WeightRange aWeight, StretchRange aStretch,
-    SlantStyleRange aStyle, const uint8_t* aFontData, uint32_t aLength) {
+    SlantStyleRange aStyle, FontData* aFontData) {
   // Ownership of aFontData is passed in here; the fontEntry must
   // retain it as long as the FT_Face needs it, and ensure it is
   // eventually deleted.
-  RefPtr<FTUserFontData> ufd = MakeRefPtr<FTUserFontData>(aFontData, aLength);
+  RefPtr<FTUserFontData> ufd = MakeRefPtr<FTUserFontData>(aFontData);
   RefPtr<SharedFTFace> face = ufd->CloneFace();
   if (!face) {
     return nullptr;
@@ -579,13 +583,10 @@ nsresult FT2FontEntry::CopyFontTable(uint32_t aTableTag,
 }
 
 hb_blob_t* FT2FontEntry::GetFontTable(uint32_t aTableTag) {
-  if (FTUserFontData* userFontData = GetUserFontData()) {
-    // If there's a cairo font face, we may be able to return a blob
+  if (auto* data = GetUserFontData()) {
+    // If it's a webfont, we may be able to return a blob
     // that just wraps a range of the attached user font data
-    if (userFontData->FontData()) {
-      return gfxFontUtils::GetTableFromFontData(userFontData->FontData(),
-                                                aTableTag);
-    }
+    return gfxFontUtils::GetTableFromFontData(data->Data(), aTableTag);
   }
 
   // Try to read table directly via harfbuzz API, unless CreateHBFace will be
@@ -662,6 +663,7 @@ FT_MM_Var* FT2FontEntry::GetMMVar() {
   if (!face) {
     return nullptr;
   }
+  AutoLockSharedFTFace faceLock(face);
   if (FT_Err_Ok != FT_Get_MM_Var(face->GetFace(), &mMMVar)) {
     mMMVar = nullptr;
   }
@@ -1937,13 +1939,11 @@ FontFamily gfxFT2FontList::GetDefaultFontForPlatform(
 already_AddRefed<gfxFontEntry> gfxFT2FontList::MakePlatformFont(
     const nsACString& aFontName, WeightRange aWeightForEntry,
     StretchRange aStretchForEntry, SlantStyleRange aStyleForEntry,
-    const uint8_t* aFontData, uint32_t aLength) {
-  // The FT2 font needs the font data to persist, so we do NOT free it here
-  // but instead pass ownership to the font entry.
-  // Deallocation will happen later, when the font face is destroyed.
-  return FT2FontEntry::CreateFontEntry(aFontName, aWeightForEntry,
-                                       aStretchForEntry, aStyleForEntry,
-                                       aFontData, aLength);
+    FontData* aFontData) {
+  // The FT2 font needs the font data to persist, so the font entry will
+  // hold a strong ref to aFontData for as long as it exists.
+  return FT2FontEntry::CreateFontEntry(
+      aFontName, aWeightForEntry, aStretchForEntry, aStyleForEntry, aFontData);
 }
 
 already_AddRefed<gfxFontFamily> gfxFT2FontList::CreateFontFamily(

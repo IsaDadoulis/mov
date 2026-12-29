@@ -38,16 +38,21 @@ use servo_arc::Arc;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
-/// Whether we're resolving a style with the purposes of reparenting for ::first-line.
+/// Whether we're resolving a style with the purposes of re-parenting for ::first-line or
+/// @position-try.
 #[derive(Copy, Clone)]
 #[allow(missing_docs)]
-pub enum FirstLineReparenting<'a> {
+pub enum CascadeReparenting<'a> {
     No,
-    Yes {
+    FirstLine {
         /// The style we're re-parenting for ::first-line. ::first-line only affects inherited
         /// properties so we use this to avoid some work and also ensure correctness by copying the
         /// reset structs from this style.
-        style_to_reparent: &'a ComputedValues,
+        base_style: &'a ComputedValues,
+    },
+    PositionTry {
+        /// The base style for our @position-try declarations.
+        base_style: &'a ComputedValues,
     },
 }
 
@@ -72,7 +77,7 @@ pub fn cascade<E>(
     guards: &StylesheetGuards,
     parent_style: Option<&ComputedValues>,
     layout_parent_style: Option<&ComputedValues>,
-    first_line_reparenting: FirstLineReparenting,
+    cascade_reparenting: CascadeReparenting,
     try_tactic: &PositionTryFallbacksTryTactic,
     visited_rules: Option<&StrongRuleNode>,
     cascade_input_flags: ComputedValueFlags,
@@ -92,7 +97,7 @@ where
         guards,
         parent_style,
         layout_parent_style,
-        first_line_reparenting,
+        cascade_reparenting,
         try_tactic,
         CascadeMode::Unvisited { visited_rules },
         cascade_input_flags,
@@ -113,6 +118,7 @@ struct DeclarationIterator<'a> {
     // Per rule state.
     declarations: DeclarationImportanceIterator<'a>,
     priority: CascadePriority,
+    apply_restriction: bool,
 }
 
 impl<'a> DeclarationIterator<'a> {
@@ -133,6 +139,7 @@ impl<'a> DeclarationIterator<'a> {
             ),
             declarations: DeclarationImportanceIterator::default(),
             restriction,
+            apply_restriction: false,
         };
         iter.update_for_node(rule_node);
         iter
@@ -140,6 +147,10 @@ impl<'a> DeclarationIterator<'a> {
 
     fn update_for_node(&mut self, node: &'a StrongRuleNode) {
         self.priority = node.cascade_priority();
+        // Only privileged code sets the style attribute of pseudo-elements.
+        self.apply_restriction = !self.restriction.is_empty()
+            && self.priority.cascade_level().origin() != CascadeOrigin::UA
+            && !self.priority.layer_order().is_style_attribute_layer();
         let guard = self.priority.cascade_level().origin().guard(&self.guards);
         self.declarations = match node.style_source() {
             Some(source) => source.read(guard).declaration_importance_iter(),
@@ -159,15 +170,13 @@ impl<'a> Iterator for DeclarationIterator<'a> {
                     continue;
                 }
 
-                if !self.restriction.is_empty() {
+                if self.apply_restriction {
                     // decl.id() is either a longhand or a custom
                     // property.  Custom properties are always allowed, but
                     // longhands are only allowed if they have our
                     // restriction flag set.
                     if let PropertyDeclarationId::Longhand(id) = decl.id() {
-                        if !id.flags().contains(self.restriction)
-                            && self.priority.cascade_level().origin() != CascadeOrigin::UA
-                        {
+                        if !id.flags().contains(self.restriction) {
                             continue;
                         }
                     }
@@ -190,7 +199,7 @@ fn cascade_rules<E>(
     guards: &StylesheetGuards,
     parent_style: Option<&ComputedValues>,
     layout_parent_style: Option<&ComputedValues>,
-    first_line_reparenting: FirstLineReparenting,
+    cascade_reparenting: CascadeReparenting,
     try_tactic: &PositionTryFallbacksTryTactic,
     cascade_mode: CascadeMode,
     cascade_input_flags: ComputedValueFlags,
@@ -211,7 +220,7 @@ where
         DeclarationIterator::new(rule_node, guards, pseudo),
         parent_style,
         layout_parent_style,
-        first_line_reparenting,
+        cascade_reparenting,
         try_tactic,
         cascade_mode,
         cascade_input_flags,
@@ -271,7 +280,7 @@ pub fn apply_declarations<'decls, E, I>(
     iter: I,
     parent_style: Option<&ComputedValues>,
     layout_parent_style: Option<&ComputedValues>,
-    first_line_reparenting: FirstLineReparenting<'_>,
+    cascade_reparenting: CascadeReparenting<'_>,
     try_tactic: &PositionTryFallbacksTryTactic,
     cascade_mode: CascadeMode,
     cascade_input_flags: ComputedValueFlags,
@@ -320,9 +329,9 @@ where
 
     context.style().add_flags(cascade_input_flags);
 
-    let using_cached_reset_properties;
+    let using_cached_properties;
     let ignore_colors = context.builder.device.forced_colors().is_active();
-    let mut cascade = Cascade::new(first_line_reparenting, try_tactic, ignore_colors);
+    let mut cascade = Cascade::new(cascade_reparenting, try_tactic, ignore_colors);
     let mut declarations = Default::default();
     let mut shorthand_cache = ShorthandsWithPropertyReferencesCache::default();
     let mut attribute_tracker = AttributeTracker::new(element_context);
@@ -336,7 +345,7 @@ where
             // We never insert visited styles into the cache so we don't need to try looking it up.
             // It also wouldn't be super-profitable, only a handful :visited properties are
             // non-inherited.
-            using_cached_reset_properties = false;
+            using_cached_properties = false;
             // TODO(bug 1859385): If we match the same rules when visited and unvisited, we could
             // try to avoid gathering the declarations. That'd be:
             //      unvisited_context.builder.rules.as_ref() == Some(rules)
@@ -393,13 +402,21 @@ where
                 );
             }
 
-            using_cached_reset_properties =
-                cascade.try_to_use_cached_reset_properties(&mut context, rule_cache, guards);
+            using_cached_properties =
+                cascade.try_to_use_cached_properties(&mut context, rule_cache, guards);
 
-            if using_cached_reset_properties {
-                LonghandIdSet::late_group_only_inherited()
-            } else {
+            if !using_cached_properties {
                 LonghandIdSet::late_group()
+            } else {
+                match cascade.cascade_reparenting {
+                    CascadeReparenting::No => LonghandIdSet::late_group_only_inherited(),
+                    CascadeReparenting::PositionTry { .. } => {
+                        LonghandIdSet::late_group_position_try()
+                    },
+                    CascadeReparenting::FirstLine { .. } => {
+                        LonghandIdSet::late_group_first_line_only_inherited()
+                    },
+                }
             }
         },
     };
@@ -427,7 +444,7 @@ where
         );
     }
 
-    if context.builder.modified_reset() || using_cached_reset_properties {
+    if context.builder.modified_reset() || using_cached_properties {
         // If we adjusted any reset structs, we can't cache this ComputedValues.
         //
         // Also, if we re-used existing reset structs, don't bother caching it back again. (Aside
@@ -692,7 +709,7 @@ impl<'a> Declarations<'a> {
 }
 
 struct Cascade<'b> {
-    first_line_reparenting: FirstLineReparenting<'b>,
+    cascade_reparenting: CascadeReparenting<'b>,
     try_tactic: &'b PositionTryFallbacksTryTactic,
     ignore_colors: bool,
     seen: LonghandIdSet,
@@ -704,12 +721,12 @@ struct Cascade<'b> {
 
 impl<'b> Cascade<'b> {
     fn new(
-        first_line_reparenting: FirstLineReparenting<'b>,
+        cascade_reparenting: CascadeReparenting<'b>,
         try_tactic: &'b PositionTryFallbacksTryTactic,
         ignore_colors: bool,
     ) -> Self {
         Self {
-            first_line_reparenting,
+            cascade_reparenting,
             try_tactic,
             ignore_colors,
             seen: LonghandIdSet::default(),
@@ -1119,7 +1136,7 @@ impl<'b> Cascade<'b> {
             guards,
             visited_parent!(parent_style),
             visited_parent!(layout_parent_style),
-            self.first_line_reparenting,
+            self.cascade_reparenting,
             self.try_tactic,
             CascadeMode::Visited {
                 unvisited_context: &*context,
@@ -1178,36 +1195,38 @@ impl<'b> Cascade<'b> {
         }
     }
 
-    fn try_to_use_cached_reset_properties(
+    fn try_to_use_cached_properties(
         &self,
         context: &mut computed::Context<'b>,
         cache: Option<&'b RuleCache>,
         guards: &StylesheetGuards,
     ) -> bool {
-        let style = match self.first_line_reparenting {
-            FirstLineReparenting::Yes { style_to_reparent } => style_to_reparent,
-            FirstLineReparenting::No => {
-                let Some(cache) = cache else { return false };
-                let Some(style) = cache.find(guards, &context) else {
+        let style = match self.cascade_reparenting {
+            CascadeReparenting::No => {
+                let Some(style) = cache.and_then(|c| c.find(guards, &context)) else {
                     return false;
                 };
                 style
             },
+            CascadeReparenting::PositionTry { base_style }
+            | CascadeReparenting::FirstLine { base_style } => base_style,
         };
 
-        context.builder.copy_reset_from(style);
+        context.builder.copy_reset_longhands_from(style);
 
-        // We're using the same reset style as another element, and we'll skip
-        // applying the relevant properties. So we need to do the relevant
-        // bookkeeping here to keep these bits correct.
+        if let CascadeReparenting::PositionTry { .. } = self.cascade_reparenting {
+            context.builder.copy_inherited_longhands_from(style);
+            context.builder.reset_position_try_properties();
+        }
+
+        // We're using the styles from another element or a base style, and we'll skip applying the
+        // relevant properties. So we need to do the relevant bookkeeping here to keep these bits
+        // correct.
         //
-        // Note that the border/background properties are non-inherited, so we
-        // don't need to do anything else other than just copying the bits over.
-        //
-        // When using this optimization, we also need to copy whether the old
-        // style specified viewport units / used font-relative lengths, this one
-        // would as well.  It matches the same rules, so it is the right thing
-        // to do anyways, even if it's only used on inherited properties.
+        // When using this optimization, we also need to copy whether the old style specified
+        // viewport units / used font-relative lengths, this one would as well. It matches the same
+        // rules, so it is the right thing to do anyways, even if it's only used on inherited
+        // properties.
         let bits_to_copy = ComputedValueFlags::HAS_AUTHOR_SPECIFIED_BORDER_BACKGROUND
             | ComputedValueFlags::HAS_AUTHOR_SPECIFIED_GRID_AUTO_FLOW
             | ComputedValueFlags::DEPENDS_ON_SELF_FONT_METRICS

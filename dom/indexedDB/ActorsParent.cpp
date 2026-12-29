@@ -1167,6 +1167,9 @@ class DatabaseConnection final : public CachingDatabaseConnection {
   IDBTransaction::Durability mLastDurability;
   bool mInReadTransaction;
   bool mInWriteTransaction;
+  // An implicit SQLite rollback of the whole transaction, or a failed savepoint
+  // rollback, makes the current logical write transaction impossible to commit.
+  bool mWriteTransactionAborted;
 
 #ifdef DEBUG
   uint32_t mDEBUGSavepointCount;
@@ -1180,6 +1183,11 @@ class DatabaseConnection final : public CachingDatabaseConnection {
 
     return mUpdateRefcountFunction;
   }
+
+  // Fails if the logical write transaction can no longer be committed, either
+  // because it was flagged as aborted or because SQLite is no longer inside a
+  // transaction.
+  nsresult EnsureInWriteTransaction();
 
   nsresult BeginWriteTransaction(const IDBTransaction::Durability aDurability);
 
@@ -1949,6 +1957,7 @@ class TransactionDatabaseOperationBase : public DatabaseOperationBase {
   InternalState mInternalState = InternalState::Initial;
   bool mWaitingForContinue = false;
   const bool mTransactionIsAborted;
+  bool mTransactionNeedsAbort = false;
   bool mNotedActiveRequest = false;
 
  protected:
@@ -3380,7 +3389,7 @@ class DeleteDatabaseOp final : public FactoryRequestOp {
  private:
   ~DeleteDatabaseOp() override = default;
 
-  void LoadPreviousVersion(nsIFile& aDatabaseFile);
+  nsresult LoadPreviousVersion(nsIFile& aDatabaseFile);
 
   nsresult DatabaseOpen() override;
 
@@ -6909,7 +6918,8 @@ DatabaseConnection::DatabaseConnection(
       mFileManager(std::move(aFileManager)),
       mLastDurability(IDBTransaction::Durability::Default),
       mInReadTransaction(false),
-      mInWriteTransaction(false)
+      mInWriteTransaction(false),
+      mWriteTransactionAborted(false)
 #ifdef DEBUG
       ,
       mDEBUGSavepointCount(0)
@@ -7024,6 +7034,28 @@ nsresult DatabaseConnection::BeginWriteTransaction(
       })));
 
   mInWriteTransaction = true;
+  mWriteTransactionAborted = false;
+
+  return NS_OK;
+}
+
+nsresult DatabaseConnection::EnsureInWriteTransaction() {
+  AssertIsOnConnectionThread();
+  MOZ_ASSERT(HasStorageConnection());
+
+  QM_TRY(OkIf(mInWriteTransaction && !mWriteTransactionAborted),
+         NS_ERROR_DOM_INDEXEDDB_ABORT_ERR);
+
+  // Also check the current state of the transaction, in case it was rolled back
+  // without us noticing it (and thus without mWriteTransactionAborted being set
+  // to true).
+  QM_TRY_INSPECT(const bool inProgress,
+                 MOZ_TO_RESULT_INVOKE_MEMBER(MutableStorageConnection(),
+                                             GetTransactionInProgress),
+                 QM_PROPAGATE,
+                 [this](const auto) { mWriteTransactionAborted = true; });
+  QM_TRY(OkIf(inProgress), NS_ERROR_DOM_INDEXEDDB_ABORT_ERR,
+         [this](const auto) { mWriteTransactionAborted = true; });
 
   return NS_OK;
 }
@@ -7082,6 +7114,8 @@ void DatabaseConnection::FinishWriteTransaction() {
     mUpdateRefcountFunction->Reset();
   }
 
+  mWriteTransactionAborted = false;
+
   QM_WARNONLY_TRY(MOZ_TO_RESULT(ExecuteCachedStatement("BEGIN;"_ns))
                       .andThen([&](const auto) -> Result<Ok, nsresult> {
                         mInReadTransaction = true;
@@ -7093,10 +7127,10 @@ nsresult DatabaseConnection::StartSavepoint() {
   AssertIsOnConnectionThread();
   MOZ_ASSERT(HasStorageConnection());
   MOZ_ASSERT(mUpdateRefcountFunction);
-  MOZ_ASSERT(mInWriteTransaction);
 
   AUTO_PROFILER_LABEL("DatabaseConnection::StartSavepoint", DOM);
 
+  QM_TRY(MOZ_TO_RESULT(EnsureInWriteTransaction()));
   QM_TRY(MOZ_TO_RESULT(ExecuteCachedStatement(SAVEPOINT_CLAUSE)));
 
   mUpdateRefcountFunction->StartSavepoint();
@@ -7144,12 +7178,12 @@ nsresult DatabaseConnection::RollbackSavepoint() {
 
   mUpdateRefcountFunction->RollbackSavepoint();
 
-  QM_TRY_INSPECT(const auto& stmt,
-                 BorrowCachedStatement("ROLLBACK TO "_ns SAVEPOINT_CLAUSE));
-
-  // This may fail if SQLite already rolled back the savepoint so ignore any
-  // errors.
-  (void)stmt->Execute();
+  // If SQLite already rolled back the whole transaction, or cannot roll back
+  // this savepoint, the accumulated file-reference deltas can no longer be
+  // committed. Leave them for the normal transaction-abort cleanup.
+  QM_TRY(
+      MOZ_TO_RESULT(ExecuteCachedStatement("ROLLBACK TO "_ns SAVEPOINT_CLAUSE)),
+      QM_PROPAGATE, [this](const auto) { mWriteTransactionAborted = true; });
 
   return NS_OK;
 }
@@ -12362,7 +12396,7 @@ QuotaClient::~QuotaClient() {
 
 nsresult QuotaClient::AsyncDeleteFile(DatabaseFileManager* aFileManager,
                                       int64_t aFileId) {
-  AssertIsOnBackgroundThread();
+  MOZ_RELEASE_ASSERT(IsOnBackgroundThread());
 
   if (IsShuttingDownOnBackgroundThread()) {
     // Whoops! We want to delete an IndexedDB disk-backed File but it's too late
@@ -15148,7 +15182,8 @@ nsresult FactoryOp::Open() {
                                Client::IDB, databaseId);
 
     databaseId.Append('*');
-    databaseId.Append(NS_ConvertUTF16toUTF8(mDatabaseName.ref()));
+    databaseId.Append(NS_ConvertUTF16toUTF8(GetDatabaseFilenameBase(
+        mDatabaseName.ref(), mOriginMetadata.mIsPrivate)));
 
     mDatabaseId = Some(std::move(databaseId));
 
@@ -16713,7 +16748,7 @@ void OpenDatabaseOp::VersionChangeOp::Cleanup() {
   TransactionDatabaseOperationBase::Cleanup();
 }
 
-void DeleteDatabaseOp::LoadPreviousVersion(nsIFile& aDatabaseFile) {
+nsresult DeleteDatabaseOp::LoadPreviousVersion(nsIFile& aDatabaseFile) {
   AssertIsOnIOThread();
   MOZ_ASSERT(mState == State::DatabaseWorkOpen);
   MOZ_ASSERT(!mPreviousVersion);
@@ -16725,7 +16760,7 @@ void DeleteDatabaseOp::LoadPreviousVersion(nsIFile& aDatabaseFile) {
   nsCOMPtr<mozIStorageService> ss =
       do_GetService(MOZ_STORAGE_SERVICE_CONTRACTID, &rv);
   if (NS_WARN_IF(NS_FAILED(rv))) {
-    return;
+    return NS_OK;
   }
 
   IndexedDatabaseManager* const idm = IndexedDatabaseManager::Get();
@@ -16754,46 +16789,40 @@ void DeleteDatabaseOp::LoadPreviousVersion(nsIFile& aDatabaseFile) {
   // Pass -1 as the directoryLockId to disable quota checking, since we might
   // temporarily exceed quota before deleting the database.
   QM_TRY_INSPECT(const auto& dbFileUrl,
-                 GetDatabaseFileURL(aDatabaseFile, -1, maybeKey), QM_VOID);
+                 GetDatabaseFileURL(aDatabaseFile, -1, maybeKey), NS_OK);
 
   QM_TRY_UNWRAP(const NotNull<nsCOMPtr<mozIStorageConnection>> connection,
-                OpenDatabaseAndHandleBusy(*ss, *dbFileUrl), QM_VOID);
+                OpenDatabaseAndHandleBusy(*ss, *dbFileUrl), NS_OK);
 
-#ifdef DEBUG
-  {
-    QM_TRY_INSPECT(const auto& stmt,
-                   CreateAndExecuteSingleStepStatement<
-                       SingleStepResult::ReturnNullIfNoResult>(
-                       *connection, "SELECT name FROM database"_ns),
-                   QM_VOID);
-
-    QM_TRY(OkIf(stmt), QM_VOID);
-
-    nsString databaseName;
-    rv = stmt->GetString(0, databaseName);
-    if (NS_WARN_IF(NS_FAILED(rv))) {
-      return;
-    }
-
-    MOZ_ASSERT(mCommonParams.metadata().name() == databaseName);
-  }
-#endif
+  // Unreadable metadata must not prevent removal of a damaged database.
+  QM_TRY_INSPECT(const auto& nameStmt,
+                 CreateAndExecuteSingleStepStatement<
+                     SingleStepResult::ReturnNullIfNoResult>(
+                     *connection, "SELECT name FROM database"_ns),
+                 NS_OK);
+  QM_TRY(OkIf(nameStmt), NS_OK);
+  QM_TRY_INSPECT(
+      const auto& storedName,
+      MOZ_TO_RESULT_INVOKE_MEMBER_TYPED(nsString, nameStmt, GetString, 0),
+      NS_OK);
+  QM_TRY(OkIf(databaseName == storedName), NS_ERROR_FILE_CORRUPTED);
 
   QM_TRY_INSPECT(const auto& stmt,
                  CreateAndExecuteSingleStepStatement<
                      SingleStepResult::ReturnNullIfNoResult>(
                      *connection, "SELECT version FROM database"_ns),
-                 QM_VOID);
+                 NS_OK);
 
-  QM_TRY(OkIf(stmt), QM_VOID);
+  QM_TRY(OkIf(stmt), NS_OK);
 
   int64_t version;
   rv = stmt->GetInt64(0, &version);
   if (NS_WARN_IF(NS_FAILED(rv))) {
-    return;
+    return NS_OK;
   }
 
   mPreviousVersion = uint64_t(version);
+  return NS_OK;
 }
 
 nsresult DeleteDatabaseOp::DatabaseOpen() {
@@ -16859,7 +16888,7 @@ nsresult DeleteDatabaseOp::DoDatabaseWork() {
   if (exists) {
     // Parts of this function may fail but that shouldn't prevent us from
     // deleting the file eventually.
-    LoadPreviousVersion(*dbFile);
+    QM_TRY(MOZ_TO_RESULT(LoadPreviousVersion(*dbFile)));
 
     mState = State::BeginVersionChange;
   } else {
@@ -17469,6 +17498,11 @@ void TransactionDatabaseOperationBase::RunOnConnectionThread() {
 
         if (NS_FAILED(rv)) {
           SetFailureCode(rv);
+
+          if ((*mTransaction)->GetMode() != IDBTransaction::Mode::ReadOnly &&
+              NS_FAILED(connection->EnsureInWriteTransaction())) {
+            mTransactionNeedsAbort = true;
+          }
         }
       }
     }
@@ -17589,7 +17623,7 @@ void TransactionDatabaseOperationBase::SendPreprocessInfoOrResults(
     SetFailureCodeIfUnset(rv);
 
     // This should definitely release the IPDL reference.
-    if (!SendFailureResult(rv)) {
+    if (!SendFailureResult(rv) || mTransactionNeedsAbort) {
       // Abort the transaction.
       (*mTransaction)->Abort(rv, /* aForce */ false);
     }
@@ -17795,6 +17829,16 @@ TransactionBase::CommitOp::Run() {
       // May be null if the VersionChangeOp was canceled.
       DatabaseConnection::UpdateRefcountFunction* fileRefcountFunction =
           connection->GetUpdateRefcountFunction();
+
+      // Before writing any commit-time data (refcounts, autoincrement counts),
+      // verify SQLite is still in a transaction. If it implicitly rolled back,
+      // these writes would otherwise persist in autocommit mode: this would
+      // create an inconsistency between what we have in database and what we
+      // have in memory/on disk. In this case, we should abort the whole
+      // IDB transaction.
+      if (NS_SUCCEEDED(mResultCode)) {
+        mResultCode = connection->EnsureInWriteTransaction();
+      }
 
       if (NS_SUCCEEDED(mResultCode)) {
         if (fileRefcountFunction) {

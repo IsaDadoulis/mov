@@ -1338,9 +1338,11 @@ static nsresult CheckAllowLoadByTriggeringRemoteType(nsIChannel* aChannel) {
 
   // Before getting to document-load content policy checks, validate the
   // principal to inherit against the triggering remote type.
-  if (!ValidatePrincipalCouldPotentiallyBeLoadedBy(
+  if (!loadInfo->IsPrincipalToInheritTrusted() &&
+      !ValidatePrincipalCouldPotentiallyBeLoadedBy(
           loadInfo->PrincipalToInherit(), triggeringRemoteType,
-          {ValidatePrincipalOptions::AllowNullPtr})) {
+          {ValidatePrincipalOptions::AllowNullPtr,
+           ValidatePrincipalOptions::AllowNotLoadedOrigin})) {
     if (MOZ_LOG_TEST(sUELLog, LogLevel::Warning)) {
       nsAutoCString origin;
       loadInfo->PrincipalToInherit()->GetOrigin(origin);
@@ -1389,7 +1391,7 @@ static nsresult CheckAllowLoadByTriggeringRemoteType(nsIChannel* aChannel) {
     NS_ENSURE_SUCCESS(rv, rv);
 
     if (!(aboutModuleFlags & nsIAboutModule::MAKE_LINKABLE) &&
-        !(aboutModuleFlags & nsIAboutModule::URI_CAN_LOAD_IN_CHILD) &&
+        !(aboutModuleFlags & nsIAboutModule::URI_IS_ERROR_PAGE) &&
         !(aboutModuleFlags & nsIAboutModule::URI_MUST_LOAD_IN_CHILD)) {
       NS_WARNING(nsPrintfCString("Blocking load of about URI (%s) which cannot "
                                  "be linked to in web content process",

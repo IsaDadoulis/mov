@@ -27,6 +27,7 @@
 #include "mozilla/dom/ContentParent.h"
 #include "mozilla/dom/CSPMessageUtils.h"
 #include "mozilla/dom/PolicyContainerMessageUtils.h"
+#include "mozilla/dom/Document.h"
 #include "mozilla/dom/DocumentBinding.h"
 #include "mozilla/dom/DOMTypes.h"
 #include "mozilla/dom/NavigationAPIIPCUtils.h"
@@ -212,6 +213,22 @@ void SessionHistoryInfo::SetPostData(nsIInputStream* aPostData) {
 
 uint64_t SessionHistoryInfo::SharedId() const {
   return mSharedState.Get()->mId;
+}
+
+Maybe<NewSessionHistorySharedState> SessionHistoryInfo::NewSharedStateRequest()
+    const {
+  MOZ_ASSERT(XRE_IsContentProcess());
+  SHEntrySharedState* state = mSharedState.Get();
+  if (!nsContentUtils::IsProcessSpecificIdFrom(state->mId, XRE_GetChildID())) {
+    return Nothing();
+  }
+  return Some(NewSessionHistorySharedState{state->mId, state->mPolicyContainer,
+                                           state->mContentType});
+}
+
+void SessionHistoryInfo::SetSharedState(SHEntrySharedParentState* aState) {
+  MOZ_ASSERT(XRE_IsParentProcess());
+  mSharedState.Set(aState);
 }
 
 nsILayoutHistoryState* SessionHistoryInfo::GetLayoutHistoryState() {
@@ -424,7 +441,6 @@ LoadingSessionHistoryInfo::LoadingSessionHistoryInfo(
 LoadingSessionHistoryInfo::LoadingSessionHistoryInfo(
     SessionHistoryEntry* aEntry, const LoadingSessionHistoryInfo* aInfo)
     : mInfo(aEntry->Info()),
-      mPreviousEntry(aInfo->mPreviousEntry),
       mTriggeringNavigationType(aInfo->mTriggeringNavigationType),
       mLoadId(aInfo->mLoadId),
       mLoadIsFromSessionHistory(aInfo->mLoadIsFromSessionHistory),
@@ -1540,18 +1556,22 @@ already_AddRefed<nsSHistory> SessionHistoryEntry::GetSessionHistory() {
 /* static */
 Maybe<PreviousSessionHistoryInfo>
 PreviousSessionHistoryInfo::CreateValidatedPreviousEntry(
-    const SessionHistoryInfo& aCurrentEntry,
-    const Maybe<SessionHistoryInfo>& aPreviousEntryForActivation,
-    Maybe<NavigationType> aNavigationType) {
+    SessionHistoryEntry* aCurrentEntry,
+    SessionHistoryEntry* aPreviousEntryForActivation,
+    Maybe<NavigationType> aNavigationType,
+    nsIPrincipal* aPreviousDocumentPrincipal) {
   // https://html.spec.whatwg.org/#update-document-for-history-step-application
   // Step 7 If all the following are true:
   // * previousEntryForActivation is given;
   // * navigationType is non-null; and
   // * navigationType is "reload" or previousEntryForActivation's document is
   //   not document,
-  if (!aPreviousEntryForActivation || !aNavigationType ||
-      (*aNavigationType != NavigationType::Reload &&
-       aCurrentEntry.SharesDocumentWith(*aPreviousEntryForActivation))) {
+  if (!aPreviousEntryForActivation || !aNavigationType) {
+    return Nothing();
+  }
+  bool isReload = *aNavigationType == NavigationType::Reload;
+  if (!isReload && aCurrentEntry->Info().SharesDocumentWith(
+                       aPreviousEntryForActivation->Info())) {
     return Nothing();
   }
 
@@ -1563,15 +1583,36 @@ PreviousSessionHistoryInfo::CreateValidatedPreviousEntry(
   // then set activation's old entry to a new NavigationHistoryEntry in
   // navigation's relevant realm, whose session history entry is
   // previousEntryForActivation.
-  nsCOMPtr previousURI =
-      aPreviousEntryForActivation->GetURIOrInheritedForAboutBlank();
-  nsCOMPtr currentURI = aCurrentEntry.GetURIOrInheritedForAboutBlank();
-  if (NS_FAILED(nsContentUtils::GetSecurityManager()->CheckSameOriginURI(
-          currentURI, previousURI, false, false))) {
-    return Some(PreviousSessionHistoryInfo{});
+  // Content also needs this entry for step 7.3; on reload, it is the current
+  // entry. The replace-only conditions in step 7.4 are checked in content.
+  nsCOMPtr currentURI = aCurrentEntry->GetURIOrInheritedForAboutBlank();
+  if (isReload || (aPreviousDocumentPrincipal &&
+                   aPreviousDocumentPrincipal->IsSameOrigin(currentURI))) {
+    return Some(
+        PreviousSessionHistoryInfo(aPreviousEntryForActivation->Info()));
   }
 
-  return Some(PreviousSessionHistoryInfo(aPreviousEntryForActivation));
+  return Some(PreviousSessionHistoryInfo{});
+}
+
+/* static */
+Maybe<PreviousSessionHistoryInfo>
+PreviousSessionHistoryInfo::CreateValidatedPreviousEntry(
+    const Document& aCurrentDocument, const Document& aPreviousDocument,
+    const SessionHistoryInfo* aPreviousEntryForActivation) {
+  // https://html.spec.whatwg.org/#update-document-for-history-step-application
+  if (&aCurrentDocument == &aPreviousDocument) {
+    return Nothing();
+  }
+
+  // Expose the replaced entry if the documents are same-origin and the
+  // previous document is past initial about:blank.
+  if (aPreviousEntryForActivation && !aPreviousDocument.IsInitialDocument() &&
+      aPreviousDocument.NodePrincipal()->Equals(
+          aCurrentDocument.NodePrincipal())) {
+    return Some(PreviousSessionHistoryInfo(*aPreviousEntryForActivation));
+  }
+  return Some(PreviousSessionHistoryInfo{});
 }
 
 SessionHistoryEntry* SessionHistoryEntry::GetAsSessionHistoryEntry() {
@@ -1691,23 +1732,8 @@ bool ParamTraits<mozilla::dom::SessionHistoryInfo>::Read(
   if (sharedState) {
     aResult->mSharedState.Set(sharedState);
 
-    MOZ_ASSERT(triggeringPrincipal
-                   ? triggeringPrincipal->Equals(
-                         aResult->mSharedState.Get()->mTriggeringPrincipal)
-                   : !aResult->mSharedState.Get()->mTriggeringPrincipal,
-               "We don't expect this to change!");
-    MOZ_ASSERT(principalToInherit
-                   ? principalToInherit->Equals(
-                         aResult->mSharedState.Get()->mPrincipalToInherit)
-                   : !aResult->mSharedState.Get()->mPrincipalToInherit,
-               "We don't expect this to change!");
-    MOZ_ASSERT(
-        partitionedPrincipalToInherit
-            ? partitionedPrincipalToInherit->Equals(
-                  aResult->mSharedState.Get()->mPartitionedPrincipalToInherit)
-            : !aResult->mSharedState.Get()->mPartitionedPrincipalToInherit,
-        "We don't expect this to change!");
-
+    // The principals content sent are ignored. They can differ for state that
+    // content created, as the parent took those from the document instead.
     MOZ_ASSERT(policyContainer
                    ? PolicyContainer::Equals(
                          PolicyContainer::Cast(policyContainer),
@@ -1717,7 +1743,7 @@ bool ParamTraits<mozilla::dom::SessionHistoryInfo>::Read(
                "We don't expect this to change!");
     MOZ_ASSERT(contentType.Equals(aResult->mSharedState.Get()->mContentType),
                "We don't expect this to change!");
-  } else {
+  } else if (!XRE_IsParentProcess()) {
     aResult->mSharedState.ChangeId(sharedId);
     aResult->mSharedState.Get()->mTriggeringPrincipal =
         triggeringPrincipal.forget();
@@ -1727,7 +1753,15 @@ bool ParamTraits<mozilla::dom::SessionHistoryInfo>::Read(
         partitionedPrincipalToInherit.forget();
     aResult->mSharedState.Get()->mPolicyContainer = policyContainer.forget();
     aResult->mSharedState.Get()->mContentType = contentType;
+  } else {
+    // Partitioned principal to inherit kept for CreateSharedState.
+    aResult->mSharedState.Get()->mPartitionedPrincipalToInherit =
+        partitionedPrincipalToInherit.forget();
   }
+  // Otherwise the parent doesn't know sharedId. It never adopts an id from
+  // content: aResult keeps the fresh state it was constructed with, which no
+  // document is bound to. Content asks for new state explicitly, see
+  // CanonicalBrowsingContext::CreateSharedState.
 
   if (!ReadParam(aReader, &aResult->mSharedState.Get()->mLayoutHistoryState) ||
       !ReadParam(aReader, &aResult->mSharedState.Get()->mCacheKey) ||
@@ -1790,6 +1824,9 @@ bool ParamTraits<mozilla::dom::LoadingSessionHistoryInfo>::Read(
 
   return true;
 }
+
+IMPLEMENT_IPC_SERIALIZER_WITH_FIELDS(mozilla::dom::NewSessionHistorySharedState,
+                                     mId, mPolicyContainer, mContentType);
 
 void ParamTraits<nsILayoutHistoryState*>::Write(IPC::MessageWriter* aWriter,
                                                 nsILayoutHistoryState* aParam) {
