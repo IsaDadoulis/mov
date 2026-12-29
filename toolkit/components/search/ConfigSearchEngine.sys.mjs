@@ -772,10 +772,14 @@ export class ConfigSearchEngine extends SearchEngine {
 
       for (const param of urlData.params) {
         // Mov: with no partner code, leave out the parameter that carried it
-        // (rather than sending it empty).
+        // (rather than sending it empty), and the ones that go with the deal:
+        // Google's channel=entpr (every ESR counts as "enterprise") and the
+        // experiment channels.
         if (
           !partnerCode &&
-          (param.value == "{partnerCode}" || param.enterpriseValue == "{partnerCode}")
+          (param.value == "{partnerCode}" ||
+            param.enterpriseValue != undefined ||
+            param.experimentConfig != undefined)
         ) {
           continue;
         }

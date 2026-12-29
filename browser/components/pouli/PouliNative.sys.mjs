@@ -677,6 +677,9 @@ export class PouliNativeManager {
       }
       this.stop();
       await new Promise(resolve => lazy.setTimeout(resolve, 400));
+      // Switched while loading: let the interrupted start end first, or this
+      // one would join it and the new model would never start.
+      await this.#startPromise?.catch(() => {});
     }
 
     // 2. Check if another window/profile is actively running the engine
@@ -714,7 +717,8 @@ export class PouliNativeManager {
     }
 
     if (this.#isStarting) {
-      return this.#startPromise;
+      await this.#startPromise;
+      return this.#currentModelTier === targetModel ? undefined : this.ensureRunning(tier);
     }
 
     this.#isStarting = true;
@@ -791,6 +795,8 @@ export class PouliNativeManager {
         this.#marginMiB = margin;
 
         await this.#pollHealth(HEALTH_POLL_TIMEOUT_MS[targetModel] ?? 180_000);
+        // The idle time counts from here, not from the start of a long load.
+        this.#resetIdleTimer();
         if (!this.#skipWarmUp) {
           this.#warmUp();
         }
@@ -805,8 +811,13 @@ export class PouliNativeManager {
 
   async #pollHealth(timeoutMs) {
     const startTime = Date.now();
+    const started = this.#process;
 
     while (Date.now() - startTime < timeoutMs) {
+      if (this.#process !== started) {
+        // Stopped, or replaced by another model, while it was loading.
+        throw new Error("ENGINE_START_REPLACED");
+      }
       if (this.#process && !this.#process.isRunning) {
         throw new Error("llama-server process terminated prematurely during startup.");
       }
@@ -836,6 +847,11 @@ export class PouliNativeManager {
       lazy.clearTimeout(this.#idleTimer);
     }
     this.#idleTimer = lazy.setTimeout(() => {
+      if (this.#isStarting) {
+        // Still loading from a slow disk: that isn't idle.
+        this.#resetIdleTimer();
+        return;
+      }
       this.stop();
     }, EVICTION_TIMEOUT_MS);
   }

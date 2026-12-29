@@ -427,6 +427,28 @@ export function onlySiteAsked(text, url) {
 }
 
 /**
+ * A spoken sentence without any action word ("open", "go to"…) may still be a
+ * site's name, but the small model also turns misheard words into addresses
+ * (Dec 29: Greek heard as "بيوسيسي" opened biosse.com, a site nobody named).
+ * So without an action word, the site's name has to be in the sentence.
+ */
+export function siteHeard(text, rawUrl) {
+  const url = normalizeUrl(rawUrl);
+  if (!url || looksLikeBrowserAction(text)) {
+    return true;
+  }
+  const { host } = new URL(url);
+  const heard = plainArabic(text).toLowerCase().replace(/[\s.'’-]+/g, "");
+  return (
+    host
+      .split(".")
+      .slice(0, -1)
+      .some(part => part.length >= 3 && part !== "www" && heard.includes(part.replaceAll("-", ""))) ||
+    SITE_SEARCH.some(([re]) => re.test(host) && re.test(text))
+  );
+}
+
+/**
  * Did the user name this site? The small model sometimes adds a site on its
  * own (Dec 20: on YouTube, "search for Canon C piano" came back with
  * site "web" and went to Google). Only a site the user mentioned is used.
@@ -863,6 +885,11 @@ export async function runBrowserCommand(
       try {
         args = JSON.parse(call.function?.arguments || "{}") || {};
       } catch (_) {}
+      if (voice && name === "navigate" && !actions.length && !siteHeard(text, args.url)) {
+        // Not a command after all: the chat answers.
+        console.log("[PouliAgent] Not opening a website that wasn't named.");
+        return { reply: "", actions: [], deferred: [], blocked: false };
+      }
       const skipped = NEEDS_NETWORK.has(name) && isOffline();
       let result;
       if (skipped) {

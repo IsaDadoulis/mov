@@ -3706,7 +3706,7 @@ pref("browser.pouli.extended.consentGiven", true);
 pref("browser.pouli.vision.enabled", true);
 // Wikipedia lookups are off: Pouli is offline unless the user turns this on.
 pref("browser.pouli.lookup.wikipedia", false);
-pref("browser.pouli.voice.language", "auto");
+pref("browser.pouli.voice.language", "en");
 pref("browser.pouli.voice.sounds", true);
 // Hands-free dictation: stop on a pause and send by itself (1.5 s to step in).
 pref("browser.pouli.voice.autoSend", true);
@@ -3789,3 +3789,6 @@ pref("sidebar.verticalTabs.dragToPinPromo.dismissed", true);
 pref("browser.urlbar.trustPanel.breachAlerts.featureGate", false);
 // "Same settings, new look!": there was no old look in Mov.
 pref("browser.settings-redesign.promo.dismissed", true);
+// "Trending on Google" contacted the search engine as soon as the empty address
+// bar was clicked. Off by default; Settings > Search can turn it on.
+pref("browser.urlbar.suggest.trending", false);

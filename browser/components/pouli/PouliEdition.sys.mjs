@@ -49,16 +49,17 @@ const STANDARD = {
       // Newest first; older Qwen-named files keep existing setups working.
       files: ["pouli-mou-4b-v1-q4_k_m.gguf", "qwen3.5-4b-q4_k_m.gguf"],
       vision: ["pouli-mou-4b-v1-mmproj-f16.gguf", "mmproj-qwen3.5-4b-f16.gguf"],
-      loadTimeoutMs: 90_000,
-      loadingText: "Loading the model…",
+      // 3.4 GB. A slow disk needed over 90 s for the first load (Dec 29).
+      loadTimeoutMs: 300_000,
+      loadingText: "Loading the model… The first start can take a few minutes.",
     },
     large: {
       label: "9B",
       files: ["pouli-mou-9b-v1-q4_k_m.gguf", "qwen3.5-9b-q4_k_m.gguf"],
       vision: ["pouli-mou-9b-v1-mmproj-f16.gguf", "mmproj-qwen3.5-9b-f16.gguf"],
       // Loading reads the whole file (5.4 GB), slow after a reboot.
-      loadTimeoutMs: 180_000,
-      loadingText: "🔬 Loading the 9B model (about 20 seconds)…",
+      loadTimeoutMs: 600_000,
+      loadingText: "🔬 Loading the 9B model… The first time can take a few minutes.",
     },
   },
 

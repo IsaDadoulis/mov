@@ -11,7 +11,9 @@
 // 🗣 Talk mode: a spoken conversation. Each answer is written in the chat and
 // spoken by Pouli Talk (English, Turkish, Arabic, Greek), then Pouli listens again. The mic is
 // off while Pouli speaks, so it doesn't hear itself; Esc or 🎤 cuts it short.
-// 🎙 sets the spoken language; "Auto" works it out per recording.
+// 🎙 sets the spoken language, English unless the user picks another. Guessing
+// it ("auto") was too often wrong with an accent (Dec 29: Greek "Ποια είσαι;"
+// heard as Arabic), so it isn't in the menu; the pref can still be set by hand.
 
 import { PouliVoice, startRecording, toWav16k } from "resource:///modules/PouliVoice.sys.mjs";
 
@@ -49,7 +51,7 @@ const SPEECH_OVER_NOISE = 3;
 const WATCH_EVERY_MS = 100;
 // Quieter than this is treated as silence.
 const SILENCE_RMS = 0.004;
-// "auto", or the code of the language the user speaks to Pouli.
+// The code of the language the user speaks to Pouli ("auto": see the top).
 const PREF_LANG = "browser.pouli.voice.language";
 // The language of the last recording, kept between sessions.
 const PREF_LAST = "browser.pouli.voice.lastLanguage";
@@ -108,17 +110,13 @@ const WHISPER_PROMPT = {
   auto: "Mov browser: summarize this page, sayfayı özetle, tab, sekme, تبويب, καρτέλα, Wikipedia, Vikipedi, ويكيبيديا, Βικιπαίδεια, YouTube.",
 };
 
-/** The chosen language: the menu's choice, else the app's language if supported, else Auto (""). */
+/** The chosen language, English if there is none; "" only for the hidden "auto". */
 function forcedLanguage() {
   const v = Services.prefs.getStringPref(PREF_LANG, "");
   if (v === "auto") {
     return "";
   }
-  if (v in VOICE_LANGS) {
-    return v;
-  }
-  const ui = uiLanguage();
-  return ui !== "en" && ui in VOICE_LANGS ? ui : "";
+  return v in VOICE_LANGS ? v : "en";
 }
 
 function lastLanguage() {
@@ -459,14 +457,14 @@ export function attachVoiceUI(api) {
   // 🎙 Spoken language. Choosing it beats guessing, especially with an accent.
   const langSel = doc.createElement("select");
   langSel.id = "voice-lang";
-  langSel.title = "The language you dictate in. Auto guesses each time; choosing yours is more reliable.";
-  for (const [code, label] of [["auto", "Auto"], ...Object.entries(VOICE_LANGS)]) {
+  langSel.title = "The language you speak to Pouli. Pouli only listens in this one.";
+  for (const [code, label] of Object.entries(VOICE_LANGS)) {
     const opt = doc.createElement("option");
     opt.value = code;
     opt.textContent = `🎙 ${label}`;
     langSel.appendChild(opt);
   }
-  langSel.value = forcedLanguage() || "auto";
+  langSel.value = forcedLanguage() || "en";
   langSel.addEventListener("change", () => {
     Services.prefs.setStringPref(PREF_LANG, langSel.value);
     switchTalkLanguage();

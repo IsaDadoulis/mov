@@ -181,7 +181,6 @@ SettingGroupManager.registerGroups({
         l10nId: "pouli-voice-language",
         control: "moz-select",
         options: [
-          { value: "auto", l10nId: "pouli-voice-language-auto" },
           { value: "en", l10nId: "pouli-voice-language-en" },
           { value: "tr", l10nId: "pouli-voice-language-tr" },
           { value: "ar", l10nId: "pouli-voice-language-ar" },

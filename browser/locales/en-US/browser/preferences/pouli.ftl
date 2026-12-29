@@ -50,10 +50,8 @@ pouli-voice-group =
 
 pouli-voice-language =
     .label = Dictation language
-    .description = Choosing your language is more reliable than Auto, especially with an accent.
+    .description = Pouli only listens in this language, so choose the one you speak.
 
-pouli-voice-language-auto =
-    .label = Auto
 pouli-voice-language-en =
     .label = English
 pouli-voice-language-tr =

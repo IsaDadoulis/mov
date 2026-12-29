@@ -1734,7 +1734,7 @@ async function initEngine() {
   refreshMemoryState();
   // One status line while the model loads; removed once it's ready (the green
   // dot says so). Failures still show as a notice below.
-  const startNote = addSystem(`Starting ${PouliEdition.name}… (loading the model on this computer)`);
+  const startNote = addSystem(`Starting ${PouliEdition.name}… (loading the model on this computer; the first start can take a few minutes)`);
 
   try {
     await Pouli.init();
@@ -1748,6 +1748,10 @@ async function initEngine() {
       );
     }
   } catch (e) {
+    if (e?.message === "ENGINE_START_REPLACED") {
+      startNote?.remove(); // another mode was picked while this one loaded
+      return;
+    }
     updateDot("error");
     if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
       const activeName = engineName(e.activeTier);
