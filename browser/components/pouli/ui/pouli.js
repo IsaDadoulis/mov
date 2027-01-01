@@ -59,7 +59,7 @@ const moreBtn      = document.getElementById("btn-more");
 const moreMenu     = document.getElementById("more-menu");
 const emptyState   = document.getElementById("empty-state");
 
-const INPUT_PLACEHOLDER = "Ask Pouli, or tell it what to do…";
+const INPUT_PLACEHOLDER = "Kırmızı Kuş’a sorun…";
 
 const sheetEl      = document.getElementById("memory-sheet");
 const sheetText    = document.getElementById("memory-sheet-text");
@@ -135,9 +135,9 @@ function showNotice(message, isWarning = true) {
     banner.style.border = "1px solid rgba(239, 68, 68, 0.35)";
     banner.style.color = "#fca5a5";
   } else {
-    banner.style.background = "rgba(139, 92, 246, 0.15)";
-    banner.style.border = "1px solid rgba(139, 92, 246, 0.35)";
-    banner.style.color = "#d8b4fe";
+    banner.style.background = "rgba(220, 38, 38, 0.15)";
+    banner.style.border = "1px solid rgba(220, 38, 38, 0.35)";
+    banner.style.color = "#fca5a5";
   }
 
   // textContent, never innerHTML: messages can contain server error text.
@@ -278,13 +278,13 @@ function addMetrics(el, metrics, tier, memoriesUsed = 0, extras = []) {
     parts.push(`${info.icon} ${info.label}`);
   }
   if (metrics?.tokensPerSecond) {
-    parts.push(`${metrics.tokensPerSecond.toFixed(1)} tok/s`);
+    parts.push(`${metrics.tokensPerSecond.toFixed(1)} belirteç/sn`);
   }
   if (metrics?.inferenceTime) {
-    parts.push(`${(metrics.inferenceTime / 1000).toFixed(1)}s`);
+    parts.push(`${(metrics.inferenceTime / 1000).toFixed(1)} sn`);
   }
   if (memoriesUsed > 0) {
-    parts.push(`📌 ${memoriesUsed} ${memoriesUsed === 1 ? "memory" : "memories"}`);
+    parts.push(`📌 ${memoriesUsed} anı`);
   }
   parts.push(...extras);
 
@@ -304,7 +304,7 @@ function setBusy(val) {
 
 function updateDot(status) {
   statusDot.className = status || "";
-  statusDot.title = status || "idle";
+  statusDot.title = { loading: "Yükleniyor", ready: "Hazır", error: "Hata" }[status] || "Beklemede";
 }
 
 function clearSystemNotices() {
@@ -347,9 +347,9 @@ function showToast(message, onUndo = null) {
         hideToast();
         try {
           await onUndo();
-          showToast("Removed from memory");
+          showToast("Bellekten kaldırıldı");
         } catch (err) {
-          showToast(`Couldn't undo: ${err?.message || err}`);
+          showToast(`Geri alınamadı: ${err?.message || err}`);
         }
       }
     : null;
@@ -397,7 +397,7 @@ let sheetReplace = null;
 
 function resetSheetReplace() {
   sheetReplace = null;
-  sheetSave.textContent = "Save to memory";
+  sheetSave.textContent = "Belleğe kaydet";
 }
 
 function updateSheetCount() {
@@ -460,23 +460,23 @@ async function saveMemorySheet() {
       if (res.conflict) {
         // Contradicts an existing memory: offer to replace it.
         sheetReplace = { old: res.conflict, text };
-        sheetSave.textContent = "Replace";
+        sheetSave.textContent = "Değiştir";
       }
       return;
     }
     const onSaved = sheetOnSaved;
     closeMemorySheet();
     if (replacing) {
-      showToast("Memory updated", () => PouliMemory.restore(replacing.old));
+      showToast("Bellek güncellendi", () => PouliMemory.restore(replacing.old));
     } else if (res.duplicate) {
-      showToast("Already in memory");
+      showToast("Zaten bellekte");
     } else {
       const id = res.memory.id;
-      showToast("Saved to memory", () => PouliMemory.remove(id));
+      showToast("Belleğe kaydedildi", () => PouliMemory.remove(id));
     }
     onSaved?.(res.memory.text);
   } catch (err) {
-    sheetError.textContent = `Couldn't save: ${err?.message || err}`;
+    sheetError.textContent = `Kaydedilemedi: ${err?.message || err}`;
     sheetError.hidden = false;
   } finally {
     updateSheetCount();
@@ -506,7 +506,7 @@ function attachPin(messageEl, rawText, { source, usedPage = false }) {
   btn.type = "button";
   btn.className = "pin-btn";
   btn.textContent = "📌";
-  btn.title = source === "user" ? "Remember this about me" : "Save this to memory";
+  btn.title = source === "user" ? "Hakkımda bunu hatırla" : "Bunu belleğe kaydet";
   btn.setAttribute("aria-label", btn.title);
   btn.addEventListener("click", e => {
     e.stopPropagation();
@@ -722,18 +722,18 @@ function reportAnswer(rawText) {
   const version = Services.appinfo.version;
   const answer = String(rawText).trim().slice(0, 1500);
   const body =
-    `What's wrong with this answer?\n\n\n` +
-    `--- Pouli Mou's answer (Mov ${version}) ---\n${answer}`;
+    `Bu yanıtta yanlış olan nedir?\n\n\n` +
+    `--- Kırmızı Kuş’un yanıtı (Kırmızı Browser ${version}) ---\n${answer}`;
   navigator.clipboard?.writeText(body).catch(() => {});
   const url =
-    `mailto:${address}?subject=${encodeURIComponent("Pouli Mou answer report")}` +
+    `mailto:${address}?subject=${encodeURIComponent("Kırmızı Kuş yanıt bildirimi")}` +
     `&body=${encodeURIComponent(body)}`;
   try {
     hostWindow()?.openTrustedLinkIn(url, "current");
   } catch (err) {
     console.error("[Pouli] Couldn't open the mail app:", err);
   }
-  showToast(`Answer copied. Send it to ${address} with what's wrong; nothing is sent automatically.`);
+  showToast(`Yanıt kopyalandı. Sorunu yazıp ${address} adresine gönderebilirsiniz; hiçbir şey kendiliğinden gönderilmez.`);
 }
 
 function attachReport(messageEl, rawText) {
@@ -744,7 +744,7 @@ function attachReport(messageEl, rawText) {
   btn.type = "button";
   btn.className = "pin-btn report-btn";
   btn.textContent = "⚑";
-  btn.title = "Report this answer";
+  btn.title = "Bu yanıtı bildir";
   btn.setAttribute("aria-label", btn.title);
   btn.addEventListener("click", e => {
     e.stopPropagation();
@@ -755,7 +755,7 @@ function attachReport(messageEl, rawText) {
 
 // ── Memory: "remember that …" in chat ────────────────────────────
 const REMEMBER_RE =
-  /^\s*(?:please\s+)?(?:remember(?:\s+that\s+|\s*:\s*)|(?:add|save)\s+(?:this\s+)?to\s+(?:your\s+)?memory\s*(?:that\s+|:\s*)?|remember\s+(?=(?:i|i'm|im|i am|my|me)\b))([\s\S]+)$/i;
+  /^\s*(?:lütfen\s+|please\s+)?(?:(?:şunu\s+|bunu\s+)(?:hatırla|unutma|aklında tut)\s*[:,]?\s+|(?:hatırla|unutma|aklında tut)\s*(?::\s*|,?\s+ki\s+)|belleğe\s+(?:kaydet|ekle)\s*:?\s+|remember(?:\s+that\s+|\s*:\s*)|(?:add|save)\s+(?:this\s+)?to\s+(?:your\s+)?memory\s*(?:that\s+|:\s*)?|remember\s+(?=(?:i|i'm|im|i am|my|me)\b))([\s\S]+)$/i;
 
 function parseRememberCommand(text) {
   const match = text.match(REMEMBER_RE);
@@ -773,19 +773,19 @@ const SLOW_TIERS = new Set(["deep", "extended"]);
 
 function waitingText(tier, prefix = "", question = "") {
   if (!PouliNative.isReadyFor(tier)) {
-    return `${prefix}${modelConfig(tier).loadingText || "Loading the model…"}`;
+    return `${prefix}${modelConfig(tier).loadingText || "Model yükleniyor…"}`;
   }
   if (tier === "extended") {
     return `${prefix}🔬 Writing with the 9B model…`;
   }
   // Small talk skips thinking even on Deep, so don't promise a wait.
   if (!THINKING_TIERS.has(tier) || !needsThinking(question)) {
-    return `${prefix}Writing…`;
+    return `${prefix}Yazıyor…`;
   }
   if (tier === "deep") {
     return `${prefix}🧠 Thinking…`;
   }
-  return `${prefix}Thinking…`;
+  return `${prefix}Düşünüyor…`;
 }
 
 /**
@@ -816,7 +816,7 @@ function createLiveReply(el, tier, initialText) {
     const stop = document.createElement("button");
     stop.type = "button";
     stop.className = "progress-stop";
-    stop.textContent = "Stop";
+    stop.textContent = "Durdur";
     stop.addEventListener("click", () => controller.abort());
     el.append(stop);
   }
@@ -888,9 +888,9 @@ function appendThinking(el, reasoning) {
 function handleEngineError(e) {
   updateDot("error");
   if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
-    showNotice("Cannot run query: another window holds a different model. Close the other window to proceed.");
+    showNotice("Çalıştırılamadı: başka bir pencere farklı bir model kullanıyor. Devam etmek için o pencereyi kapatın.");
   } else {
-    showNotice(`Error: ${e?.message || "Inference failed."}`);
+    showNotice(`Hata: ${e?.message || "yanıt üretilemedi."}`);
   }
 }
 
@@ -904,7 +904,7 @@ function addProgressBubble(text, onStop) {
   const stop = document.createElement("button");
   stop.type = "button";
   stop.className = "progress-stop";
-  stop.textContent = "Stop";
+  stop.textContent = "Durdur";
   stop.addEventListener("click", onStop);
   el.replaceChildren(label, stop);
   return {
@@ -931,26 +931,26 @@ function formatPages(pages) {
       ranges.push([p, p]);
     }
   }
-  return "p. " + ranges.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
+  return "s. " + ranges.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
 }
 
 function showAttachment(doc) {
   attachmentName.textContent = doc.name;
   let meta;
   if (doc.kind === "pdf") {
-    meta = `${doc.pageCount} ${doc.pageCount === 1 ? "page" : "pages"}`;
+    meta = `${doc.pageCount} sayfa`;
     if (doc.truncated) {
-      meta += `, first ${doc.pages[doc.pages.length - 1]?.page ?? PouliAttachments.MAX_PDF_PAGES} read`;
+      meta += `, ilk ${doc.pages[doc.pages.length - 1]?.page ?? PouliAttachments.MAX_PDF_PAGES} sayfa okundu`;
     }
   } else {
-    meta = `${Math.max(1, Math.round(doc.chars / 1000))}k characters`;
+    meta = `${Math.max(1, Math.round(doc.chars / 1000))} bin karakter`;
     if (doc.truncated) {
-      meta += ", beginning only";
+      meta += ", yalnızca baş kısmı";
     }
   }
   attachmentMeta.textContent = meta;
   attachmentEl.hidden = false;
-  inputEl.placeholder = `Ask about ${doc.name}…`;
+  inputEl.placeholder = `${doc.name} hakkında sorun…`;
 }
 
 function clearAttachment() {
@@ -1025,7 +1025,7 @@ function showVisionOffCard() {
 
 async function addImage(file) {
   if (!PouliEdition.features.images) {
-    showToast("This edition can't look at pictures. Try a PDF or a text file.");
+    showToast("Kırmızı Kuş resimlere bakamaz. Bir PDF veya metin dosyası deneyin.");
     return;
   }
   if (attachedImages.length >= MAX_IMAGES) {
@@ -1125,11 +1125,11 @@ async function handleFile(file) {
     return;
   }
   if (busy) {
-    showToast("Wait for Pouli to finish, then attach the file.");
+    showToast("Kırmızı Kuş bitirsin, sonra dosyayı ekleyin.");
     return;
   }
   if (!PouliAttachments.isSupported(file)) {
-    showToast(`Pouli can't read ${file.name}. Try a PDF or a text file.`);
+    showToast(`${file.name} okunamıyor. Bir PDF veya metin dosyası deneyin.`);
     return;
   }
 
@@ -1140,27 +1140,27 @@ async function handleFile(file) {
 
   const controller = new AbortController();
   activeAbort = controller;
-  const bubble = addProgressBubble(`Reading ${file.name}…`, () => controller.abort());
+  const bubble = addProgressBubble(`${file.name} okunuyor…`, () => controller.abort());
 
   try {
     const extracted = await PouliAttachments.extract(file, {
       signal: controller.signal,
       onProgress: ({ page, total }) =>
-        bubble.set(`Reading ${file.name}: page ${page} of ${total}…`),
+        bubble.set(`${file.name} okunuyor: sayfa ${page} / ${total}…`),
     });
     attachedDoc = PouliDocuments.prepare(extracted);
     showAttachment(attachedDoc);
     bubble.el.remove();
-    addSystem(`Attached ${attachedDoc.name}. Ask a question about it, or press Summarize.`);
+    addSystem(`${attachedDoc.name} eklendi. Hakkında soru sorun veya Özetle düğmesine basın.`);
   } catch (e) {
     bubble.el.remove();
     if (e?.name === "AbortError") {
-      addSystem("Stopped reading the file.");
+      addSystem("Dosyanın okunması durduruldu.");
     } else if (e?.name === "AttachmentError") {
       showNotice(e.message);
     } else {
       console.error("[Pouli] Attachment failed:", e);
-      showNotice(`Couldn't read ${file.name}: ${e?.message || e}`);
+      showNotice(`${file.name} okunamadı: ${e?.message || e}`);
     }
   } finally {
     activeAbort = null;
@@ -1178,12 +1178,12 @@ async function summarizeAttachment() {
   clearSystemNotices();
   clearNotice();
   setBusy(true);
-  addMessage("user", `Summarize ${doc.name}`);
+  addMessage("user", `${doc.name} dosyasını özetle`);
 
   const controller = new AbortController();
   activeAbort = controller;
   const partials = [];
-  const bubble = addProgressBubble(`Summarizing ${doc.name}…`, () => controller.abort());
+  const bubble = addProgressBubble(`${doc.name} özetleniyor…`, () => controller.abort());
 
   try {
     const res = await PouliDocuments.summarize(doc, {
@@ -1191,13 +1191,13 @@ async function summarizeAttachment() {
       signal: controller.signal,
       onProgress: p => {
         if (p.stage === "map") {
-          bubble.set(`Reading part ${p.index} of ${p.total}…`);
+          bubble.set(`Bölüm okunuyor: ${p.index} / ${p.total}…`);
         } else if (p.stage === "map-done" && p.partSummary) {
           partials.push(p.partSummary);
         } else if (p.stage === "reduce") {
-          bubble.set(`Combining notes (${p.index} of ${p.total})…`);
+          bubble.set(`Notlar birleştiriliyor (${p.index} / ${p.total})…`);
         } else {
-          bubble.set("Writing the summary…");
+          bubble.set("Özet yazılıyor…");
         }
         chatEl.scrollTop = chatEl.scrollHeight;
       },
@@ -1207,14 +1207,14 @@ async function summarizeAttachment() {
     updateDot("ready");
     let text = res.text;
     if (res.partial && !res.blocked) {
-      text += `\n\n*${doc.name} is long, so only its first part was summarized. Ask questions to reach the rest.*`;
+      text += `\n\n*${doc.name} uzun olduğu için yalnızca ilk kısmı özetlendi. Geri kalanı için soru sorabilirsiniz.*`;
     }
     bubble.el.innerHTML = formatMarkdown(text);
     if (!res.blocked) {
-      const extras = res.parts > 1 ? [`📄 ${res.parts} parts`] : [];
+      const extras = res.parts > 1 ? [`📄 ${res.parts} bölüm`] : [];
       addMetrics(bubble.el, res.metrics, res.tier, 0, extras);
       attachPin(bubble.el, res.text, { source: "ai", usedPage: true });
-      history.push({ role: "user", content: `Summarize the attached file "${doc.name}".` });
+      history.push({ role: "user", content: `Ekteki "${doc.name}" dosyasını özetle.` });
       history.push({ role: "assistant", content: res.text.slice(0, 1500) });
     }
   } catch (e) {
@@ -1224,7 +1224,7 @@ async function summarizeAttachment() {
         ? PouliGuardrails.verifyOutput(partials.join("\n\n")).sanitizedText
         : "";
       bubble.el.innerHTML = formatMarkdown(
-        soFar ? `Stopped. Here's what I had read so far:\n\n${soFar}` : "Stopped."
+        soFar ? `Durduruldu. Şimdiye kadar okuduklarım:\n\n${soFar}` : "Durduruldu."
       );
     } else {
       bubble.el.remove();
@@ -1274,7 +1274,7 @@ async function askAboutAttachment(question, images = []) {
   } catch (e) {
     live.stop();
     if (e?.name === "AbortError") {
-      thinking.textContent = "Stopped.";
+      thinking.textContent = "Durduruldu.";
     } else {
       thinking.remove();
       handleEngineError(e);
@@ -1294,12 +1294,12 @@ async function pickFile() {
     const { classes: Cc, interfaces: Ci } = Components;
     const picker = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
     const win = hostWindow() || window;
-    picker.init(win.browsingContext, "Attach a file to Pouli", Ci.nsIFilePicker.modeOpen);
+    picker.init(win.browsingContext, "Kırmızı Kuş’a dosya ekle", Ci.nsIFilePicker.modeOpen);
     picker.appendFilter(
-      "PDF and text files",
+      "PDF ve metin dosyaları",
       PouliAttachments.ACCEPT.split(",").map(ext => `*${ext}`).join("; ")
     );
-    picker.appendFilter("PDF files", "*.pdf");
+    picker.appendFilter("PDF dosyaları", "*.pdf");
     if (PouliEdition.features.images) {
     picker.appendFilter("Images", "*.png; *.jpg; *.jpeg; *.webp; *.gif; *.bmp");
   }
@@ -1326,7 +1326,7 @@ fileInput.addEventListener("change", () => handleFile(fileInput.files?.[0]));
 attachmentSumBtn.addEventListener("click", summarizeAttachment);
 attachmentRemove.addEventListener("click", () => {
   clearAttachment();
-  addSystem("File removed.");
+  addSystem("Dosya kaldırıldı.");
 });
 
 let dragDepth = 0;
@@ -1574,7 +1574,7 @@ function initEmptyState() {
   }
   const title = document.getElementById("empty-title");
   if (title) {
-    title.textContent = `Hi, I’m ${PouliEdition.name}`;
+    title.textContent = `Merhaba, ben ${PouliEdition.name}`;
   }
   const update = () => {
     document.body.classList.toggle("is-empty", !chatEl.querySelector(".msg.user, .msg.ai"));
@@ -1761,7 +1761,7 @@ async function initEngine() {
   refreshMemoryState();
   // One status line while the model loads; removed once it's ready (the green
   // dot says so). Failures still show as a notice below.
-  const startNote = addSystem(`Starting ${PouliEdition.name}… (loading the model on this computer; the first start can take a few minutes)`);
+  const startNote = addSystem(`${PouliEdition.name} uyanıyor… (model bu bilgisayarda yükleniyor; ilk açılış birkaç dakika sürebilir)`);
 
   try {
     await Pouli.init();
@@ -1770,8 +1770,8 @@ async function initEngine() {
     startNote?.remove();
     if (await PouliNative.isOtherEditionEngineRunning()) {
       showNotice(
-        "Another Mov edition on this PC is using the AI engine, so replies may be slower. " +
-          "Closing Pouli there frees the memory (it also unloads after 3 idle minutes)."
+        "Bu bilgisayarda Mov’un yapay zekâsı da çalışıyor, yanıtlar yavaş olabilir. " +
+          "Mov’u kapatmak belleği boşaltır (3 dakika kullanılmazsa kendiliğinden de boşalır)."
       );
     }
   } catch (e) {
@@ -1782,10 +1782,10 @@ async function initEngine() {
     updateDot("error");
     if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
       const activeName = engineName(e.activeTier);
-      showNotice(`Shared with another window running ${activeName}. Close other windows to change models.`);
+      showNotice(`Başka bir pencere ${activeName} modelini kullanıyor. Model değiştirmek için diğer pencereleri kapatın.`);
     } else {
       // Show the real reason (missing model, load timeout, crash…).
-      showNotice(`Engine couldn't start: ${e?.message || "unknown error"}`);
+      showNotice(`Yapay zekâ başlatılamadı: ${e?.message || "bilinmeyen hata"}`);
     }
   }
 }
@@ -1796,7 +1796,7 @@ sumBtn.addEventListener("click", async () => {
   setBusy(true);
   clearSystemNotices();
 
-  const thinking = addMessage("ai", "Reading and analyzing page...");
+  const thinking = addMessage("ai", "Sayfa okunuyor…");
   const tier = Pouli.currentTier;
   const turn = talkTurn; // Talk mode: the spoken request this summary answers
   let live = null;
@@ -1804,14 +1804,14 @@ sumBtn.addEventListener("click", async () => {
   try {
     const page = await getActiveTabText();
     if (!page.text?.trim()) {
-      thinking.textContent = "No readable text found on this page.";
+      thinking.textContent = "Bu sayfada okunabilir metin bulunamadı.";
       setBusy(false);
       return;
     }
 
     // Talk mode: a spoken summary (sentences, no bullet list). Streamed, so
     // Pouli starts speaking after the first sentences, not the last.
-    live = createLiveReply(thinking, tier, "Reading and analyzing page...");
+    live = createLiveReply(thinking, tier, "Sayfa okunuyor…");
     const res = await Pouli.summarize(page.text, "", {
       tier,
       speaking: !!turn,
@@ -1827,21 +1827,21 @@ sumBtn.addEventListener("click", async () => {
     if (!res.blocked) {
       addMetrics(thinking, res.metrics, res.tier);
       attachPin(thinking, res.text, { source: "ai", usedPage: true });
-      history.push({ role: "user", content: `Summarize the page: "${page.title}"` });
+      history.push({ role: "user", content: `Şu sayfayı özetle: "${page.title}"` });
       history.push({ role: "assistant", content: res.text });
     }
   } catch (e) {
     live?.stop();
     if (e?.name === "AbortError") {
-      thinking.textContent = "Stopped.";
+      thinking.textContent = "Durduruldu.";
       setBusy(false);
       return;
     }
     thinking.remove();
     if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
-      showNotice("Cannot run query: another window holds a different model. Close the other window to proceed.");
+      showNotice("Çalıştırılamadı: başka bir pencere farklı bir model kullanıyor. Devam etmek için o pencereyi kapatın.");
     } else {
-      showNotice(`Error: ${e?.message || "Inference failed."}`);
+      showNotice(`Hata: ${e?.message || "yanıt üretilemedi."}`);
     }
   }
 
@@ -1898,7 +1898,7 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
       onSaved: savedText => {
         // Confirm in the chat and in history, so the model's own recent
         // turns agree with the new memory instead of contradicting it.
-        const reply = `Got it. I'll remember: ${savedText}`;
+        const reply = `Tamam, bunu hatırlayacağım: ${savedText}`;
         addMessage("ai", reply);
         history.push({ role: "user", content: text });
         history.push({ role: "assistant", content: reply });
@@ -2046,14 +2046,14 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
     live.stop();
     outcome = e?.name === "AbortError" ? "chat" : "error";
     if (e?.name === "AbortError") {
-      thinking.textContent = "Stopped.";
+      thinking.textContent = "Durduruldu.";
     } else {
       thinking.remove();
       updateDot("error");
       if (e?.message === "ENGINE_LOCKED_BY_OTHER_WINDOW") {
-        showNotice("Cannot run query: another window holds a different model. Close the other window to proceed.");
+        showNotice("Çalıştırılamadı: başka bir pencere farklı bir model kullanıyor. Devam etmek için o pencereyi kapatın.");
       } else {
-        showNotice(`Error: ${e?.message || "Inference failed."}`);
+        showNotice(`Hata: ${e?.message || "yanıt üretilemedi."}`);
       }
     }
     history.pop();
@@ -2191,7 +2191,7 @@ clearBtn.addEventListener("click", () => {
   inputEl.disabled = false;
   sendBtn.disabled = false;
   sumBtn.disabled = false;
-  showToast("Chat cleared");
+  showToast("Sohbet temizlendi");
   inputEl.focus();
 });
 
@@ -2265,7 +2265,7 @@ window.PouliPanel = {
     autosizeInput();
     if (busy) {
       inputEl.focus();
-      showToast("Pouli is still answering. Your question is in the box.");
+      showToast("Kırmızı Kuş hâlâ yanıtlıyor. Sorunuz yazı kutusunda.");
       return;
     }
     sendChat();
@@ -2283,7 +2283,7 @@ window.PouliPanel = {
   /** Open the file picker (new tab "Summarize a PDF"). */
   attach() {
     if (busy) {
-      showToast("Wait for Pouli to finish, then attach the file.");
+      showToast("Kırmızı Kuş bitirsin, sonra dosyayı ekleyin.");
       return;
     }
     pickFile();

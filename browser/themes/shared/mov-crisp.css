@@ -22,8 +22,8 @@
     --mov-line: light-dark(#dedae8, #2e2939);
     --mov-text: light-dark(#1f1b2e, #ece9f3);
     --mov-muted: light-dark(#655f75, #a39db3);
-    --mov-accent: light-dark(#6d28d9, #a78bfa);
-    --mov-accent-soft: light-dark(rgba(109, 40, 217, 0.09), rgba(167, 139, 250, 0.14));
+    --mov-accent: light-dark(#b91c1c, #f87171);
+    --mov-accent-soft: light-dark(rgba(185, 28, 28, 0.09), rgba(167, 139, 250, 0.14));
 
     /* Window frame: the tab strip sits on the surface; the toolbar is a card
        that the selected tab joins, like a folder tab. */
@@ -54,7 +54,7 @@
        tool (used by browser/components/sidebar/sidebar-main.css). */
     --mov-rail-bookmarks: light-dark(#2563eb, #60a5fa);
     --mov-rail-history: light-dark(#0d9488, #2dd4bf);
-    --mov-rail-tabs: light-dark(#4f46e5, #818cf8);
+    --mov-rail-tabs: light-dark(#be123c, #fb7185);
     --mov-rail-downloads: light-dark(#ea580c, #fb923c);
     --mov-rail-selected-background: var(--mov-accent-soft);
     --mov-rail-marker-color: var(--mov-accent);

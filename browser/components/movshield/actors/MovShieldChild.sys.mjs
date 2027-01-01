@@ -76,7 +76,7 @@ export class MovShieldChild extends JSWindowActorChild {
     banner.setAttribute(
       "style",
       "all:initial;position:fixed;top:0;left:0;right:0;z-index:2147483647;" +
-        "padding:8px 12px;background:#6d28d9;color:#fff;" +
+        "padding:8px 12px;background:#b91c1c;color:#fff;" +
         "font:14px system-ui,sans-serif;text-align:center;pointer-events:none;"
     );
     doc.documentElement.append(banner);
@@ -103,7 +103,7 @@ export class MovShieldChild extends JSWindowActorChild {
         value: el.style.getPropertyValue("outline"),
         priority: el.style.getPropertyPriority("outline"),
       };
-      el.style.setProperty("outline", "3px solid #6d28d9", "important");
+      el.style.setProperty("outline", "3px solid #b91c1c", "important");
     };
     const swallow = event => {
       event.preventDefault();

@@ -2,8 +2,8 @@
 
 :root {
   /* Mov "Crisp" palette (claude/mov-ui-redesign.md), same as the Pouli panel. */
-  --pouli-accent: #6d28d9;
-  --pouli-accent-light: #7c3aed;
+  --pouli-accent: #b91c1c;
+  --pouli-accent-light: #dc2626;
   --pouli-bg: #fbfafd;
   --pouli-surface: #efedf4;
   --pouli-surface-hover: #e6e3ee;
@@ -17,8 +17,8 @@
 @media (prefers-color-scheme: dark) {
   :root {
     /* Buttons carry white text, so the dark accent stays deep enough to read. */
-    --pouli-accent: #7c3aed;
-    --pouli-accent-light: #a78bfa;
+    --pouli-accent: #dc2626;
+    --pouli-accent-light: #f87171;
     --pouli-bg: #1e1a28;
     --pouli-surface: #16131d;
     --pouli-surface-hover: #2a2535;

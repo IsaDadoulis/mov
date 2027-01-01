@@ -73,8 +73,8 @@ var MovShieldButton = {
       CustomizableUI.createWidget({
         id: this.ID,
         type: "button",
-        label: "Mov Shield",
-        tooltiptext: "Mov Shield: ads and trackers blocked on this computer",
+        label: "Kırmızı Kalkan",
+        tooltiptext: "Kırmızı Kalkan: reklamlar ve takipçiler bu bilgisayarda engellenir",
         localized: false,
         showInPrivateBrowsing: true,
         // documentGlobal: this engine's name for an element's window (no ownerGlobal).
@@ -135,13 +135,13 @@ var MovShieldButton = {
     panel.id = "movshield-panel";
     panel.setAttribute("type", "arrow");
     panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", "Mov Shield");
+    panel.setAttribute("aria-label", "Kırmızı Kalkan");
 
     const box = make("div", { className: "movshield-box" });
     const head = make("div", { className: "movshield-head" });
     head.append(
       make("img", { className: "movshield-logo", src: this.ICON, alt: "" }),
-      make("span", { className: "movshield-title", textContent: "Mov Shield" })
+      make("span", { className: "movshield-title", textContent: "Kırmızı Kalkan" })
     );
     this._site = make("div", { className: "movshield-site" });
     this._toggle = make("button", { className: "movshield-toggle", type: "button" });
@@ -150,14 +150,14 @@ var MovShieldButton = {
     this._pick = make("button", {
       className: "movshield-action",
       type: "button",
-      textContent: "Hide an element on this page…",
+      textContent: "Bu sayfada bir öğeyi gizle…",
     });
     this._pick.addEventListener("click", () => this.pick());
     this._undo = make("button", { className: "movshield-action", type: "button" });
     this._undo.addEventListener("click", () => this.showHidden());
     const note = make("div", {
       className: "movshield-note",
-      textContent: "Everything runs on this computer.",
+      textContent: "Her şey bu bilgisayarda çalışır.",
     });
     box.append(head, this._site, this._toggle, this._stats, this._pick, this._undo, note);
     panel.append(box);
@@ -174,18 +174,18 @@ var MovShieldButton = {
 
   async _render() {
     const state = this._state();
-    this._site.textContent = state.host || "This page";
+    this._site.textContent = state.host || "Bu sayfa";
     this._toggle.disabled = !state.usable;
     this._toggle.classList.toggle("is-off", state.off);
     if (!state.usable) {
-      this._toggle.textContent = "Mov Shield doesn't run on this page";
+      this._toggle.textContent = "Kırmızı Kalkan bu sayfada çalışmaz";
     } else {
       this._toggle.textContent = state.off
-        ? "Off for this site · Turn on"
-        : "On for this site · Turn off";
+        ? "Bu sitede kapalı · Aç"
+        : "Bu sitede açık · Kapat";
     }
     const blocked = window.MovStatusBar?._pageCount ?? 0;
-    this._stats.textContent = state.usable && !state.off ? `Blocked on this page: ${blocked}` : "";
+    this._stats.textContent = state.usable && !state.off ? `Bu sayfada engellenen: ${blocked}` : "";
     this._pick.hidden = !state.usable || state.off;
 
     let hidden = 0;
@@ -193,7 +193,7 @@ var MovShieldButton = {
       hidden = await this._modules.MovShield.hiddenCount(state.host, state.isPrivate);
     }
     this._undo.hidden = !hidden;
-    this._undo.textContent = `Show the ${hidden} element${hidden === 1 ? "" : "s"} you hid here`;
+    this._undo.textContent = `Burada gizlediğiniz ${hidden} öğeyi göster`;
   },
 
   toggleSite() {

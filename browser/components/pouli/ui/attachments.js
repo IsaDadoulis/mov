@@ -112,7 +112,7 @@ const PouliAttachments = (() => {
       lib = await loadPdfJs();
     } catch (err) {
       console.error("[Pouli] Could not load pdf.js:", err);
-      throw new AttachmentError("Pouli couldn't load Mov's PDF reader. Try restarting Mov.");
+      throw new AttachmentError("PDF okuyucu yüklenemedi. Kırmızı’yı yeniden başlatmayı deneyin.");
     }
 
     const data = new Uint8Array(await file.arrayBuffer());
@@ -133,9 +133,9 @@ const PouliAttachments = (() => {
       task.destroy().catch(() => {});
       throwIfAborted(signal);
       if (err?.name === "PasswordException") {
-        throw new AttachmentError("This PDF is password-protected. Open it in Mov, or remove the password, then try again.");
+        throw new AttachmentError("Bu PDF parola korumalı. Parolayı kaldırıp yeniden deneyin.");
       }
-      throw new AttachmentError("This file couldn't be read as a PDF. It may be damaged.");
+      throw new AttachmentError("Bu dosya PDF olarak okunamadı. Bozuk olabilir.");
     }
 
     try {
@@ -158,7 +158,7 @@ const PouliAttachments = (() => {
       // A real text PDF averages hundreds of characters per page.
       if (chars < 30 * readCount) {
         throw new AttachmentError(
-          "This PDF has almost no selectable text (it looks like scanned pages). Open it in a tab and use “+ page” or paste a screenshot so Pouli can look at the page."
+          "Bu PDF’te neredeyse hiç seçilebilir metin yok (taranmış sayfalara benziyor). Kırmızı Kuş taranmış sayfaları okuyamaz."
         );
       }
 
@@ -184,10 +184,10 @@ const PouliAttachments = (() => {
     const sample = text.slice(0, 4000);
     const controlChars = (sample.match(/[\u0000-\u0008\u000E-\u001F]/g) || []).length;
     if (controlChars > sample.length * 0.02) {
-      throw new AttachmentError("This file doesn't look like text. Pouli can read images, PDFs and text files.");
+      throw new AttachmentError("Bu dosya metne benzemiyor. Kırmızı Kuş PDF ve metin dosyalarını okuyabilir.");
     }
     if (!text.trim()) {
-      throw new AttachmentError("This file is empty.");
+      throw new AttachmentError("Bu dosya boş.");
     }
 
     return {
@@ -262,11 +262,11 @@ const PouliAttachments = (() => {
   async function extract(file, { signal = null, onProgress = null } = {}) {
     const kind = kindOf(file);
     if (!kind) {
-      throw new AttachmentError(`Pouli can't read .${extensionOf(file.name) || "?"} files yet. Try an image, PDF or text file.`);
+      throw new AttachmentError(`.${extensionOf(file.name) || "?"} dosyaları henüz okunamıyor. Bir PDF veya metin dosyası deneyin.`);
     }
     if (file.size > MAX_BYTES) {
       throw new AttachmentError(
-        `This file is ${(file.size / 1048576).toFixed(1)} MB. The limit is ${MAX_BYTES / 1048576} MB.`
+        `Bu dosya ${(file.size / 1048576).toFixed(1)} MB. Sınır ${MAX_BYTES / 1048576} MB.`
       );
     }
     return kind === "pdf"

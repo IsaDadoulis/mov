@@ -23,14 +23,14 @@
 
   // [label, action, text, icon path]
   const CHIPS = [
-    ["Explain a piece of code", "fill", "Explain this code:\n", "M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"],
-    ["Solve a maths problem", "fill", "Solve step by step: ", "M5 12h14M12 5v14M5 5l14 14"],
-    ["Summarize a PDF", "attach", "", "M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"],
+    ["Bir konuyu anlat", "fill", "Şunu kısaca anlatır mısın: ", "M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"],
+    ["Bir metni sadeleştir", "fill", "Şu metni daha sade bir dille yaz:\n", "M5 12h14M12 5v14M5 5l14 14"],
+    ["Bir PDF özetle", "attach", "", "M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"],
   ];
 
   const CSS = `
 #${CHIPS_ID} button:focus-visible {
-  outline: 2px solid #6d28d9;
+  outline: 2px solid #b91c1c;
   outline-offset: 2px;
 }
 /* .search-wrapper is a grid (subgrid columns); span all of them so the
@@ -58,7 +58,7 @@
   white-space: nowrap;
   cursor: pointer;
 }
-#${CHIPS_ID} button:hover { border-color: #6d28d9; }
+#${CHIPS_ID} button:hover { border-color: #b91c1c; }
 #${CHIPS_ID} svg {
   width: 14px;
   height: 14px;
@@ -69,9 +69,9 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#${CHIPS_ID} svg { color: #6d28d9; }
-:root[lwt-newtab-brighttext] #${CHIPS_ID} svg { color: #a78bfa; }
-:root[lwt-newtab-brighttext] #${CHIPS_ID} button:hover { border-color: #a78bfa; }
+#${CHIPS_ID} svg { color: #b91c1c; }
+:root[lwt-newtab-brighttext] #${CHIPS_ID} svg { color: #f87171; }
+:root[lwt-newtab-brighttext] #${CHIPS_ID} button:hover { border-color: #f87171; }
 `;
 
   function send(action, text = "") {
@@ -99,7 +99,7 @@
     const row = document.createElement("div");
     row.id = CHIPS_ID;
     row.setAttribute("role", "group");
-    row.setAttribute("aria-label", "Ask Pouli Mou");
+    row.setAttribute("aria-label", "Kırmızı Kuş’a sor");
     for (const [label, action, text, d] of CHIPS) {
       const btn = document.createElement("button");
       btn.type = "button";

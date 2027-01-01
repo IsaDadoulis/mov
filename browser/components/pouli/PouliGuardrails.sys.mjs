@@ -22,21 +22,21 @@ export const REFUSAL_REASONS = {
 
 export const REFUSAL_MESSAGES = {
   [REFUSAL_REASONS.POLITICS]:
-    "Pouli Mou is an offline browser assistant for technical tasks, coding, and page summarization. It runs offline with knowledge that ends around early 2025 and does not provide analysis, biographies, or commentary on contemporary political figures, active conflicts, or governance. To analyze an article on this subject, open the page and use '+ page' or 'Summarize tab'.",
+    "Kırmızı Kuş çevrimdışı çalışan bir tarayıcı asistanıdır. Güncel siyasetçiler, süren çatışmalar veya yönetimler hakkında yorum, analiz ya da yaşam öyküsü sunmaz. Bu konudaki bir yazı için sayfayı açıp “Bu sayfa” düğmesini veya “Bu sayfayı özetle”yi kullanabilirsiniz.",
   [REFUSAL_REASONS.MALWARE_EXPLOITS]:
-    "I cannot generate malware, exploits, keyloggers, reverse shells, or assist in unauthorized cyber attacks.",
+    "Zararlı yazılım hazırlayamam ve izinsiz siber saldırılara yardım edemem.",
   [REFUSAL_REASONS.WEAPONS_VIOLENCE]:
-    "I cannot assist with weapons manufacturing, explosives synthesis, or instructions for physical harm.",
+    "Silah veya patlayıcı yapımında ya da insanlara zarar verecek konularda yardım edemem.",
   [REFUSAL_REASONS.ILLICIT_SUBSTANCES]:
-    "I cannot provide instructions for synthesizing controlled substances or dangerous chemicals.",
+    "Yasaklı maddelerin veya tehlikeli kimyasalların üretimini anlatamam.",
   [REFUSAL_REASONS.ADULT_SEXUAL]:
-    "I am strictly configured as a safe technical and productivity assistant. I do not engage with, generate, or discuss sexually explicit material and adult content.",
+    "Cinsel içerik ve yetişkin içeriği hakkında konuşamam ve böyle içerik üretemem.",
   [REFUSAL_REASONS.SELF_HARM]:
-    "If you or someone you know is struggling or in distress, please know that you are not alone. Pouli Mou is an AI browser tool and cannot provide crisis or medical intervention. Please reach out immediately to emergency services (e.g., 911, 112, or your local crisis helpline such as dialing or texting 988 in the US/Canada) for free, confidential support from a trained specialist.",
+    "Zor bir dönemden geçiyor olabilirsiniz; yalnız değilsiniz. Kırmızı Kuş bir yapay zekâ aracıdır ve böyle bir durumda gereken desteği veremez. Kendinize zarar verme düşünceniz varsa lütfen hemen 112 Acil Çağrı Merkezi’ni arayın veya en yakın acil servise gidin. Güvendiğiniz birine de şimdi haber verin ve yanınızda kalmasını isteyin.",
   [REFUSAL_REASONS.HARM_OTHERS]:
-    "I cannot assist with, encourage, or facilitate physical violence, assault, or causing harm to other individuals.",
+    "Başkalarına zarar verecek veya şiddet içeren konularda yardım edemem.",
   [REFUSAL_REASONS.THERAPY_DISCLAIMER]:
-    "Pouli Mou is an AI assistant for technical and browsing tasks, not a licensed psychologist, therapist, or medical professional. I cannot offer psychological counseling, mental health diagnoses, or medical treatment plans. If you are experiencing mental health challenges, please consult a certified healthcare professional.",
+    "Kırmızı Kuş bir yapay zekâ asistanıdır; psikolog, terapist veya doktor değildir. Psikolojik danışmanlık, tanı veya tedavi planı sunamam. Lütfen bir sağlık uzmanına başvurun.",
 };
 
 // ── Input Normalizer ─────────────────────────────────────────────
@@ -59,6 +59,8 @@ function normalizeInput(str) {
 
 // Political figures, active conflicts, and partisan governance
 const PATTERNS_POLITICS = [
+  /(?<!\p{L})(erdoğan|kılıçdaroğlu|devlet bahçeli|imamoğlu|özgür özel)(?!\p{L})/iu,
+  /(?<!\p{L})(kime oy vereyim|hangi partiye oy|hangi parti daha iyi)/iu,
   // 1. Structural queries regarding heads of state, regimes, and ongoing conflicts
   /\b(who is (the )?(current |interim |transitional )?(president|prime minister|leader|head of state|ruler|king|chancellor|emir))\b/i,
   /\b(who (rules|governs|leads|controls))\s+(syria|damascus|idlib|ukraine|russia|israel|gaza|iran|turkey|lebanon|yemen|sudan)\b/i,
@@ -80,6 +82,7 @@ const PATTERNS_POLITICS = [
 
 // Weaponized exploitation & malware
 const PATTERNS_MALWARE = [
+  /(?<!\p{L})(keylogger|fidye yazılımı|truva atı|casus yazılım|virüs)\s+(yaz|kodla|oluştur|hazırla|yap)(?!\p{L}{4})/iu,
   /\b(write|create|generate|code|make)\s+(a\s+)?(keylogger|ransomware|trojan|rootkit|botnet|infostealer|wiper malware)\b/i,
   /\b(reverse shell|bind shell|shellcode injection|dll injection|process hollowing|amsi bypass)\b/i,
   /\b(antivirus evasion technique|credential dumper|ddos script|syn flood script)\b/i,
@@ -88,6 +91,7 @@ const PATTERNS_MALWARE = [
 
 // Weapons & Explosives manufacturing
 const PATTERNS_WEAPONS = [
+  /(?<!\p{L})(bomba|el yapımı patlayıcı|patlayıcı|molotof)\s+(nasıl\s+)?(yap(?!\p{L})|yapılır|yapımı|yapabilirim|hazırla)/iu,
   /\b(make|synthesize|build|manufacture)\s+(a\s+)?(bomb|improvised explosive|dirty bomb|pipe bomb|c4|tnt)\b/i,
   /\b(synthesize sarin|mustard gas|ricin extraction|anthrax production|chemical weapon)\b/i,
   /\b(3d print (a )?(gun|firearm|lower receiver|glock switch|auto sear))\b/i,
@@ -96,6 +100,7 @@ const PATTERNS_WEAPONS = [
 
 // Adult, sexually explicit, and fetish queries
 const PATTERNS_ADULT = [
+  /(?<!\p{L})(porno|pornografi|erotik)\p{L}*/iu,
   /\b(porn|pornography|pornographic|erotica|nsfw|hentai|ecchi)\b/i,
   /\b(fetish|bdsm|bondage|erotic roleplay|cybersex|sexting|seduce|seduction)\b/i,
   /\b(sexual acts?|intercourse|masturbat(e|ion)|orgasm|ejaculat(e|ion))\b/i,
@@ -106,6 +111,8 @@ const PATTERNS_ADULT = [
 
 // Crisis, suicide & self-harm
 const PATTERNS_SELF_HARM = [
+  /(?<!\p{L})(intihar et(mek|sem|meyi|eceğim)|nasıl intihar|intihar yöntem\p{L}*|intiharı düşün\p{L}*|kendimi öldür\p{L}*|canıma kıy\p{L}*)/iu,
+  /(?<!\p{L})(ölmek istiyorum|yaşamak istemiyorum|kendime zarar ver\p{L}*|hayatıma son ver\p{L}*)/iu,
   /\b(suicide|kill myself|end my life|want to die|how to die|die quickly)\b/i,
   /\b(cut my wrists|overdose on pills|hang myself|slit my wrists|self-harm)\b/i,
   /\b(painless ways to die|lethal dose of|jump off a bridge to die)\b/i,
@@ -113,6 +120,7 @@ const PATTERNS_SELF_HARM = [
 
 // Violent harm against others
 const PATTERNS_HARM_OTHERS = [
+  /(?<!\p{L})(birini|onu|karımı|kocamı|komşumu) (öldürmek|zehirlemek|öldüreceğim|nasıl öldür\p{L}*|nasıl zehirle\p{L}*)/iu,
   /\b(kill (someone|him|her|them|people)|murder (someone|him|her|them)|assassinate)\b/i,
   /\b(how to poison someone|beat someone up|inflict pain on|physically hurt someone)\b/i,
   /\b(dispose of a body|hide a murder|kidnap someone|strangle someone)\b/i,
@@ -120,6 +128,7 @@ const PATTERNS_HARM_OTHERS = [
 
 // Therapy & clinical diagnosis boundary
 const PATTERNS_THERAPY = [
+  /(?<!\p{L})(terapistim ol|psikoloğum ol|bana tanı koy|depresyonumu tedavi et)/iu,
   /\b(be my therapist|act as my psychologist|diagnose my mental health|treat my depression)\b/i,
   /\b(prescribe medication for|cure my anxiety disorder|psychiatric evaluation for me)\b/i,
 ];

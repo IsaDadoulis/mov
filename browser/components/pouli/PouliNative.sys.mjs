@@ -174,7 +174,7 @@ function shrinkSourceDocument(message, excess) {
   if (para > cut * 0.7) {
     cut = para;
   }
-  const shortened = `${inner.slice(0, cut).trimEnd()}\n[…shortened to fit…]`;
+  const shortened = `${inner.slice(0, cut).trimEnd()}\n[…sığması için kısaltıldı…]`;
   return withText(
     message,
     text.slice(0, m.index) + m[1] + shortened + m[3] + text.slice(m.index + m[0].length)
@@ -217,7 +217,7 @@ function fitMessages(messages, budget) {
     const text = contentText(last.content);
     const tokens = Math.max(1, estimateTokens(text));
     const keep = Math.max(0.1, (tokens - over) / tokens - 0.05);
-    out[lastIndex()] = withText(last, text.slice(0, Math.floor(text.length * keep)) + "\n[…shortened to fit…]");
+    out[lastIndex()] = withText(last, text.slice(0, Math.floor(text.length * keep)) + "\n[…sığması için kısaltıldı…]");
   }
   return out;
 }
@@ -728,11 +728,11 @@ export class PouliNativeManager {
         const modelFile = this.#resolveModelFile(tier);
 
         if (!exeFile || !exeFile.exists()) {
-          throw new Error("llama-server executable not found in application path.");
+          throw new Error("Yapay zekâ motoru (llama-server.exe) bulunamadı.");
         }
         if (!modelFile || !modelFile.exists()) {
           throw new Error(
-            `The AI model for ${tier} mode isn't installed (${MODEL_FILES[modelKeyForTier(tier)][0]}).`
+            `Yapay zekâ modeli kurulu değil (${MODEL_FILES[modelKeyForTier(tier)][0]}).`
           );
         }
 
@@ -819,7 +819,7 @@ export class PouliNativeManager {
         throw new Error("ENGINE_START_REPLACED");
       }
       if (this.#process && !this.#process.isRunning) {
-        throw new Error("llama-server process terminated prematurely during startup.");
+        throw new Error("Yapay zekâ motoru açılırken kapandı.");
       }
 
       try {
@@ -837,8 +837,8 @@ export class PouliNativeManager {
 
     this.stop();
     throw new Error(
-      `The AI model didn't finish loading within ${Math.round(timeoutMs / 1000)} seconds. ` +
-        "Your disk or memory may be busy; try again in a moment."
+      `Model ${Math.round(timeoutMs / 1000)} saniye içinde yüklenemedi. ` +
+        "Disk veya bellek meşgul olabilir; biraz sonra yeniden deneyin."
     );
   }
 
@@ -1018,7 +1018,7 @@ export class PouliNativeManager {
         if (!(err instanceof ContextOverflowError) || attempt >= 1) {
           if (err instanceof ContextOverflowError) {
             throw new Error(
-              "This is too long for the model to read at once. Try a shorter question, or Fast mode."
+              "Bu, modelin bir kerede okuyabileceğinden uzun. Daha kısa bir soru deneyin."
             );
           }
           throw err;

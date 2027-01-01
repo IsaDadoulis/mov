@@ -15,7 +15,7 @@ const {
   TOPIC_CHANGED,
 } = ChromeUtils.importESModule("resource:///modules/PouliMemory.sys.mjs");
 
-const KIND_LABELS = { about: "About you", note: "Note" };
+const KIND_LABELS = { about: "Hakkınızda", note: "Not" };
 
 const prefEnabled = document.getElementById("pref-enabled");
 const prefPrivate = document.getElementById("pref-private");
@@ -33,13 +33,13 @@ const groups = {
     list: document.getElementById("about-list"),
     empty: document.getElementById("about-empty"),
     count: document.getElementById("about-count"),
-    emptyText: "Nothing saved about you yet. Add a detail below, or pin one of your messages in Pouli.",
+    emptyText: "Hakkınızda henüz bir şey kaydedilmedi. Aşağıdan ekleyin veya sohbette bir iletinizi sabitleyin.",
   },
   note: {
     list: document.getElementById("note-list"),
     empty: document.getElementById("note-empty"),
     count: document.getElementById("note-count"),
-    emptyText: "No notes yet. Pin a Pouli reply to keep it here.",
+    emptyText: "Henüz not yok. Burada saklamak için bir yanıtı sabitleyin.",
   },
 };
 
@@ -115,12 +115,12 @@ function el(tag, props = {}, ...children) {
 }
 
 function metaText(memory) {
-  const saved = `Saved ${dateFormat.format(new Date(memory.created))}`;
+  const saved = `Kayıt: ${dateFormat.format(new Date(memory.created))}`;
   if (!memory.useCount) {
-    return `${saved}, not used yet`;
+    return `${saved}, henüz kullanılmadı`;
   }
-  const times = memory.useCount === 1 ? "once" : `${memory.useCount} times`;
-  return `${saved}, used ${times}`;
+  const times = `${memory.useCount} kez`;
+  return `${saved}, ${times} kullanıldı`;
 }
 
 function renderItem(memory) {
@@ -136,10 +136,10 @@ function renderItem(memory) {
   const meta = el("p", { className: "memory-meta", textContent: metaText(memory) });
   if (memory.blockedMessage) {
     item.classList.add("memory-blocked");
-    meta.textContent = `Not used by Pouli. ${memory.blockedMessage} Edit or delete it.`;
+    meta.textContent = `Kullanılmıyor. ${memory.blockedMessage} Düzenleyin veya silin.`;
   }
 
-  const editBtn = el("button", { type: "button", className: "link", textContent: "Edit" });
+  const editBtn = el("button", { type: "button", className: "link", textContent: "Düzenle" });
   editBtn.addEventListener("click", () => {
     editing.add(memory.id);
     item.replaceWith(renderItem(memory));
@@ -149,11 +149,11 @@ function renderItem(memory) {
   const deleteBtn = el("button", {
     type: "button",
     className: "link delete",
-    textContent: "Delete",
+    textContent: "Sil",
   });
   deleteBtn.addEventListener("click", async () => {
     await PouliMemory.remove(memory.id);
-    showToast("Memory deleted", () => PouliMemory.restore(memory));
+    showToast("Anı silindi", () => PouliMemory.restore(memory));
   });
 
   const actions = el("div", { className: "memory-actions" }, editBtn, deleteBtn);
@@ -163,17 +163,17 @@ function renderItem(memory) {
 
 function renderEditor(item, memory) {
   const textarea = el("textarea", { value: memory.text, maxLength: 500 });
-  textarea.setAttribute("aria-label", "Edit memory");
+  textarea.setAttribute("aria-label", "Anıyı düzenle");
 
   const kindSelect = el("select");
-  kindSelect.setAttribute("aria-label", "Memory type");
+  kindSelect.setAttribute("aria-label", "Anı türü");
   for (const [value, label] of Object.entries(KIND_LABELS)) {
     kindSelect.append(el("option", { value, textContent: label, selected: value === memory.kind }));
   }
 
   const error = el("p", { className: "edit-error", hidden: true });
-  const saveBtn = el("button", { type: "button", className: "primary", textContent: "Save changes" });
-  const cancelBtn = el("button", { type: "button", textContent: "Cancel" });
+  const saveBtn = el("button", { type: "button", className: "primary", textContent: "Değişiklikleri kaydet" });
+  const cancelBtn = el("button", { type: "button", textContent: "Vazgeç" });
 
   const finish = () => {
     editing.delete(memory.id);
@@ -188,7 +188,7 @@ function renderEditor(item, memory) {
       return;
     }
     editing.delete(memory.id);
-    showToast("Changes saved");
+    showToast("Değişiklikler kaydedildi");
     // The update notification triggers render().
   });
   cancelBtn.addEventListener("click", finish);
@@ -219,7 +219,7 @@ async function render() {
     console.error("[PouliMemory page] Failed to load memories:", err);
     for (const group of Object.values(groups)) {
       group.list.replaceChildren();
-      group.empty.textContent = "Couldn't open the memory file for this profile. Restart Mov and try again.";
+      group.empty.textContent = "Bu profilin bellek dosyası açılamadı. Kırmızı’yı yeniden başlatıp tekrar deneyin.";
       group.empty.hidden = false;
     }
     return;
@@ -241,7 +241,7 @@ async function render() {
       group.empty.hidden = true;
     } else {
       group.empty.textContent = query
-        ? `No ${kind === "about" ? "details" : "notes"} match “${searchInput.value.trim()}”.`
+        ? `“${searchInput.value.trim()}” ile eşleşen bir şey yok.`
         : group.emptyText;
       group.empty.hidden = false;
     }
@@ -267,7 +267,7 @@ for (const form of document.querySelectorAll(".add-form")) {
       if (res.conflict) {
         // Contradicts an existing memory: offer to replace it.
         const old = res.conflict;
-        const replaceBtn = el("button", { type: "button", className: "primary", textContent: "Replace" });
+        const replaceBtn = el("button", { type: "button", className: "primary", textContent: "Değiştir" });
         replaceBtn.addEventListener("click", async () => {
           const replaced = await PouliMemory.add(input.value, form.dataset.kind, {
             isPrivate: false,
@@ -279,7 +279,7 @@ for (const form of document.querySelectorAll(".add-form")) {
           }
           input.value = "";
           error.hidden = true;
-          showToast("Memory updated", () => PouliMemory.restore(old));
+          showToast("Anı güncellendi", () => PouliMemory.restore(old));
         });
         error.append(" ", replaceBtn);
       }
@@ -287,10 +287,10 @@ for (const form of document.querySelectorAll(".add-form")) {
     }
     input.value = "";
     if (res.duplicate) {
-      showToast("Already in memory");
+      showToast("Zaten bellekte");
     } else {
       const id = res.memory.id;
-      showToast("Memory added", () => PouliMemory.remove(id));
+      showToast("Anı eklendi", () => PouliMemory.remove(id));
     }
   });
 }
@@ -302,15 +302,15 @@ searchInput.addEventListener("input", () => render());
 clearAllBtn.addEventListener("click", async () => {
   const confirmed = Services.prompt.confirm(
     window,
-    "Delete all memories?",
-    "This removes everything Pouli remembers in this profile. It can't be undone."
+    "Tüm anılar silinsin mi?",
+    "Kırmızı Kuş’un bu profilde hatırladığı her şey silinir. Bu işlem geri alınamaz."
   );
   if (!confirmed) {
     return;
   }
   editing.clear();
   await PouliMemory.clear();
-  showToast("All memories deleted");
+  showToast("Tüm anılar silindi");
 });
 
 // ── Live updates from the sidebar and other tabs ─────────────────

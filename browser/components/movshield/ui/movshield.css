@@ -16,8 +16,8 @@
   --ms-muted: #655f75;
   --ms-line: #dedae8;
   --ms-card: #fbfafd;
-  --ms-accent: #6d28d9;
-  --ms-accent-soft: #ede9fe;
+  --ms-accent: #b91c1c;
+  --ms-accent-soft: #fee2e2;
 }
 @media (prefers-color-scheme: dark) {
   #movshield-panel {
@@ -25,8 +25,8 @@
     --ms-muted: #a49eb3;
     --ms-line: #2e2939;
     --ms-card: #1e1a28;
-    --ms-accent: #a78bfa;
-    --ms-accent-soft: #2e2650;
+    --ms-accent: #f87171;
+    --ms-accent-soft: #4a1d1d;
   }
 }
 

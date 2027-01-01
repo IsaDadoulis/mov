@@ -2,7 +2,7 @@
 <!-- This Source Code Form is subject to the terms of the Mozilla Public
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
-<html>
+<html lang="tr">
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="chrome://browser/content/pouli/katex.min.css">
@@ -10,22 +10,22 @@
 </head>
 <body class="is-empty">
   <div id="drop-overlay" class="drop-overlay" hidden>
-    <p>Drop a PDF or text file to ask Pouli about it</p>
+    <p>Soru sormak için bir PDF veya metin dosyası bırakın</p>
   </div>
 
   <header class="header">
     <img src="chrome://branding/content/about-logo.svg"
-         alt="Pouli Mou" class="logo" width="24" height="24">
-    <h2>Pouli Mou</h2>
+         alt="Kırmızı Kuş" class="logo" width="24" height="24">
+    <h2>Kırmızı Kuş</h2>
 
     <!-- Mode: a chip that opens the mode menu -->
     <div class="popover-wrap" id="mode-wrap">
-      <button type="button" id="mode-chip" class="mode-chip" aria-haspopup="true" aria-expanded="false" title="Choose a mode">
+      <button type="button" id="mode-chip" class="mode-chip" aria-haspopup="true" aria-expanded="false" title="Kip seçin">
         <svg id="mode-chip-icon" class="ic ic-fast" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg>
         <span id="mode-chip-label">Fast</span>
         <svg class="ic ic-small" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
-      <div id="tier-selector" class="tier-selector menu" role="radiogroup" aria-label="Mode" hidden>
+      <div id="tier-selector" class="tier-selector menu" role="radiogroup" aria-label="Kip" hidden>
         <button type="button" class="tier-btn active" data-tier="fast" role="radio" aria-checked="true">
           <svg class="ic ic-fast" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg>
           <span class="tier-text"><span class="tier-label">Fast</span><span class="tier-desc">Quick answers and browser actions (4B)</span></span>
@@ -42,22 +42,22 @@
     </div>
 
     <span class="spacer"></span>
-    <span id="status-dot" title="Engine status"></span>
+    <span id="status-dot" title="Yapay zekâ durumu"></span>
 
     <!-- ⋯ : panel actions -->
     <div class="popover-wrap">
-      <button type="button" id="btn-more" class="icon-btn" aria-label="More" aria-haspopup="true" aria-expanded="false" title="More">
+      <button type="button" id="btn-more" class="icon-btn" aria-label="Diğer" aria-haspopup="true" aria-expanded="false" title="Diğer">
         <svg class="ic ic-dots" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
       </button>
       <div id="more-menu" class="menu menu-right" role="menu" hidden>
         <button type="button" id="btn-summarize" role="menuitem">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg>Summarize this page
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg>Bu sayfayı özetle
         </button>
-        <button type="button" id="btn-memory" role="menuitem" title="See and edit what Pouli remembers in this profile">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg>Memory
+        <button type="button" id="btn-memory" role="menuitem" title="Kırmızı Kuş’un bu profilde hatırladıklarını görün ve düzenleyin">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg>Bellek
         </button>
         <button type="button" id="btn-clear" role="menuitem">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>Clear the chat
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>Sohbeti temizle
         </button>
       </div>
     </div>
@@ -66,19 +66,19 @@
   <main id="chat"></main>
 
   <!-- Shown until the first message -->
-  <section id="empty-state" class="empty-state" aria-label="Get started">
+  <section id="empty-state" class="empty-state" aria-label="Başlangıç">
     <img src="chrome://branding/content/about-logo.svg" alt="" class="empty-logo" width="52" height="52">
-    <h3 id="empty-title">Hi, I’m Pouli</h3>
-    <p>I run on your computer. Ask me anything, or tell me what to do in the browser.</p>
+    <h3 id="empty-title">Merhaba, ben Kırmızı Kuş</h3>
+    <p>Kendi bilgisayarınızda çalışıyorum. Bana soru sorabilir, bir sayfayı veya PDF’i özetletebilirsiniz.</p>
     <div class="suggestions">
       <button type="button" class="suggestion" data-action="summarize">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg>Summarize this page
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg>Bu sayfayı özetle
       </button>
-      <button type="button" class="suggestion" data-fill="Search YouTube for ">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>Search YouTube for…
+      <button type="button" class="suggestion" data-fill="Şunu kısaca anlatır mısın: ">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>Bir konuyu anlat…
       </button>
-      <button type="button" class="suggestion" data-fill="Explain this code:&#10;">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"/></svg>Explain a piece of code
+      <button type="button" class="suggestion" data-fill="Şu metni daha sade bir dille yaz:&#10;">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"/></svg>Bir metni sadeleştir
       </button>
     </div>
   </section>
@@ -86,27 +86,27 @@
   <footer class="input-area-wrapper">
     <div id="toast" class="toast" role="status" aria-live="polite" hidden>
       <span id="toast-text"></span>
-      <button type="button" id="toast-undo">Undo</button>
+      <button type="button" id="toast-undo">Geri al</button>
     </div>
 
     <section id="memory-sheet" class="memory-sheet" role="dialog" aria-labelledby="memory-sheet-title" hidden>
-      <h3 id="memory-sheet-title">Remember this?</h3>
+      <h3 id="memory-sheet-title">Bunu hatırlayayım mı?</h3>
       <textarea id="memory-sheet-text" rows="3" maxlength="500"
-                aria-label="What Pouli should remember"></textarea>
+                aria-label="Kırmızı Kuş’un hatırlayacağı şey"></textarea>
       <div class="memory-sheet-row">
-        <div class="memory-sheet-kind" role="radiogroup" aria-label="Save as">
-          <label><input type="radio" name="memory-kind" value="about"> About me</label>
-          <label><input type="radio" name="memory-kind" value="note"> Note</label>
+        <div class="memory-sheet-kind" role="radiogroup" aria-label="Kayıt türü">
+          <label><input type="radio" name="memory-kind" value="about"> Hakkımda</label>
+          <label><input type="radio" name="memory-kind" value="note"> Not</label>
         </div>
         <span id="memory-sheet-count" class="memory-sheet-count"></span>
       </div>
       <p id="memory-sheet-warning" class="memory-sheet-warning" hidden>
-        This reply used page content. Check it before saving.
+        Bu yanıtta sayfa içeriği kullanıldı. Kaydetmeden önce kontrol edin.
       </p>
       <p id="memory-sheet-error" class="memory-sheet-error" role="alert" hidden></p>
       <div class="memory-sheet-actions">
-        <button type="button" id="memory-sheet-cancel">Cancel</button>
-        <button type="button" id="memory-sheet-save" class="primary">Save to memory</button>
+        <button type="button" id="memory-sheet-cancel">Vazgeç</button>
+        <button type="button" id="memory-sheet-save" class="primary">Belleğe kaydet</button>
       </div>
     </section>
 
@@ -118,32 +118,32 @@
         <span id="attachment-name" class="attachment-name"></span>
         <span id="attachment-meta" class="attachment-meta"></span>
       </span>
-      <button type="button" id="attachment-summarize">Summarize</button>
-      <button type="button" id="attachment-remove" class="attachment-remove" title="Remove file" aria-label="Remove file">
+      <button type="button" id="attachment-summarize">Özetle</button>
+      <button type="button" id="attachment-remove" class="attachment-remove" title="Dosyayı kaldır" aria-label="Dosyayı kaldır">
         <svg class="ic ic-small" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
 
     <!-- Chips above the message box -->
     <div class="quick-actions">
-      <button type="button" id="btn-page" class="toggle-page-btn" aria-pressed="false" title="Include the current page in the chat">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></svg>This page
+      <button type="button" id="btn-page" class="toggle-page-btn" aria-pressed="false" title="Açık sayfayı sohbete ekle">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></svg>Bu sayfa
       </button>
     </div>
 
     <div class="input-area">
-      <button type="button" id="btn-attach" class="icon-btn" title="Attach an image, PDF or text file" aria-label="Attach an image, PDF or text file">
+      <button type="button" id="btn-attach" class="icon-btn" title="PDF veya metin dosyası ekle" aria-label="PDF veya metin dosyası ekle">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/></svg>
       </button>
       <input type="file" id="file-input" hidden>
-      <textarea id="input" rows="1" placeholder="Ask Pouli, or tell it what to do…"></textarea>
-      <button id="btn-send" aria-label="Send" title="Send (Enter)">
+      <textarea id="input" rows="1" placeholder="Kırmızı Kuş’a sorun…"></textarea>
+      <button id="btn-send" aria-label="Gönder" title="Gönder (Enter)">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
       </button>
     </div>
-    <p class="disclaimer-banner" title="Pouli Mou runs offline AI models that don't know about recent events. Outputs may be inaccurate. Verify important facts.">
+    <p class="disclaimer-banner" title="Kırmızı Kuş çevrimdışı çalışan bir yapay zekâdır ve güncel olayları bilmez. Yanıtlar yanlış olabilir; önemli bilgileri doğrulayın.">
       <svg class="ic ic-small" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z"/></svg>
-      Runs on this device · answers can be wrong
+      Yapay zekâ bu bilgisayarda çalışır · yanıtlar yanlış olabilir
     </p>
   </footer>
 

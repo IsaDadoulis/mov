@@ -27,13 +27,13 @@ var MovAskPouli = {
     button.id = "pouli-ask-button";
     button.className = "urlbar-page-action";
     button.setAttribute("role", "button");
-    button.setAttribute("tooltiptext", "Ask Pouli: send what you typed, or ask about this page");
-    button.setAttribute("aria-label", "Ask Pouli");
+    button.setAttribute("tooltiptext", "Kırmızı Kuş’a sor: yazdığınızı gönderin veya bu sayfa hakkında sorun");
+    button.setAttribute("aria-label", "Kırmızı Kuş’a sor");
     const icon = document.createXULElement("image");
     icon.className = "urlbar-icon";
     const label = document.createXULElement("label");
     label.id = "pouli-ask-label";
-    label.setAttribute("value", "Ask Pouli");
+    label.setAttribute("value", "Kırmızı Kuş’a sor");
     button.append(icon, label);
     actions.insertBefore(button, document.getElementById("star-button-box"));
 
@@ -146,10 +146,10 @@ var MovStatusBar = {
     const make = (tag, props = {}) => Object.assign(document.createElementNS(this.HTML, tag), props);
 
     const bar = make("div", { id: "mov-statusbar", role: "status" });
-    this.pouli = make("button", { className: "mov-status-item mov-status-pouli", type: "button", title: "Open Pouli Mou" });
+    this.pouli = make("button", { className: "mov-status-item mov-status-pouli", type: "button", title: "Kırmızı Kuş’u aç" });
     this.pouli.append(make("span", { className: "mov-status-dot" }), make("span", { className: "mov-status-text" }));
     this.blocked = make("span", { className: "mov-status-item" });
-    this.zoom = make("button", { className: "mov-status-item mov-status-zoom", type: "button", title: "Reset zoom" });
+    this.zoom = make("button", { className: "mov-status-item mov-status-zoom", type: "button", title: "Yakınlaştırmayı sıfırla" });
     bar.append(this.pouli, this.blocked, make("span", { className: "mov-status-spacer" }), this.zoom);
     document.getElementById("browser").after(bar);
 
@@ -208,7 +208,7 @@ var MovStatusBar = {
       const tier = Services.prefs.getStringPref("browser.pouli.mode", "fast");
       label = PouliEdition.tiers[tier]?.label || Object.values(PouliEdition.tiers)[0]?.label || label;
     } catch (e) {}
-    this.pouli.querySelector(".mov-status-text").textContent = `Pouli · ${label} · on this device`;
+    this.pouli.querySelector(".mov-status-text").textContent = `Kırmızı Kuş · ${label} · bu bilgisayarda`;
   },
 
   /** Content-blocking events come in bursts while a page loads. */
@@ -264,9 +264,9 @@ var MovStatusBar = {
 
   renderBlockedText() {
     const page = this._pageCount ?? 0;
-    const week = this._weekly == null ? "" : ` · ${this._weekly.toLocaleString()} this week`;
-    this.blocked.textContent = `Ads and trackers blocked: ${page} on this page${week}`;
-    this.blocked.title = "Counted on this computer. See all of it in about:protections.";
+    const week = this._weekly == null ? "" : ` · bu hafta ${this._weekly.toLocaleString("tr-TR")}`;
+    this.blocked.textContent = `Engellenen reklam ve takipçi: bu sayfada ${page}${week}`;
+    this.blocked.title = "Bu bilgisayarda sayılır. Tamamı için: about:protections";
   },
 
   renderZoom() {
