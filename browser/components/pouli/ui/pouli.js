@@ -537,7 +537,7 @@ let talkInstalledCache = null;
 function talkInstalled() {
   if (talkInstalledCache === null) {
     try {
-      talkInstalledCache = PouliTalk.isInstalled();
+      talkInstalledCache = PouliEdition.features.voice && PouliTalk.isInstalled();
     } catch (err) {
       talkInstalledCache = false;
     }
@@ -1024,6 +1024,10 @@ function showVisionOffCard() {
 }
 
 async function addImage(file) {
+  if (!PouliEdition.features.images) {
+    showToast("This edition can't look at pictures. Try a PDF or a text file.");
+    return;
+  }
   if (attachedImages.length >= MAX_IMAGES) {
     showToast(`You can attach up to ${MAX_IMAGES} images per message.`);
     return;
@@ -1296,7 +1300,9 @@ async function pickFile() {
       PouliAttachments.ACCEPT.split(",").map(ext => `*${ext}`).join("; ")
     );
     picker.appendFilter("PDF files", "*.pdf");
+    if (PouliEdition.features.images) {
     picker.appendFilter("Images", "*.png; *.jpg; *.jpeg; *.webp; *.gif; *.bmp");
+  }
     picker.appendFilters(Ci.nsIFilePicker.filterAll);
 
     const result = await new Promise(resolve => picker.open(resolve));
@@ -1394,6 +1400,7 @@ function applyEdition() {
     title.textContent = PouliEdition.name;
   }
   document.title = PouliEdition.name;
+  addCredit();
   if (Pouli.tiers.length <= 1) {
     // One mode: nothing to choose.
     if (modeWrap) {
@@ -1414,6 +1421,26 @@ function applyEdition() {
     if (label) label.textContent = info.label;
     if (desc) desc.textContent = info.description;
   }
+}
+
+/** The notice the model's licence requires, with its link, under the message box. */
+function addCredit() {
+  const banner = document.querySelector(".disclaimer-banner");
+  if (!PouliEdition.credit || !banner || document.getElementById("model-credit")) {
+    return;
+  }
+  const line = document.createElement("p");
+  line.className = "disclaimer-banner";
+  const link = document.createElement("button");
+  link.type = "button";
+  link.id = "model-credit";
+  link.textContent = PouliEdition.credit.text;
+  link.title = PouliEdition.credit.url;
+  link.style.cssText =
+    "padding:0;border:none;background:none;font:inherit;color:inherit;text-decoration:underline;cursor:pointer;";
+  link.addEventListener("click", () => hostWindow()?.openTrustedLinkIn(PouliEdition.credit.url, "tab"));
+  line.append(link);
+  banner.after(line);
 }
 
 // ── Tier Selector ────────────────────────────────────────────────
@@ -1600,7 +1627,7 @@ if (btnPage) {
 const PREF_LOOKUP = "browser.pouli.lookup.wikipedia";
 // Set once the user has seen the explanation (shown the first time it's turned on).
 const PREF_LOOKUP_EXPLAINED = "browser.pouli.lookup.explained";
-const lookupOn = () => Services.prefs.getBoolPref(PREF_LOOKUP, false);
+const lookupOn = () => PouliEdition.features.wikipedia && Services.prefs.getBoolPref(PREF_LOOKUP, false);
 
 const LOOKUP_TITLE_ON =
   "Wikipedia (online) is on.\n" +
@@ -1659,7 +1686,7 @@ function explainLookup() {
  * the switch exists. Never shown to someone who already knows about it.
  */
 function maybeTipLookup(text) {
-  if (lookupTipShown || lookupOn() || Services.io.offline ||
+  if (!PouliEdition.features.wikipedia || lookupTipShown || lookupOn() || Services.io.offline ||
       Services.prefs.getBoolPref(PREF_LOOKUP_EXPLAINED, false) || !factSubject(text)) {
     return;
   }
@@ -1672,7 +1699,7 @@ function maybeTipLookup(text) {
 
 function initLookupToggle() {
   const actions = document.querySelector(".quick-actions");
-  if (!actions || document.getElementById("btn-lookup")) {
+  if (!PouliEdition.features.wikipedia || !actions || document.getElementById("btn-lookup")) {
     return;
   }
   const btn = document.createElement("button");
@@ -1898,7 +1925,7 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
   // Short spoken messages try the agent too, in case a command was misheard.
   // (Offline, a spoken question with no action word goes straight to the chat:
   // there are no websites to open.)
-  if (!images.length && (looksLikeBrowserAction(text) || (voice && !isOffline() && mightBeSpokenCommand(text)))) {
+  if (PouliEdition.features.browserActions && !images.length && (looksLikeBrowserAction(text) || (voice && !isOffline() && mightBeSpokenCommand(text)))) {
     const outcome = await runAction(text, voice?.language || "", !!voice, voice?.signal || null);
     if (outcome !== "none") {
       return outcome;
@@ -1940,7 +1967,7 @@ async function handleMessage(text, { fromInput = false, voice = null } = {}) {
         showImagesInMessage(userMsg, [shot]);
       }
     }
-  } else if (!images.length && VISUAL_QUESTION.test(text)) {
+  } else if (PouliEdition.features.images && !images.length && VISUAL_QUESTION.test(text)) {
     showToast("Tip: switch on “+ page” so Pouli can see the current tab.");
   }
 
@@ -2214,10 +2241,12 @@ function attachEditionUI() {
       isSpeaking: () => !!talkTurn || !!talking,
     },
   };
-  try {
-    attachVoiceUI(api);
-  } catch (err) {
-    console.error("[Pouli] Voice controls failed to attach:", err);
+  if (PouliEdition.features.voice) {
+    try {
+      attachVoiceUI(api);
+    } catch (err) {
+      console.error("[Pouli] Voice controls failed to attach:", err);
+    }
   }
   if (typeof PouliEdition.attachUI === "function") {
     try {

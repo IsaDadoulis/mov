@@ -11,6 +11,7 @@
 import { Preferences } from "chrome://global/content/preferences/Preferences.mjs";
 import { SettingGroupManager } from "chrome://browser/content/preferences/config/SettingGroupManager.mjs";
 
+const { PouliEdition } = ChromeUtils.importESModule("resource:///modules/PouliEdition.sys.mjs");
 const MEMORY_PAGE_URL = "chrome://browser/content/pouli/memory.html";
 // Shared module (one Pouli Talk helper for all of Mov), so importESModule.
 const TALK_URL = "chrome://browser/content/pouli/PouliTalk.sys.mjs";
@@ -19,7 +20,7 @@ const { VOICES } = ChromeUtils.importESModule(TALK_URL);
 /** Is Pouli Talk (the Supertonic voice) installed in this copy of Mov? */
 function talkInstalled() {
   try {
-    return ChromeUtils.importESModule(TALK_URL).PouliTalk.isInstalled();
+    return PouliEdition.features.voice && ChromeUtils.importESModule(TALK_URL).PouliTalk.isInstalled();
   } catch (e) {
     return false;
   }
@@ -30,7 +31,7 @@ let talkSample = null;
 function voiceInstalled() {
   try {
     const { PouliVoice } = ChromeUtils.importESModule("resource:///modules/PouliVoice.sys.mjs");
-    return PouliVoice.isInstalled();
+    return PouliEdition.features.voice && PouliVoice.isInstalled();
   } catch (e) {
     return false;
   }
@@ -49,9 +50,21 @@ Preferences.addAll([
   { id: "browser.pouli.memory.allowPrivateSaves", type: "bool" },
 ]);
 
-Preferences.addSetting({ id: "pouliMode", pref: "browser.pouli.mode" });
-Preferences.addSetting({ id: "pouliVision", pref: "browser.pouli.vision.enabled" });
-Preferences.addSetting({ id: "pouliLookup", pref: "browser.pouli.lookup.wikipedia" });
+Preferences.addSetting({
+  id: "pouliMode",
+  pref: "browser.pouli.mode",
+  visible: () => Object.keys(PouliEdition.tiers).length > 1,
+});
+Preferences.addSetting({
+  id: "pouliVision",
+  pref: "browser.pouli.vision.enabled",
+  visible: () => PouliEdition.features.images,
+});
+Preferences.addSetting({
+  id: "pouliLookup",
+  pref: "browser.pouli.lookup.wikipedia",
+  visible: () => PouliEdition.features.wikipedia,
+});
 Preferences.addSetting({
   id: "pouliVoiceLanguage",
   pref: "browser.pouli.voice.language",

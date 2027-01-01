@@ -35,6 +35,10 @@ const STANDARD = {
   knowledgeCutoff: "early 2025",
   // Another edition's engine to look out for (it shares the GPU). Null: none.
   watchPort: null,
+  // What this edition's assistant can do besides chatting and summarizing.
+  features: { voice: true, images: true, browserActions: true, wikipedia: true },
+  // A notice the model's licence requires in view: { text, url }. Null: none.
+  credit: null,
 
   // Speech-to-text (whisper.cpp server). Model files newest first, looked up
   // in the shared models folder and next to the browser.
@@ -118,6 +122,12 @@ const STANDARD = {
   },
 };
 
+// Editions in the open source tree, chosen by the browser's own name
+// (MOZ_APP_BASENAME in the branding's configure.sh).
+const BUILT_IN_EDITIONS = {
+  Kirmizi: "resource:///modules/PouliKirmiziEdition.sys.mjs",
+};
+
 const SUPER_FOLDER = "pouli_super";
 const SUPER_MODULE = "PouliSuperEdition.sys.mjs";
 const SUPER_HOST = "pouli-super";
@@ -156,6 +166,11 @@ function findSuperFolder() {
 }
 
 function loadEdition() {
+  const builtIn = BUILT_IN_EDITIONS[Services.appinfo.name];
+  if (builtIn) {
+    const { edition } = ChromeUtils.importESModule(builtIn);
+    return Object.freeze({ ...STANDARD, ...edition });
+  }
   const dir = findSuperFolder();
   if (!dir) {
     return STANDARD;

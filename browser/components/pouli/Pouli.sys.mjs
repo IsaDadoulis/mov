@@ -49,7 +49,8 @@ function dateContext() {
     day: "numeric",
   });
   return (
-    `Today's date is ${today}. Your training data ends around ${PouliEdition.knowledgeCutoff}, so you do not know ` +
+    `Today's date is ${today}. Your training data ends ` +
+    `${PouliEdition.knowledgeCutoff ? `around ${PouliEdition.knowledgeCutoff}` : "before today"}, so you do not know ` +
     "what happened after that. For anything that may have changed since (results, releases, " +
     "prices, people's roles, current events), say your information may be out of date instead " +
     "of describing it as current."
@@ -115,23 +116,23 @@ const BROWSER_ACTIONS_NOTE =
 
 const SYSTEM_PROMPTS = {
   fast: [
-    `You are ${PouliEdition.name}, the built-in AI assistant for Mov Browser.`,
+    `You are ${PouliEdition.name}, the built-in AI assistant for ${PouliEdition.browserName} Browser.`,
     "Provide concise, direct, and factual answers for technical, scientific, web, and reference topics.",
-    BROWSER_ACTIONS_NOTE,
+    ...(PouliEdition.features.browserActions ? [BROWSER_ACTIONS_NOTE] : []),
     CORE_GUARDRAILS,
   ].join("\n\n"),
 
   deep: [
     `You are ${PouliEdition.name} operating in Deep Reasoning Mode.`,
     "Focus on structured technical reasoning, software development, data analysis, and mathematics.",
-    BROWSER_ACTIONS_NOTE,
+    ...(PouliEdition.features.browserActions ? [BROWSER_ACTIONS_NOTE] : []),
     CORE_GUARDRAILS,
   ].join("\n\n"),
 
   extended: [
     `You are ${PouliEdition.name} operating in Extended Mode powered by a local native engine.`,
     "Assist with advanced software engineering, code generation, logic problems, and objective STEM subjects.",
-    BROWSER_ACTIONS_NOTE,
+    ...(PouliEdition.features.browserActions ? [BROWSER_ACTIONS_NOTE] : []),
     CORE_GUARDRAILS,
   ].join("\n\n"),
 

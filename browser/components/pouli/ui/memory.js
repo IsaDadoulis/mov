@@ -21,6 +21,7 @@ const prefEnabled = document.getElementById("pref-enabled");
 const prefPrivate = document.getElementById("pref-private");
 const prefVision = document.getElementById("pref-vision");
 const PREF_VISION = "browser.pouli.vision.enabled";
+const { PouliEdition } = ChromeUtils.importESModule("resource:///modules/PouliEdition.sys.mjs");
 const searchInput = document.getElementById("search");
 const clearAllBtn = document.getElementById("clear-all");
 const toastEl = document.getElementById("toast");
@@ -339,5 +340,8 @@ window.addEventListener("unload", () => {
 
 // ── Start ────────────────────────────────────────────────────────
 document.getElementById("profile-name").textContent = profileName();
+if (!PouliEdition.features.images) {
+  prefVision.closest(".setting").remove();
+}
 syncSwitches();
 render();
