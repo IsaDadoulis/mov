@@ -48,7 +48,7 @@ export const edition = {
   tiers: {
     fast: {
       label: "Sohbet",
-      icon: "🐦",
+      icon: "💬",
       description: "Türkçe sohbet ve özet",
       model: "bilge",
       thinks: false,

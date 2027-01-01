@@ -22,3 +22,17 @@ Mov adds or bundles the following:
 Mov ships compiled copies of the filter lists. The sources, the compiler and the full license text are in `browser/components/movshield/`. The same notices are inside the browser at `about:license`.
 
 The Pouli Mou models are modified versions of Qwen 3.5, distributed under the Apache 2.0 license. Mov's source code is released under the Mozilla Public License 2.0.
+
+## Kırmızı Browser (branch `kirmizi`)
+
+Kırmızı Browser is a Turkish edition of Mov. On top of everything above it uses:
+
+- **Dem-Bilge-9B-Instruct-TR** (Q4_K_M), the model behind Kırmızı Kuş. **Built with Bilge / Bilge ile geliştirilmiştir**, https://bilge.gov.tr/license
+  - Base model Bilge-9B-Base: Copyright © 2026 TÜBİTAK BİLGEM
+  - Turkish chat training: merterbak
+  - Packaging, chat template, GGUF metadata and scripts: © 2026 Osman Turgut
+  - Licence: TÜBİTAK Bilge Community License 1.0. The model is not in this repository. Its LICENSE, NOTICE and TRADEMARK.md files have to travel with it.
+- **Mozilla's Turkish translation** (MPL 2.0), from https://github.com/mozilla-l10n/firefox-l10n, adapted by `mov-tools/kirmizi/prepare_l10n.py`.
+- **hunspell-tr**, the Turkish spelling dictionary by the Turkish Data Depository (MPL 2.0), part of the same translation.
+
+Kırmızı Browser is not a TÜBİTAK product. It is not affiliated with, endorsed, tested or approved by TÜBİTAK or TÜBİTAK BİLGEM. "Bilge" is used only to say where the model comes from.
