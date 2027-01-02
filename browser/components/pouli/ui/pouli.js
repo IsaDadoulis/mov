@@ -1200,14 +1200,27 @@ async function readForQuestions(doc, bubble, signal) {
         : "Bilge dosyayı okuyamadı. Sorularınız için dosyada sözcük araması yapılacak."
     );
   }
-  // Both are needed for the first question: get them ready now.
+  loadForQuestions(doc, tier);
+}
+
+/**
+ * Both models are needed for the first question: load them now, in the
+ * background. One after the other: both at once made the whole PC lag.
+ */
+async function loadForQuestions(doc, tier) {
   if (doc.index) {
-    PouliFinder.prepareForQuestions().catch(e => console.warn("[Pouli] The finder didn't start:", e));
+    try {
+      await PouliFinder.prepareForQuestions();
+    } catch (e) {
+      console.warn("[Pouli] The finder didn't start:", e);
+    }
   }
-  PouliNative.ensureRunning(tier).then(
-    () => updateDot("ready"),
-    e => console.warn("[Pouli] The model didn't load in advance:", e)
-  );
+  try {
+    await PouliNative.ensureRunning(tier);
+    updateDot("ready");
+  } catch (e) {
+    console.warn("[Pouli] The model didn't load in advance:", e);
+  }
 }
 
 // ── Files: summarize ─────────────────────────────────────────────

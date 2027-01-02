@@ -293,6 +293,8 @@ class Finder {
       "-m", model.path, "--embedding",
       "--host", HOST, "--port", String(this.#config.port), "--api-key", this.#key,
       "-c", "4096", "-b", "4096", "-ub", "4096", "-np", "1",
+      // Enough for a question (a fraction of a second), and the PC stays usable.
+      "-t", "4", "-tb", "4",
       ...(onGpu ? ["-ngl", "99"] : ["--device", "none"]),
     ];
     const process = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
