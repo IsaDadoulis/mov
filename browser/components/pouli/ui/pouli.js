@@ -1968,6 +1968,7 @@ sumBtn.addEventListener("click", async () => {
     live = createLiveReply(thinking, tier, "Sayfa okunuyor…");
     const res = await Pouli.summarize(page.text, "", {
       tier,
+      title: page.title,
       speaking: !!turn,
       language: turn?.language || "",
       onDelta: live.onDelta,

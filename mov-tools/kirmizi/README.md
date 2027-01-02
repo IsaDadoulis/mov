@@ -25,6 +25,17 @@ Dem-Bilge-9B with those pieces, 9 questions, RTX 3050 with 4 GB, Jan 2, 2027: te
 the right main point 9 times, 5.5 s on average. With the question before the text it was wrong 4 times (for example
 "yes, you have to pay" for state schools).
 
+## How a web page is summarized
+Cut into up to six parts; Dem-Bilge writes one sentence about each, on its own; sentences that say the same are dropped.
+Tried before, on Turkish Wikipedia pages (Jan 2, 2027), and why not:
+
+| In one go, with | Result |
+|---|---|
+| only the first 12,000 characters | only the hero's youth, and one paragraph six times |
+| pieces of the whole page, new rules, DRY sampling | fine on plain text, a loop with changed words on the real page |
+| a grammar: introduction and five points | no endless loop, but repeated points and half sentences |
+| one sentence per part, showing what was written before | good, but it copied from that list |
+
 ## Merging a newer Mov
 Merge, take Mov's version of the files that conflict, run `python3 mov-tools/kirmizi/apply.py`, and fix what it reports.
 In `PouliDocuments.sys.mjs`, `PouliNative.sys.mjs` and `ui/pouli.js` keep Kırmızı's own code for the finder too

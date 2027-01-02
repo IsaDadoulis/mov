@@ -51,9 +51,9 @@ const STANDARD = {
   idleMinutes: 3,
   // Stop an answer that writes the same 200 characters a second time.
   stopRepeats: false,
-  // For summaries of a page, on top of sampling().
-  summaryTemperature: 0,
-  summarySampling: {},
+  // Summarize a page part by part, one sentence each, instead of in one go:
+  // { count, chars, rules, ask(title, part), nothing, grammar, empty }.
+  summaryByParts: null,
 
   // Speech-to-text (whisper.cpp server). Model files newest first, looked up
   // in the shared models folder and next to the browser.

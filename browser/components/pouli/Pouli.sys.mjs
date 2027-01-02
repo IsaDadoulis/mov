@@ -196,19 +196,55 @@ function wholeSentences(text, max) {
   return part.slice(0, ends.at(-1) > max * 0.3 ? ends.at(-1) : max).trim();
 }
 
+/** Without the references, notes and links below an article. */
+function articleOnly(rawText) {
+  const text = rawText.trim();
+  for (const m of text.matchAll(AFTER_ARTICLE)) {
+    if (m.index > text.length * 0.4) {
+      return text.slice(0, m.index);
+    }
+  }
+  return text;
+}
+
+/**
+ * The beginning of each of up to `count` equal parts of an article, at most
+ * `chars` characters each, in whole sentences. Short pages get fewer parts.
+ */
+export function splitIntoParts(rawText, count, chars) {
+  // [1], [2]: marks of footnotes. The model went on counting them.
+  const text = articleOnly(rawText.replace(/\[(?:\d{1,3}|[a-z]|not \d+)\]/g, ""));
+  const n = Math.max(1, Math.min(count, Math.round(text.length / 900)));
+  const step = text.length / n;
+  const parts = [];
+  for (let i = 0; i < n; i++) {
+    let part = text.slice(Math.round(i * step), Math.round((i + 1) * step));
+    if (i) {
+      SENTENCE_BREAK.lastIndex = 0;
+      const first = SENTENCE_BREAK.exec(part.slice(0, 1500));
+      part = first ? part.slice(first.index + first[0].length) : part;
+    }
+    parts.push(wholeSentences(part, chars));
+  }
+  return parts.filter((part, i) => !i || part.length > 200);
+}
+
+/** Do two sentences say the same? Compares the beginnings of their words. */
+export function saysTheSame(a, b) {
+  const [x, y] = [a, b].map(
+    t => new Set((t.toLocaleLowerCase("tr").match(/[\p{L}\p{N}]{3,}/gu) || []).map(w => w.slice(0, 5)))
+  );
+  const common = [...x].filter(w => y.has(w)).length;
+  return common >= 0.6 * Math.min(x.size, y.size);
+}
+
 /**
  * At most `max` characters that stand for the whole text: its beginning, where
  * an article says what it's about, and pieces from evenly spread places in the
  * rest. Only the beginning of a life story would end in the hero's youth.
  */
 export function coverWholeText(rawText, max) {
-  let text = rawText.trim();
-  for (const m of text.matchAll(AFTER_ARTICLE)) {
-    if (m.index > text.length * 0.4) {
-      text = text.slice(0, m.index);
-      break;
-    }
-  }
+  const text = articleOnly(rawText);
   if (text.length <= max) {
     return text;
   }
@@ -330,6 +366,9 @@ export const Pouli = {
     }
 
     const tier = opts.tier || this.currentTier;
+    if (PouliEdition.summaryByParts && !focus && !opts.speaking) {
+      return this._summarizeByParts(rawText, tier, opts);
+    }
     // ~3,000 tokens of page text: enough to get past a Wikipedia infobox into
     // the article itself (4,000 characters often held only the infobox).
     // chatCompletionFitted trims further if the context is tight.
@@ -351,8 +390,7 @@ export const Pouli = {
         },
         { role: "user", content: userPrompt },
       ],
-      temperature: PouliEdition.summaryTemperature,
-      sampling: PouliEdition.summarySampling,
+      temperature: 0.0,
       // A 200-word summary is ~300 tokens; the rest is headroom.
       maxTokens: 700,
       tier,
@@ -368,6 +406,52 @@ export const Pouli = {
     return {
       text: outputCheck.sanitizedText,
       metrics: { inferenceTime },
+      tier,
+      blocked: !outputCheck.safe,
+    };
+  },
+
+  /** One sentence about each part of the page (edition setting summaryByParts). */
+  async _summarizeByParts(rawText, tier, opts) {
+    const setting = PouliEdition.summaryByParts;
+    const startTime = Date.now();
+    const title = String(opts.title || "").replace(/[<>\n]/g, " ").slice(0, 150);
+    const points = [];
+    const show = list => list.map(p => `• ${p}`).join("\n");
+
+    for (const part of splitIntoParts(rawText, setting.count, setting.chars)) {
+      const result = await PouliNative.chatCompletionFitted({
+        messages: [
+          { role: "system", content: setting.rules },
+          { role: "user", content: setting.ask(title, part) },
+        ],
+        temperature: 0.0,
+        sampling: { grammar: setting.grammar },
+        maxTokens: 160,
+        tier,
+        detailed: true,
+        onDelta: delta => {
+          const text = (delta.content || "").trim();
+          // "YO" on its way to "YOK" isn't an answer yet.
+          if (text && !setting.nothing.startsWith(text)) {
+            opts.onDelta?.({ content: show([...points, text]), reasoning: "" });
+          }
+        },
+        signal: opts.signal || null,
+      });
+      const point = (result.content || "").trim();
+      // Without a full stop it was cut off: better no point than half of one.
+      const isWhole = result.finishReason !== "length" && /[.!?]["”’)]?$/.test(point);
+      if (isWhole && !points.some(p => saysTheSame(p, point))) {
+        points.push(point);
+      }
+      opts.onDelta?.({ content: show(points), reasoning: "" });
+    }
+
+    const outputCheck = PouliGuardrails.verifyOutput(points.length ? show(points) : setting.empty);
+    return {
+      text: outputCheck.sanitizedText,
+      metrics: { inferenceTime: Date.now() - startTime },
       tier,
       blocked: !outputCheck.safe,
     };
