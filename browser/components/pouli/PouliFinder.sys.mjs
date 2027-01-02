@@ -50,6 +50,27 @@ function randomKey() {
 
 const sleep = ms => new Promise(resolve => lazy.setTimeout(resolve, ms));
 
+/**
+ * fetch() and read the answer, with a time limit. AbortSignal.timeout() needs a
+ * window ("Could not find window"), which a system module doesn't have.
+ */
+async function request(url, { timeoutMs, signal = null, ...options }, read) {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  const timer = lazy.setTimeout(stop, timeoutMs);
+  signal?.addEventListener("abort", stop);
+  try {
+    throwIfAborted(signal);
+    return await read(await fetch(url, { ...options, signal: controller.signal }));
+  } catch (err) {
+    throwIfAborted(signal);
+    throw controller.signal.aborted ? new Error(`No answer after ${timeoutMs} ms.`) : err;
+  } finally {
+    lazy.clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
 function throwIfAborted(signal) {
   if (signal?.aborted) {
     throw new DOMException("Stopped by user", "AbortError");
@@ -284,22 +305,24 @@ class Finder {
     console.log(`[PouliFinder] Starting ${model.leafName} on the ${onGpu ? "graphics card" : "processor"}`);
 
     const started = Date.now();
+    let lastError = null;
     for (;;) {
       if (signal?.aborted || Date.now() - started > START_TIMEOUT_MS) {
         this.stop();
         throwIfAborted(signal);
-        throw new Error("The finder wasn't ready in time.");
+        throw new Error("The finder wasn't ready in time.", { cause: lastError });
       }
       if (this.#process !== process || !process.isRunning) {
         this.#process = null;
         throw new Error("The finder closed while starting.");
       }
       try {
-        const response = await fetch(`${this.#url}/health`, { signal: AbortSignal.timeout(2000) });
-        if (response.ok) {
+        if (await request(`${this.#url}/health`, { timeoutMs: 2000 }, response => response.ok)) {
           break;
         }
-      } catch (_) {}
+      } catch (err) {
+        lastError = err; // normal until the engine listens
+      }
       await sleep(250);
     }
     this.#resetIdleTimer();
@@ -307,18 +330,23 @@ class Finder {
 
   /** The text as a list of numbers, scaled to length 1. */
   async #embed(text, signal) {
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const response = await fetch(`${this.#url}/v1/embeddings`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.#key}` },
-      body: JSON.stringify({ input: text }),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    if (!response.ok) {
-      // 401: something else answers on this port.
-      throw new Error(`The finder answered with HTTP ${response.status}.`);
-    }
-    const numbers = (await response.json())?.data?.[0]?.embedding;
+    const numbers = await request(
+      `${this.#url}/v1/embeddings`,
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        signal,
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.#key}` },
+        body: JSON.stringify({ input: text }),
+      },
+      async response => {
+        if (!response.ok) {
+          // 401: something else answers on this port.
+          throw new Error(`The finder answered with HTTP ${response.status}.`);
+        }
+        return (await response.json())?.data?.[0]?.embedding;
+      }
+    );
     if (!Array.isArray(numbers) || !numbers.length) {
       throw new Error("The finder sent no numbers.");
     }
