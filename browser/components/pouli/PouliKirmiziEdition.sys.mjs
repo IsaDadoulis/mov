@@ -44,6 +44,9 @@ export const edition = {
   // On a small graphics card the long first prompt would keep the model busy
   // for most of a minute, just when the first question comes.
   warmUp: false,
+  // A file is read by the finder first, which needs the graphics card: a model
+  // loaded before that would be thrown out and loaded a second time.
+  loadWhenNeeded: true,
   // One model, and loading it again takes a while.
   idleMinutes: 10,
   // Dem-Bilge wrote one paragraph six times in a summary (Jan 2, 2027).
@@ -51,7 +54,20 @@ export const edition = {
   // DRY makes it costly to continue a run of 12 tokens that was there before.
   // Names and dates are shorter, so they aren't affected.
   summaryTemperature: 0.2,
-  summarySampling: { dry_multiplier: 0.8, dry_base: 1.75, dry_allowed_length: 12, dry_penalty_last_n: 700 },
+  // The grammar allows one introduction and five points, then only the end. The
+  // instructions alone weren't enough: on a real page the model wrote 26 points,
+  // the same ones with other words and years (Jan 2, 2027).
+  summarySampling: {
+    dry_multiplier: 0.8,
+    dry_base: 1.75,
+    dry_allowed_length: 12,
+    dry_penalty_last_n: 700,
+    grammar: [
+      'root ::= intro "\\n\\n" point "\\n" point "\\n" point "\\n" point "\\n" point',
+      "intro ::= [^\\n•*#]{40,420}",
+      'point ::= "• " [^\\n•*#]{15,260}',
+    ].join("\n"),
+  },
 
   models: {
     bilge: {

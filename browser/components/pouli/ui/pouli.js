@@ -1224,6 +1224,7 @@ async function readForQuestions(doc, bubble, signal) {
  * background. One after the other: both at once made the whole PC lag.
  */
 async function loadForQuestions(doc, tier) {
+  loadingModel = true; // typing meanwhile must not start a second load
   if (doc.index) {
     try {
       await PouliFinder.prepareForQuestions();
@@ -1236,6 +1237,8 @@ async function loadForQuestions(doc, tier) {
     updateDot("ready");
   } catch (e) {
     console.warn("[Pouli] The model didn't load in advance:", e);
+  } finally {
+    loadingModel = false;
   }
 }
 
@@ -1873,11 +1876,43 @@ function truncate(text, maxChars = 3200) {
 }
 
 // ── Engine init ──────────────────────────────────────────────────
+let loadingModel = false;
+
+/**
+ * Load the model while the user is still typing (edition setting
+ * loadWhenNeeded). Files and summaries load it themselves.
+ */
+async function loadWhileTyping() {
+  if (loadingModel || busy || PouliNative.isReadyFor(Pouli.currentTier)) {
+    return;
+  }
+  loadingModel = true;
+  updateDot("loading");
+  try {
+    await Pouli.init();
+    updateDot("ready");
+  } catch (e) {
+    // Sending the message tries again and shows what went wrong. A file that
+    // was attached meanwhile stops this load on purpose.
+    if (e?.message !== "ENGINE_START_REPLACED") {
+      updateDot("error");
+      console.error("[Pouli] Loading while typing failed:", e);
+    }
+  } finally {
+    loadingModel = false;
+  }
+}
+
 async function initEngine() {
   updateDot("loading");
   applyEdition();
   initTierSelector();
   refreshMemoryState();
+  if (PouliEdition.loadWhenNeeded) {
+    updateDot("");
+    inputEl.addEventListener("input", loadWhileTyping);
+    return;
+  }
   // One status line while the model loads; removed once it's ready (the green
   // dot says so). Failures still show as a notice below.
   const startNote = addSystem(`${PouliEdition.name} uyanıyor… (model bu bilgisayarda yükleniyor; ilk açılış birkaç dakika sürebilir)`);

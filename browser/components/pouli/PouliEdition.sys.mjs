@@ -44,6 +44,9 @@ const STANDARD = {
   finder: null,
   // Run one long prompt after loading, so the first answer isn't slower.
   warmUp: true,
+  // Load the model when the user starts to type, attaches a file or asks for a
+  // summary, instead of when the panel opens.
+  loadWhenNeeded: false,
   // Unload the model after this long without use, to free the memory.
   idleMinutes: 3,
   // Stop an answer that writes the same 200 characters a second time.
