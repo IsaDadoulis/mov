@@ -23,8 +23,8 @@
 
   // [label, action, text, icon path]
   const CHIPS = [
-    ["Bir konuyu anlat", "fill", "Şunu kısaca anlatır mısın: ", "M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"],
-    ["Bir metni sadeleştir", "fill", "Şu metni daha sade bir dille yaz:\n", "M5 12h14M12 5v14M5 5l14 14"],
+    ["Bir konuyu anlat", "fill", "Şunu kısaca anlatır mısın: ", "M4 5h16v11H11l-4 4v-4H4zM8 9h8M8 12h5"],
+    ["Bir metni sadeleştir", "fill", "Şu metni daha sade bir dille yaz:\n", "M4 6h16M4 11h11M4 16h7M18 11v8M15 16l3 3 3-3"],
     ["Bir PDF özetle", "attach", "", "M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"],
   ];
 

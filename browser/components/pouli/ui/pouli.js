@@ -950,7 +950,7 @@ function showAttachment(doc) {
   }
   attachmentMeta.textContent = meta;
   attachmentEl.hidden = false;
-  inputEl.placeholder = `${doc.name} hakkında sorun…`;
+  inputEl.placeholder = "Bu dosya hakkında sorun…";
 }
 
 function clearAttachment() {

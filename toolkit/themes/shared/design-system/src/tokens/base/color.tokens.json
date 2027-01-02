@@ -524,8 +524,8 @@
     "primary": {
       "@base": {
         "value": {
-          "light": "#6d28d9",
-          "dark": "#a78bfa",
+          "light": "#b91c1c",
+          "dark": "#f87171",
           "nativeTheme": "AccentColor",
           "forcedColors": "ButtonText"
         }
@@ -533,24 +533,24 @@
       "hover": {
         "value": {
           "forcedColors": "SelectedItem",
-          "light": "#5b21b6",
-          "dark": "#c4b5fd",
+          "light": "#991b1b",
+          "dark": "#fca5a5",
           "nativeTheme": "color-mix(in srgb, black 10%, {color.accent.primary.@base})"
         }
       },
       "active": {
         "value": {
           "forcedColors": "{color.accent.primary.hover}",
-          "light": "#4c1d95",
-          "dark": "#ddd6fe",
+          "light": "#7f1d1d",
+          "dark": "#fecaca",
           "nativeTheme": "color-mix(in srgb, black 20%, {color.accent.primary.@base})"
         }
       },
       "selected": {
         "value": {
           "forcedColors": "SelectedItem",
-          "light": "#6d28d9",
-          "dark": "#a78bfa",
+          "light": "#b91c1c",
+          "dark": "#f87171",
           "nativeTheme": "SelectedItem"
         }
       }

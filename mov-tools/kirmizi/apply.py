@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 COLORS = {
     "#6d28d9": "#b91c1c", "#7c3aed": "#dc2626", "#a78bfa": "#f87171", "#c4b5fd": "#fca5a5", "#ede9fe": "#fee2e2",
     "#2e2650": "#4a1d1d", "#4f46e5": "#be123c", "#818cf8": "#fb7185", "#d8b4fe": "#fca5a5",
+    "#5b21b6": "#991b1b", "#4c1d95": "#7f1d1d", "#ddd6fe": "#fecaca",
     "139, 92, 246": "220, 38, 38", "109, 40, 217": "185, 28, 28",
 }
 COLOR_FILES = [
@@ -27,6 +28,10 @@ COLOR_FILES = [
     "browser/components/pouli/ui/pouli.js", "browser/components/pouli/ui/pouli-newtab.js",
     "browser/components/movshield/actors/MovShieldChild.sys.mjs", "browser/components/movshield/icons/movshield.svg",
     "browser/components/movshield/ui/movshield.css", "browser/themes/shared/mov-crisp.css",
+    # The accent of every button, link and checkbox (the .css files are made from the .json).
+    "toolkit/themes/shared/design-system/dist/tokens-platform.css",
+    "toolkit/themes/shared/design-system/dist/tokens-shared.css",
+    "toolkit/themes/shared/design-system/src/tokens/base/color.tokens.json",
 ]
 
 

@@ -89,9 +89,9 @@
   --card-gap: var(--space-medium);
   /** color **/
   --color-accent-attention: light-dark(var(--color-green-40), var(--color-green-30));
-  --color-accent-primary: light-dark(var(--color-violet-50), var(--color-violet-30));
-  --color-accent-primary-hover: light-dark(var(--color-violet-60), var(--color-violet-20));
-  --color-accent-primary-active: light-dark(var(--color-violet-70), var(--color-violet-10));
+  --color-accent-primary: light-dark(#b91c1c, #f87171); /* Kırmızı */
+  --color-accent-primary-hover: light-dark(#991b1b, #fca5a5); /* Kırmızı */
+  --color-accent-primary-active: light-dark(#7f1d1d, #fecaca); /* Kırmızı */
   --color-accent-primary-selected: var(--button-background-color-primary-active);
   --color-blue-0: #ECF3F8;
   --color-blue-10: #C5EAFE;

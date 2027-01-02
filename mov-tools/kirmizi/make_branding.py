@@ -256,8 +256,11 @@ trademarkInfo = { " " }
 -firefox-suggest-brand-name = Kırmızı Önerileri
 """, encoding="utf-8", newline="\n")
     draw_pictures(args.font)
-    for name in ("about-wordmark.svg", "firefox-wordmark.svg"):
-        (DST / "content" / name).write_text(wordmark(args.font, "Kırmızı"), encoding="utf-8", newline="\n")
+    # The About window is always dark. The new tab page brings its own colour, light or dark.
+    word = wordmark(args.font, "Kırmızı")
+    (DST / "content/about-wordmark.svg").write_text(word, encoding="utf-8", newline="\n")
+    (DST / "content/firefox-wordmark.svg").write_text(
+        word.replace('fill="#ffffff"', 'fill="context-fill"'), encoding="utf-8", newline="\n")
     for path in DST.rglob("*"):
         old = SRC / path.relative_to(DST)
         if path.suffix in (".png", ".bmp", ".ico") and path.read_bytes() == old.read_bytes() and path.name not in KEEP:

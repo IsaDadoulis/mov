@@ -34,6 +34,9 @@ TEXTS = {
         ("Search YouTube for…", "Bir konuyu anlat…"),
         ("Explain this code:&#10;", "Şu metni daha sade bir dille yaz:&#10;"),
         ("Explain a piece of code", "Bir metni sadeleştir"),
+        # Icons that fit: a speech bubble, and lines getting shorter
+        ('<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>Bir konuyu anlat', '<path d="M4 5h16v11H11l-4 4v-4H4zM8 9h8M8 12h5"/></svg>Bir konuyu anlat'),
+        ('<path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"/></svg>Bir metni sadeleştir', '<path d="M4 6h16M4 11h11M4 16h7M18 11v8M15 16l3 3 3-3"/></svg>Bir metni sadeleştir'),
         ('id="toast-undo">Undo', 'id="toast-undo">Geri al'),
         ("Remember this?", "Bunu hatırlayayım mı?"),
         ("What Pouli should remember", "Kırmızı Kuş’un hatırlayacağı şey"),
@@ -94,7 +97,7 @@ TEXTS = {
          "`, ilk ${doc.pages[doc.pages.length - 1]?.page ?? PouliAttachments.MAX_PDF_PAGES} sayfa okundu`"),
         ("k characters`", " bin karakter`"),
         ('", beginning only"', '", yalnızca baş kısmı"'),
-        ("`Ask about ${doc.name}…`", "`${doc.name} hakkında sorun…`"),
+        ("`Ask about ${doc.name}…`", '"Bu dosya hakkında sorun…"'),
         ("This edition can't look at pictures. Try a PDF or a text file.",
          "Kırmızı Kuş resimlere bakamaz. Bir PDF veya metin dosyası deneyin."),
         ("Wait for Pouli to finish, then attach the file.", "Kırmızı Kuş bitirsin, sonra dosyayı ekleyin."),
@@ -507,6 +510,8 @@ TEXTS = {
         ('["Explain a piece of code", "fill", "Explain this code:\\n"', '["Bir konuyu anlat", "fill", "Şunu kısaca anlatır mısın: "'),
         ('["Solve a maths problem", "fill", "Solve step by step: "', '["Bir metni sadeleştir", "fill", "Şu metni daha sade bir dille yaz:\\n"'),
         ('["Summarize a PDF"', '["Bir PDF özetle"'),
+        ('"M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"', '"M4 5h16v11H11l-4 4v-4H4zM8 9h8M8 12h5"'),
+        ('"M5 12h14M12 5v14M5 5l14 14"', '"M4 6h16M4 11h11M4 16h7M18 11v8M15 16l3 3 3-3"'),
         ('"Ask Pouli Mou"', '"Kırmızı Kuş’a sor"'),
     ],
     "browser/components/sidebar/browser-sidebar.js": [
@@ -515,6 +520,15 @@ TEXTS = {
 """, """        label: "Kırmızı Kuş",
         tooltiptext: "Kırmızı Kuş",
 """),
+    ],
+    # Not a text: the new tab page has its own accent colour (the border of the pencil button, for example).
+    "browser/extensions/newtab/css/nova/activity-stream.css": [
+        ("--color-accent-primary: light-dark(var(--color-violet-50), var(--color-violet-30));",
+         "--color-accent-primary: light-dark(#b91c1c, #f87171); /* Kırmızı */"),
+        ("--color-accent-primary-hover: light-dark(var(--color-violet-60), var(--color-violet-20));",
+         "--color-accent-primary-hover: light-dark(#991b1b, #fca5a5); /* Kırmızı */"),
+        ("--color-accent-primary-active: light-dark(var(--color-violet-70), var(--color-violet-10));",
+         "--color-accent-primary-active: light-dark(#7f1d1d, #fecaca); /* Kırmızı */"),
     ],
     # ── The ad blocker's button ───────────────────────────────────
     "browser/components/movshield/ui/movshield-window.js": [

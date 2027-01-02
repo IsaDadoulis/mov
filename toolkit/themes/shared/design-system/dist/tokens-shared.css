@@ -182,10 +182,10 @@
 
     /** color **/
     --color-accent-attention: light-dark(#2ac3a2, #54ffbd);
-    --color-accent-primary: light-dark(#6d28d9, #a78bfa);
-    --color-accent-primary-hover: light-dark(#5b21b6, #c4b5fd);
-    --color-accent-primary-active: light-dark(#4c1d95, #ddd6fe);
-    --color-accent-primary-selected: light-dark(#6d28d9, #a78bfa);
+    --color-accent-primary: light-dark(#b91c1c, #f87171);
+    --color-accent-primary-hover: light-dark(#991b1b, #fca5a5);
+    --color-accent-primary-active: light-dark(#7f1d1d, #fecaca);
+    --color-accent-primary-selected: light-dark(#b91c1c, #f87171);
     --color-black: #000000;
     --color-black-alpha-10: oklch(0 0 0 / 10%);
     --color-black-alpha-20: oklch(0 0 0 / 20%);
