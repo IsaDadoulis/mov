@@ -179,6 +179,56 @@ const ASKS_LIVE =
 // …but not when the user wants the idea explained.
 const ASKS_MEANING = /\b(?:explain|mean(?:s|ing)?|what (?:is|are) (?:an? )?(?:exchange rates?|weather)|how do(?:es)?|why)\b|nedir|ne demek|açıkla|neden|شو يعني|ما معنى|اشرح|ليش|لماذا|τι σημαίνει|εξήγησε|γιατί/i;
 
+// A sentence ends after a word, not after "II." or "s.".
+const SENTENCE_BREAK = /[\p{Ll})\]"”’]{2}[.!?]["”’)]?(?:\[\d+\])*\s+/gu;
+// What follows the article itself, on a line of its own.
+const AFTER_ARTICLE =
+  /\n\s*(?:Kaynakça|Kaynaklar|Notlar|Dipnotlar|Dış bağlantılar|Ayrıca bakınız|References|Notes|External links|See also)\s*(?=\n)/gi;
+const WINDOW_CHARS = 700;
+
+/** The first whole sentences of `text`, at most `max` characters. */
+function wholeSentences(text, max) {
+  if (text.length <= max) {
+    return text.trim();
+  }
+  const part = text.slice(0, max);
+  const ends = [...part.matchAll(SENTENCE_BREAK)].map(m => m.index + m[0].length);
+  return part.slice(0, ends.at(-1) > max * 0.3 ? ends.at(-1) : max).trim();
+}
+
+/**
+ * At most `max` characters that stand for the whole text: its beginning, where
+ * an article says what it's about, and pieces from evenly spread places in the
+ * rest. Only the beginning of a life story would end in the hero's youth.
+ */
+export function coverWholeText(rawText, max) {
+  let text = rawText.trim();
+  for (const m of text.matchAll(AFTER_ARTICLE)) {
+    if (m.index > text.length * 0.4) {
+      text = text.slice(0, m.index);
+      break;
+    }
+  }
+  if (text.length <= max) {
+    return text;
+  }
+  const beginning = wholeSentences(text, Math.round(max * 0.4));
+  const rest = text.slice(beginning.length);
+  const count = Math.floor((max - beginning.length) / (WINDOW_CHARS + 2));
+  const step = rest.length / count;
+  const parts = [beginning];
+  for (let i = 0; i < count; i++) {
+    let window = rest.slice(Math.round(i * step), Math.round(i * step) + Math.round(Math.min(step, WINDOW_CHARS * 2)));
+    if (i) {
+      SENTENCE_BREAK.lastIndex = 0;
+      const first = SENTENCE_BREAK.exec(window);
+      window = first ? window.slice(first.index + first[0].length) : window;
+    }
+    parts.push(wholeSentences(window, WINDOW_CHARS));
+  }
+  return parts.filter(Boolean).join("\n\n");
+}
+
 export const Pouli = {
   _status: "idle",
   _error: null,
@@ -283,7 +333,7 @@ export const Pouli = {
     // ~3,000 tokens of page text: enough to get past a Wikipedia infobox into
     // the article itself (4,000 characters often held only the infobox).
     // chatCompletionFitted trims further if the context is tight.
-    const cleanText = rawText.trim().slice(0, 12000);
+    const cleanText = coverWholeText(rawText, 12000);
     const userPrompt = focus
       ? `Bu sayfayı "${focus}" konusuna odaklanarak özetle:\n\n<page>\n${cleanText}\n</page>`
       : `Bu sayfayı özetle:\n\n<page>\n${cleanText}\n</page>`;

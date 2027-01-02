@@ -939,6 +939,16 @@ export class PouliNativeManager {
         this.#resetIdleTimer();
         state.buffer += decoder.decode(value, { stream: true });
         if (consumeSseLines(state)) {
+          const repeatAt = PouliEdition.stopRepeats ? repeatStart(state.content) : -1;
+          if (repeatAt > 0) {
+            // Caught in a loop: keep what came before it. Closing the stream
+            // makes the engine stop writing.
+            state.content = state.content.slice(0, repeatAt).trimEnd();
+            state.finishReason = "stop";
+            onDelta({ content: state.content, reasoning: state.reasoning });
+            await reader.cancel().catch(() => {});
+            break;
+          }
           onDelta({ content: state.content, reasoning: state.reasoning });
         }
       }
@@ -1151,6 +1161,30 @@ export function parseGpuChoice(listOutput) {
     .filter(d => !INTEGRATED_GPU.test(d.name))
     .sort((a, b) => b.totalMiB - a.totalMiB);
   return dedicated.length ? dedicated[0] : null;
+}
+
+const REPEAT_CHARS = 200;
+
+/**
+ * Small models can get caught in a loop and write the same paragraph until the
+ * space runs out. If the last 200 characters were already written before:
+ * where the second copy starts. Otherwise -1.
+ */
+export function repeatStart(text) {
+  const tailAt = text.length - REPEAT_CHARS;
+  if (tailAt < REPEAT_CHARS) {
+    return -1;
+  }
+  let first = text.indexOf(text.slice(tailAt));
+  if (first < 0 || first > tailAt - REPEAT_CHARS) {
+    return -1;
+  }
+  let second = tailAt;
+  while (first > 0 && second > first + REPEAT_CHARS && text[first - 1] === text[second - 1]) {
+    first--;
+    second--;
+  }
+  return second;
 }
 
 /**

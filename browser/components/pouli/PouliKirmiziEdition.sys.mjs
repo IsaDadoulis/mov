@@ -46,6 +46,8 @@ export const edition = {
   warmUp: false,
   // One model, and loading it again takes a while.
   idleMinutes: 10,
+  // Dem-Bilge wrote one paragraph six times in a summary (Jan 2, 2027).
+  stopRepeats: true,
 
   models: {
     bilge: {

@@ -46,6 +46,8 @@ const STANDARD = {
   warmUp: true,
   // Unload the model after this long without use, to free the memory.
   idleMinutes: 3,
+  // Stop an answer that writes the same 200 characters a second time.
+  stopRepeats: false,
 
   // Speech-to-text (whisper.cpp server). Model files newest first, looked up
   // in the shared models folder and next to the browser.
