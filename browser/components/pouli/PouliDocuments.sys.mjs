@@ -76,10 +76,13 @@ const DOC_WORDS = new Set([
   "summary", "summarize", "section", "chapter", "paper", "article", "report",
 ]);
 
-// Passages per question when PouliFinder chose them. In the test with the
-// Turkish constitution the right article was among its first three in 22 of 24
-// questions, and never fourth or fifth. Fewer passages mean a faster answer.
-const FOUND_PASSAGES = 4;
+// Passages per question when PouliFinder chose them: up to three, without those
+// that fit clearly worse than the best. In the test with the Turkish
+// constitution (24 questions, Jan 2, 2027) that kept the right article as often
+// as four passages did (22 times), with 2.25 on average. Side passages made the
+// model talk about things nobody asked, and every one takes time to read.
+const FOUND_PASSAGES = 3;
+const FOUND_MIN_SHARE = 0.85;
 
 const QA_CHUNK_CHARS = 1200;
 const QA_CHUNK_OVERLAP = 150;
@@ -397,19 +400,25 @@ function summaryText(doc) {
   return textForSummary(doc.pages.map(p => ({ ...p, text: withoutLawNotes(p.text) })));
 }
 
-/** The user message for a question: question, rules, then the passages. */
-function questionPrompt(doc, question, chosen, how) {
+/**
+ * The user message for a question: the passages, the rules, then the question.
+ * With the question first, the same model answered "yes, you have to pay" to
+ * "Okula para ödemek zorunda mıyım?" (mov-tools/kirmizi/README.md).
+ */
+function questionPrompt(doc, question, chosen, how = "") {
+  const isPdf = doc.kind === "pdf";
   const passages = chosen
-    .map(c => (doc.kind === "pdf" ? `[Sayfa ${c.page}]\n${c.text}` : c.text))
+    .map(c => (isPdf ? `[Sayfa ${c.page}]\n${c.text}` : c.text))
     .join("\n\n");
   const prompt =
-    `${question}\n\n` +
-    `(Aşağıdaki ekli dosyaya göre yanıtla: "${attr(doc.name)}". ${how} ` +
-    "Önce soruya doğrudan yanıt ver, sonra gerekiyorsa en fazla üç cümleyle açıkla. " +
-    "Soruyla ilgisi olmayan bölümleri anlatma. Yalnızca bu metne dayan" +
-    (doc.kind === "pdf" ? " ve yanıtın hangi sayfada olduğunu yaz" : "") +
-    ". Yanıt bu metinde yoksa tahmin etme, dosyada bulamadığını söyle.)\n\n" +
-    `<source_document title="${attr(doc.name)}">\n${passages}\n</source_document>`;
+    `<source_document title="${attr(doc.name)}">\n${passages}\n</source_document>\n\n` +
+    `(Yalnızca ekli dosyanın yukarıdaki bölümlerine göre yanıtla: "${attr(doc.name)}". ${how ? `${how} ` : ""}` +
+    "En fazla üç kısa cümle yaz. İlk cümle soruya doğrudan yanıt versin. " +
+    "Bir kural ve istisnası varsa ilk cümlede kuralı, ikinci cümlede istisnayı söyle. " +
+    (isPdf ? "Son cümlede madde ve sayfa numarasını ver. " : "") +
+    "Metinde yazmayan hiçbir şeyi ekleme, sorulmayan konuları anlatma. " +
+    "Yanıt bu bölümlerde yoksa yalnızca bu dosyada bulamadığını söyle.)\n\n" +
+    `Soru: ${question}`;
   return { prompt, pagesUsed: [...new Set(chosen.map(c => c.page))] };
 }
 
@@ -484,7 +493,8 @@ export const PouliDocuments = {
     if (found?.length) {
       const chosen = [];
       let used = 0;
-      for (const piece of found.slice(0, FOUND_PASSAGES)) {
+      const good = found.slice(0, FOUND_PASSAGES).filter(p => p.score >= FOUND_MIN_SHARE * found[0].score);
+      for (const piece of good) {
         const tokens = estimateTokens(piece.text);
         if (!chosen.length || used + tokens <= budget) {
           chosen.push(piece);
@@ -492,10 +502,10 @@ export const PouliDocuments = {
         }
       }
       // Best first: that's what a small model pays most attention to.
-      return questionPrompt(doc, question, chosen, "Bunlar dosyanın soruyla en ilgili bölümleridir, en ilgilisi en başta.");
+      return questionPrompt(doc, question, chosen);
     }
     if (this.fitsWhole(doc, tier)) {
-      return questionPrompt(doc, question, doc.chunks, "Bu, dosyanın tamamıdır.");
+      return questionPrompt(doc, question, doc.chunks);
     }
     const n = doc.chunks.length || 1;
     // Drop words about the file itself, and words found in most passages

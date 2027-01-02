@@ -841,9 +841,17 @@ function createLiveReply(el, tier, initialText) {
     }
     chatEl.scrollTop = chatEl.scrollHeight;
   };
-  // Keep the seconds counter moving even between streamed chunks.
+  // Keep the seconds counter moving even between streamed chunks. Without
+  // thinking, show the seconds too, or a slow start looks like a hang.
   const ticker = setInterval(() => {
-    if (!shownContent && latest.reasoning) render();
+    if (shownContent) {
+      return;
+    }
+    if (latest.reasoning) {
+      render();
+    } else if (status.isConnected) {
+      status.textContent = `${initialText} ${Math.round((Date.now() - started) / 1000)} sn`;
+    }
   }, 1000);
 
   return {
@@ -1185,12 +1193,18 @@ async function readForQuestions(doc, bubble, signal) {
   if (!PouliFinder.isInstalled() || PouliDocuments.fitsWhole(doc, tier)) {
     return;
   }
-  bubble.set("Bilge hazırlanıyor…");
+  const started = Date.now();
+  const showSeconds = () => bubble.set(`Bilge hazırlanıyor… ${Math.round((Date.now() - started) / 1000)} sn`);
+  showSeconds();
+  const ticker = setInterval(showSeconds, 1000);
   updateDot("loading");
   try {
     doc.index = await PouliFinder.read(doc.pages, {
       signal,
-      onProgress: ({ done, total }) => bubble.set(`Bilge dosyayı okuyor: %${Math.round((done / total) * 100)}…`),
+      onProgress: ({ done, total }) => {
+        clearInterval(ticker);
+        bubble.set(`Bilge dosyayı okuyor: %${Math.round((done / total) * 100)}…`);
+      },
     });
   } catch (e) {
     console.error("[Pouli] The finder failed:", e);
@@ -1199,6 +1213,8 @@ async function readForQuestions(doc, bubble, signal) {
         ? "Okuma durduruldu. Sorularınız için dosyada sözcük araması yapılacak."
         : "Bilge dosyayı okuyamadı. Sorularınız için dosyada sözcük araması yapılacak."
     );
+  } finally {
+    clearInterval(ticker);
   }
   loadForQuestions(doc, tier);
 }
@@ -1357,6 +1373,7 @@ async function askAboutAttachment(question, images = []) {
       onDelta: live.onDelta,
       signal: live.signal,
       images,
+      temperature: 0, // facts from a file, not ideas
     });
     live.stop();
     clearNotice();

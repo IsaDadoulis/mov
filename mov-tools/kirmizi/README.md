@@ -16,10 +16,14 @@ model built with Bilge. Everything runs on the user's computer. No voice, no pic
 ## How questions about a file work
 1. The file is cut into pieces of up to 1,200 characters; a law at its articles, without the notes about later changes.
 2. Bilge-embedding reads every piece once, on the graphics card (the chat model is unloaded for that moment).
-3. For a question it picks the four closest pieces, on the processor, and the chat model answers from those.
+3. For a question it picks up to three pieces, on the processor, and the chat model answers from those.
 
 Turkish constitution, 24 questions, Jan 2, 2027: the right article was first 20 times and in the first three 22 times.
 Matching words (BM25 on word beginnings) managed 11 and 14. A small test, with questions written for it.
+
+Dem-Bilge-9B with those pieces, 9 questions, RTX 3050 with 4 GB, Jan 2, 2027: text, rules, question (in this order) gave
+the right main point 9 times, 5.5 s on average. With the question before the text it was wrong 4 times (for example
+"yes, you have to pay" for state schools).
 
 ## Merging a newer Mov
 Merge, take Mov's version of the files that conflict, run `python3 mov-tools/kirmizi/apply.py`, and fix what it reports.

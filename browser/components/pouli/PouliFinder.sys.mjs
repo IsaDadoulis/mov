@@ -151,9 +151,12 @@ export function cutIntoPieces(pages) {
 
   const marks = [...all.matchAll(ARTICLE)].map(m => ({ at: headingStart(all, m.index), name: m[1], textAt: m.index }));
   const isLaw = marks.length >= 10;
+  // "47 Madde 101": the number of a footnote, which the model took for the
+  // number of the article.
+  const withoutMark = text => text.replace(/(^|\s)\d{1,3}\s+(?=(?:(?:Geçici|GEÇİCİ|Ek|EK)\s+)?M(?:adde|ADDE)\s+\d{1,3}\s*[–—-])/g, "$1");
   const sections = [{ at: 0, name: "", textAt: 0 }, ...(isLaw ? marks : [])].map((m, i, list) => ({
     ...m,
-    heading: all.slice(m.at, m.textAt).replace(/\s+/g, " ").trim(),
+    heading: all.slice(m.at, m.textAt).replace(/\s+/g, " ").trim().replace(/(^|\s)\d{1,3}$/, ""),
     end: list[i + 1]?.at ?? all.length,
   }));
 
@@ -169,7 +172,7 @@ export function cutIntoPieces(pages) {
         const space = Math.max(part.lastIndexOf(" "), part.lastIndexOf("\n"));
         stop = start + (sentence > PIECE_CHARS / 2 ? sentence + 1 : space > PIECE_CHARS / 2 ? space : PIECE_CHARS);
       }
-      const text = all.slice(start, stop).replace(/\s+/g, " ").trim();
+      const text = withoutMark(all.slice(start, stop).replace(/\s+/g, " ")).trim();
       if (text.length > 30) {
         const more = name && start > at;
         pieces.push({

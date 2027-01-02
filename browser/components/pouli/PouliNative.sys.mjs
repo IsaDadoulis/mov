@@ -905,6 +905,7 @@ export class PouliNativeManager {
     signal = null,
     thinking = false,
     onDelta = null,
+    sampling = {},
   }) {
     await this.ensureRunning(tier);
     this.#activeRequests++;
@@ -918,6 +919,7 @@ export class PouliNativeManager {
           chat_template_kwargs: PouliEdition.chatTemplateKwargs(!!thinking),
           // Per-model sampling (PouliEdition.sys.mjs).
           ...PouliEdition.sampling(!!thinking),
+          ...sampling,
         },
         signal
       );
@@ -1004,6 +1006,7 @@ export class PouliNativeManager {
     thinking = false,
     onDelta = null,
     detailed = false,
+    sampling = {},
   }) {
     const contextSize = CONTEXT_SIZE[tier] ?? tierConfig(tier).contextSize;
     // Thinking needs much more room: the reasoning counts against the reply.
@@ -1022,6 +1025,7 @@ export class PouliNativeManager {
           signal,
           thinking,
           onDelta,
+          sampling,
         });
         return detailed ? result : result.content;
       } catch (err) {
@@ -1044,12 +1048,21 @@ export class PouliNativeManager {
 
   /**
    * Unload the model so that another engine can use the graphics card for a
-   * moment. False, and nothing happens, while it is loading or answering, or
-   * when the engine belongs to another browser window or profile.
+   * moment. False, and nothing happens, while it is answering, or when the
+   * engine belongs to another browser window or profile.
    */
   async freeGraphicsCard() {
-    if (this.#isStarting || this.#activeRequests) {
+    if (this.#activeRequests) {
       return false;
+    }
+    if (this.#isStarting) {
+      // No use in finishing a load that is undone right after. If the process
+      // doesn't exist yet, this waits for it, and the next lines stop it.
+      const start = this.#startPromise;
+      if (this.#process) {
+        this.stop();
+      }
+      await start?.catch(() => {});
     }
     if (this.#process?.isRunning) {
       this.stop();
@@ -1172,19 +1185,20 @@ const REPEAT_CHARS = 200;
  */
 export function repeatStart(text) {
   const tailAt = text.length - REPEAT_CHARS;
-  if (tailAt < REPEAT_CHARS) {
+  if (tailAt <= 0) {
     return -1;
   }
   let first = text.indexOf(text.slice(tailAt));
-  if (first < 0 || first > tailAt - REPEAT_CHARS) {
+  if (first === tailAt) {
     return -1;
   }
   let second = tailAt;
-  while (first > 0 && second > first + REPEAT_CHARS && text[first - 1] === text[second - 1]) {
+  while (first > 0 && text[first - 1] === text[second - 1]) {
     first--;
     second--;
   }
-  return second;
+  // The full stop before both copies belongs to what stays.
+  return second + /^[.!?…"”’)]*/.exec(text.slice(second, second + 5))[0].length;
 }
 
 /**

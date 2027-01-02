@@ -48,6 +48,10 @@ export const edition = {
   idleMinutes: 10,
   // Dem-Bilge wrote one paragraph six times in a summary (Jan 2, 2027).
   stopRepeats: true,
+  // DRY makes it costly to continue a run of 12 tokens that was there before.
+  // Names and dates are shorter, so they aren't affected.
+  summaryTemperature: 0.2,
+  summarySampling: { dry_multiplier: 0.8, dry_base: 1.75, dry_allowed_length: 12, dry_penalty_last_n: 700 },
 
   models: {
     bilge: {
