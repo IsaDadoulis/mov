@@ -513,6 +513,15 @@ TEXTS = {
 """),
     ],
     # Not a text: the new tab page has its own accent colour (the border of the pencil button, for example).
+    # activity-stream.html links the first file; the second is a variant of it.
+    "browser/extensions/newtab/css/activity-stream.css": [
+        ("--color-accent-primary: light-dark(var(--color-violet-50), var(--color-violet-30));",
+         "--color-accent-primary: light-dark(#b91c1c, #f87171); /* Kırmızı */"),
+        ("--color-accent-primary-hover: light-dark(var(--color-violet-60), var(--color-violet-20));",
+         "--color-accent-primary-hover: light-dark(#991b1b, #fca5a5); /* Kırmızı */"),
+        ("--color-accent-primary-active: light-dark(var(--color-violet-70), var(--color-violet-10));",
+         "--color-accent-primary-active: light-dark(#7f1d1d, #fecaca); /* Kırmızı */"),
+    ],
     "browser/extensions/newtab/css/nova/activity-stream.css": [
         ("--color-accent-primary: light-dark(var(--color-violet-50), var(--color-violet-30));",
          "--color-accent-primary: light-dark(#b91c1c, #f87171); /* Kırmızı */"),
