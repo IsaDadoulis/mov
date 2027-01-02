@@ -39,6 +39,13 @@ const STANDARD = {
   features: { voice: true, images: true, browserActions: true, wikipedia: true },
   // A notice the model's licence requires in view: { text, url }. Null: none.
   credit: null,
+  // Finds passages in attached files by meaning (PouliFinder.sys.mjs):
+  // { port, files, questionPrefix }. Null: by matching words.
+  finder: null,
+  // Run one long prompt after loading, so the first answer isn't slower.
+  warmUp: true,
+  // Unload the model after this long without use, to free the memory.
+  idleMinutes: 3,
 
   // Speech-to-text (whisper.cpp server). Model files newest first, looked up
   // in the shared models folder and next to the browser.

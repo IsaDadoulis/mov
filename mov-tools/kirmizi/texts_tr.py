@@ -389,15 +389,6 @@ TEXTS = {
         ("`[Page ${c.page}]\\n${c.text}`", "`[Sayfa ${c.page}]\\n${c.text}`"),
         ('"These are the opening passages of the file."', '"Bunlar dosyanın baş kısmından bölümlerdir."'),
         ('"These are the passages of the file that best match the question."', '"Bunlar dosyanın soruyla en çok örtüşen bölümleridir."'),
-        ("""      `(Answer using the attached file "${attr(doc.name)}" below. ${how} ` +
-      "Answer only from them" +
-      (doc.kind === "pdf" ? " and mention page numbers when helpful" : "") +
-      ". If they don't contain the answer, say the attached file doesn't seem to cover it.)\\n\\n" +
-""", """      `(Aşağıdaki ekli dosyaya göre yanıtla: "${attr(doc.name)}". ${how} ` +
-      "Yalnızca bunlara dayan" +
-      (doc.kind === "pdf" ? " ve yararlıysa sayfa numarasını yaz" : "") +
-      ". Yanıt bunlarda yoksa tahmin etme, dosyada bulunmadığını söyle.)\\n\\n" +
-"""),
         ("""      "Write the summary: one or two sentences saying what the document is, " +
       `then up to ${bullets} bullet points with the key facts. Use fewer if the document has fewer ` +
       "distinct facts. State each fact only once. " +

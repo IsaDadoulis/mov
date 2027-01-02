@@ -11,6 +11,10 @@ param(
   [string]$Out = "D:\KirmiziDemo",
   # The folder with llama-server.exe. Mov's own engine by default.
   [string]$Engine = "E:\src\mov\browser\components\pouli\bin",
+  # TUBITAK's Bilge-embedding-1B finds the right pages of a PDF. It needs
+  # llama.cpp b13852 or newer, so it has its own engine folder.
+  [string]$Finder = "D:\Mavi\Kagan-Bilge-embedding-1B-Q8_0.gguf",
+  [string]$FinderEngine = "D:\Mavi\llama",
   [string]$Desktop = [Environment]::GetFolderPath("Desktop")
 )
 
@@ -28,6 +32,9 @@ if (-not (Test-Path -LiteralPath $Model -PathType Leaf)) { Fail "The AI model is
 $size = (Get-Item -LiteralPath $Model).Length
 if ($size -lt 5000000000) { Fail "The AI model looks incomplete: $([math]::Round($size / 1GB, 2)) GB. Download it again." }
 if (-not (Test-Path -LiteralPath (Join-Path $Engine "llama-server.exe"))) { Fail "llama-server.exe isn't in $Engine" }
+if (-not (Test-Path -LiteralPath $Finder -PathType Leaf)) { Fail "Bilge-embedding isn't at $Finder. Give its place with -Finder." }
+if ((Get-Item -LiteralPath $Finder).Length -lt 1000000000) { Fail "Bilge-embedding looks incomplete. Download it again." }
+if (-not (Test-Path -LiteralPath (Join-Path $FinderEngine "llama-server.exe"))) { Fail "llama-server.exe isn't in $FinderEngine. Give its place with -FinderEngine." }
 if (Get-Process mov -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Out\*" }) { Fail "Kirmizi is open. Close it first." }
 Ok "Build, model ($([math]::Round($size / 1GB, 2)) GB) and engine found"
 
@@ -65,14 +72,27 @@ Ok "Engine: $((Get-ChildItem -LiteralPath $bin -File).Count) files"
 $models = Join-Path $pouli "models"
 New-Item -ItemType Directory -Force -Path $models | Out-Null
 $target = Join-Path $models $ModelName
-if ((Split-Path -Qualifier $Model) -eq (Split-Path -Qualifier $Out)) {
-  # The same file under a second name: needs no extra space.
-  New-Item -ItemType HardLink -Path $target -Target $Model | Out-Null
-} else {
-  Copy-Item -LiteralPath $Model -Destination $target
+function Add-Model([string]$source, [string]$destination) {
+  if ((Split-Path -Qualifier $source) -eq (Split-Path -Qualifier $Out)) {
+    # The same file under a second name: needs no extra space.
+    New-Item -ItemType HardLink -Path $destination -Target $source | Out-Null
+  } else {
+    Copy-Item -LiteralPath $source -Destination $destination
+  }
+  if ((Get-Item -LiteralPath $destination).Length -ne (Get-Item -LiteralPath $source).Length) { Fail "The copy of $source is incomplete." }
+  Ok (Split-Path -Leaf $destination)
 }
-if ((Get-Item -LiteralPath $target).Length -ne $size) { Fail "The copy of the model is incomplete." }
-Ok $ModelName
+Add-Model $Model $target
+
+Step "Adding Bilge-embedding, which finds the right pages"
+$finderBin = Join-Path $pouli "finder"
+New-Item -ItemType Directory -Force -Path $finderBin | Out-Null
+# The server's own files only, not the other tools of llama.cpp.
+Get-ChildItem -LiteralPath $FinderEngine -File |
+  Where-Object { $_.Name -eq "llama-server.exe" -or ($_.Extension -eq ".dll" -and ($_.Name -notlike "llama-*-impl.dll" -or $_.Name -eq "llama-server-impl.dll")) -or $_.Name -like "LICENSE*" } |
+  ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $finderBin }
+Ok "Engine: $((Get-ChildItem -LiteralPath $finderBin -File).Count) files"
+Add-Model $Finder (Join-Path $models "Bilge-embedding-1B-Q8_0.gguf")
 
 Step "Adding the model's licence files"
 # The Bilge licence asks for them wherever the model is passed on.

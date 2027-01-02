@@ -10,6 +10,7 @@ EXTRA_JS_MODULES += [
     "PouliAgent.sys.mjs",
     "PouliDocuments.sys.mjs",
     "PouliEdition.sys.mjs",
+    "PouliFinder.sys.mjs",
     "PouliGuardrails.sys.mjs",
     "PouliKirmiziEdition.sys.mjs",
     "PouliMemory.sys.mjs",

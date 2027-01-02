@@ -42,7 +42,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 const PORT = PouliEdition.port;
 const HOST = "127.0.0.1";
 const BASE_URL = `http://${HOST}:${PORT}`;
-const EVICTION_TIMEOUT_MS = 3 * 60 * 1000;
+const EVICTION_TIMEOUT_MS = PouliEdition.idleMinutes * 60 * 1000;
 
 /**
  * Context window per tier, in tokens. llama-server is started with these,
@@ -797,7 +797,7 @@ export class PouliNativeManager {
         await this.#pollHealth(HEALTH_POLL_TIMEOUT_MS[targetModel] ?? 180_000);
         // The idle time counts from here, not from the start of a long load.
         this.#resetIdleTimer();
-        if (!this.#skipWarmUp) {
+        if (!this.#skipWarmUp && PouliEdition.warmUp !== false) {
           this.#warmUp();
         }
       } finally {
@@ -1030,6 +1030,23 @@ export class PouliNativeManager {
         fitted = fitMessages(messages, budget);
       }
     }
+  }
+
+  /**
+   * Unload the model so that another engine can use the graphics card for a
+   * moment. False, and nothing happens, while it is loading or answering, or
+   * when the engine belongs to another browser window or profile.
+   */
+  async freeGraphicsCard() {
+    if (this.#isStarting || this.#activeRequests) {
+      return false;
+    }
+    if (this.#process?.isRunning) {
+      this.stop();
+      await new Promise(resolve => lazy.setTimeout(resolve, 400));
+      return true;
+    }
+    return !(await this.#checkLiveHealth(this.#readSharedFile("mov_pouli_session.key")));
   }
 
   stop() {

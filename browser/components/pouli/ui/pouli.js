@@ -18,6 +18,9 @@ const { PouliMemory } = ChromeUtils.importESModule(
 const { PouliDocuments } = ChromeUtils.importESModule(
   "resource:///modules/PouliDocuments.sys.mjs"
 );
+const { PouliFinder } = ChromeUtils.importESModule(
+  "resource:///modules/PouliFinder.sys.mjs"
+);
 const { PouliGuardrails } = ChromeUtils.importESModule(
   "resource:///modules/PouliGuardrails.sys.mjs"
 );
@@ -811,7 +814,7 @@ function createLiveReply(el, tier, initialText) {
   status.className = "progress-text";
   status.textContent = initialText;
   el.replaceChildren(status);
-  if (SLOW_TIERS.has(tier)) {
+  if (SLOW_TIERS.has(tier) || tierConfig(tier).slow) {
     el.classList.add("progress");
     const stop = document.createElement("button");
     stop.type = "button";
@@ -950,6 +953,8 @@ function showAttachment(doc) {
   }
   attachmentMeta.textContent = meta;
   attachmentEl.hidden = false;
+  // Questions are answered from the file now, not from the open page.
+  btnPage?.setAttribute("aria-pressed", "false");
   inputEl.placeholder = "Bu dosya hakkında sorun…";
 }
 
@@ -1150,6 +1155,7 @@ async function handleFile(file) {
     });
     attachedDoc = PouliDocuments.prepare(extracted);
     showAttachment(attachedDoc);
+    await readForQuestions(attachedDoc, bubble, controller.signal);
     bubble.el.remove();
     addSystem(`${attachedDoc.name} eklendi. Hakkında soru sorun veya Özetle düğmesine basın.`);
   } catch (e) {
@@ -1169,12 +1175,82 @@ async function handleFile(file) {
   }
 }
 
+/**
+ * Let the finder read the file once, so questions find the right passages by
+ * meaning. Short files don't need it. If it fails or is stopped, the file stays
+ * attached and passages are found by matching words.
+ */
+async function readForQuestions(doc, bubble, signal) {
+  const tier = Pouli.currentTier;
+  if (!PouliFinder.isInstalled() || PouliDocuments.fitsWhole(doc, tier)) {
+    return;
+  }
+  bubble.set("Bilge hazırlanıyor…");
+  updateDot("loading");
+  try {
+    doc.index = await PouliFinder.read(doc.pages, {
+      signal,
+      onProgress: ({ done, total }) => bubble.set(`Bilge dosyayı okuyor: %${Math.round((done / total) * 100)}…`),
+    });
+  } catch (e) {
+    console.error("[Pouli] The finder failed:", e);
+    addSystem(
+      e?.name === "AbortError"
+        ? "Okuma durduruldu. Sorularınız için dosyada sözcük araması yapılacak."
+        : "Bilge dosyayı okuyamadı. Sorularınız için dosyada sözcük araması yapılacak."
+    );
+  }
+  // Both are needed for the first question: get them ready now.
+  if (doc.index) {
+    PouliFinder.prepareForQuestions().catch(e => console.warn("[Pouli] The finder didn't start:", e));
+  }
+  PouliNative.ensureRunning(tier).then(
+    () => updateDot("ready"),
+    e => console.warn("[Pouli] The model didn't load in advance:", e)
+  );
+}
+
 // ── Files: summarize ─────────────────────────────────────────────
+// From this many parts on, ask before starting: on a PC with a small graphics
+// card one part took about a minute and a half.
+const LONG_SUMMARY_PARTS = 4;
+
+function offerLongSummary(doc, parts) {
+  clearSystemNotices();
+  const el = addMessage("system", "");
+  el.classList.add("hint-card");
+  const title = document.createElement("strong");
+  title.textContent = "Bu dosya uzun";
+  const text = document.createElement("p");
+  text.textContent =
+    `Özet için ${parts} bölüm okunacak. Bu, ekran kartınıza göre uzun sürebilir. ` +
+    "Belirli bir şey arıyorsanız aşağıya sorunuzu yazın: bu çok daha hızlıdır.";
+  const go = document.createElement("button");
+  go.type = "button";
+  go.className = "primary";
+  go.textContent = "Yine de özetle";
+  go.addEventListener("click", () => {
+    if (attachedDoc === doc && !busy) {
+      el.remove();
+      doc.longSummaryOk = true;
+      summarizeAttachment();
+    }
+  });
+  el.append(title, text, go);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  inputEl.focus();
+}
+
 async function summarizeAttachment() {
   if (!attachedDoc || busy) {
     return;
   }
   const doc = attachedDoc;
+  const expectedParts = PouliDocuments.summaryParts(doc, Pouli.currentTier);
+  if (expectedParts >= LONG_SUMMARY_PARTS && !doc.longSummaryOk) {
+    offerLongSummary(doc, expectedParts);
+    return;
+  }
   clearSystemNotices();
   clearNotice();
   setBusy(true);
@@ -1242,13 +1318,23 @@ async function askAboutAttachment(question, images = []) {
   const tier = Pouli.currentTier;
   setBusy(true);
 
-  const { prompt, pagesUsed } = PouliDocuments.buildQuestionPrompt(doc, question, tier);
   const thinking = addMessage("ai", "");
   const live = createLiveReply(
     thinking,
     tier,
     images.length ? "🖼️ Looking at the image…" : waitingText(tier, `📄 ${doc.name}: `, question)
   );
+
+  let found = null;
+  if (doc.index) {
+    try {
+      found = await PouliFinder.rank(doc.index, question, { signal: live.signal });
+    } catch (e) {
+      // Falls back to matching words; a click on Stop ends the turn below.
+      console.error("[Pouli] The finder failed:", e);
+    }
+  }
+  const { prompt, pagesUsed } = PouliDocuments.buildQuestionPrompt(doc, question, tier, found);
 
   try {
     // Only this turn carries the passages; history keeps the plain question
@@ -1266,6 +1352,9 @@ async function askAboutAttachment(question, images = []) {
     if (!res.blocked && !res.ranOutOfRoom) {
       const extras =
         doc.kind === "pdf" && pagesUsed.length ? [`📄 ${formatPages(pagesUsed)}`] : [`📄 ${doc.name}`];
+      if (found) {
+        extras.push("🔎 Bilge");
+      }
       addMetrics(thinking, res.metrics, res.tier, res.memoriesUsed, extras);
       attachPin(thinking, res.text, { source: "ai", usedPage: true });
       history.push({ role: "user", content: question });

@@ -21,6 +21,7 @@ import {
   CONTEXT_SIZE,
   estimateTokens,
 } from "resource:///modules/PouliNative.sys.mjs";
+import { withoutLawNotes } from "resource:///modules/PouliFinder.sys.mjs";
 import { PouliGuardrails } from "resource:///modules/PouliGuardrails.sys.mjs";
 import { tokenize } from "resource:///modules/PouliMemory.sys.mjs";
 
@@ -74,6 +75,11 @@ const DOC_WORDS = new Set([
   "document", "documents", "file", "files", "pdf", "page", "pages", "text",
   "summary", "summarize", "section", "chapter", "paper", "article", "report",
 ]);
+
+// Passages per question when PouliFinder chose them. In the test with the
+// Turkish constitution the right article was among its first three in 22 of 24
+// questions, and never fourth or fifth. Fewer passages mean a faster answer.
+const FOUND_PASSAGES = 4;
 
 const QA_CHUNK_CHARS = 1200;
 const QA_CHUNK_OVERLAP = 150;
@@ -386,6 +392,27 @@ function throwIfAborted(signal) {
   }
 }
 
+/** The text that gets summarized: a law without the notes about its changes. */
+function summaryText(doc) {
+  return textForSummary(doc.pages.map(p => ({ ...p, text: withoutLawNotes(p.text) })));
+}
+
+/** The user message for a question: question, rules, then the passages. */
+function questionPrompt(doc, question, chosen, how) {
+  const passages = chosen
+    .map(c => (doc.kind === "pdf" ? `[Sayfa ${c.page}]\n${c.text}` : c.text))
+    .join("\n\n");
+  const prompt =
+    `${question}\n\n` +
+    `(Aşağıdaki ekli dosyaya göre yanıtla: "${attr(doc.name)}". ${how} ` +
+    "Önce soruya doğrudan yanıt ver, sonra gerekiyorsa en fazla üç cümleyle açıkla. " +
+    "Soruyla ilgisi olmayan bölümleri anlatma. Yalnızca bu metne dayan" +
+    (doc.kind === "pdf" ? " ve yanıtın hangi sayfada olduğunu yaz" : "") +
+    ". Yanıt bu metinde yoksa tahmin etme, dosyada bulamadığını söyle.)\n\n" +
+    `<source_document title="${attr(doc.name)}">\n${passages}\n</source_document>`;
+  return { prompt, pagesUsed: [...new Set(chosen.map(c => c.page))] };
+}
+
 // ── Public API ───────────────────────────────────────────────────
 
 export const PouliDocuments = {
@@ -448,10 +475,28 @@ export const PouliDocuments = {
    * Build the user message for a question about the document: the
    * question, short instructions, and the best-matching passages.
    *
+   * @param {Array<{page: number, text: string}>} [found]  Passages chosen by
+   *   PouliFinder, best first. Without them, they are chosen by matching words.
    * @returns {{prompt: string, pagesUsed: number[]}}
    */
-  buildQuestionPrompt(doc, question, tier = "fast") {
+  buildQuestionPrompt(doc, question, tier = "fast", found = null) {
     const budget = questionBudgetTokens(tier);
+    if (found?.length) {
+      const chosen = [];
+      let used = 0;
+      for (const piece of found.slice(0, FOUND_PASSAGES)) {
+        const tokens = estimateTokens(piece.text);
+        if (!chosen.length || used + tokens <= budget) {
+          chosen.push(piece);
+          used += tokens;
+        }
+      }
+      // Best first: that's what a small model pays most attention to.
+      return questionPrompt(doc, question, chosen, "Bunlar dosyanın soruyla en ilgili bölümleridir, en ilgilisi en başta.");
+    }
+    if (this.fitsWhole(doc, tier)) {
+      return questionPrompt(doc, question, doc.chunks, "Bu, dosyanın tamamıdır.");
+    }
     const n = doc.chunks.length || 1;
     // Drop words about the file itself, and words found in most passages
     // (they can't tell passages apart).
@@ -509,23 +554,22 @@ export const PouliDocuments = {
     }
     chosen.sort((a, b) => a.index - b.index); // reading order
 
-    const passages = chosen
-      .map(c => (doc.kind === "pdf" ? `[Sayfa ${c.page}]\n${c.text}` : c.text))
-      .join("\n\n");
-
     const how = generalQuestion
       ? "Bunlar dosyanın baş kısmından bölümlerdir."
       : "Bunlar dosyanın soruyla en çok örtüşen bölümleridir.";
 
-    const prompt =
-      `${question}\n\n` +
-      `(Aşağıdaki ekli dosyaya göre yanıtla: "${attr(doc.name)}". ${how} ` +
-      "Yalnızca bunlara dayan" +
-      (doc.kind === "pdf" ? " ve yararlıysa sayfa numarasını yaz" : "") +
-      ". Yanıt bunlarda yoksa tahmin etme, dosyada bulunmadığını söyle.)\n\n" +
-      `<source_document title="${attr(doc.name)}">\n${passages}\n</source_document>`;
+    return questionPrompt(doc, question, chosen, how);
+  },
 
-    return { prompt, pagesUsed: [...new Set(chosen.map(c => c.page))] };
+  /** Is the file so short that every question can come with all of it? */
+  fitsWhole(doc, tier = "fast") {
+    return doc.chunks.reduce((n, c) => n + c.tokenCount, 0) <= questionBudgetTokens(tier);
+  },
+
+  /** In how many parts summarize() reads this file: each one takes a while. */
+  summaryParts(doc, tier = "fast") {
+    const text = summaryText(doc).slice(0, MAX_SUMMARY_CHARS);
+    return splitByTokens(text, inputBudget(tier, PART_REPLY_TOKENS)).length;
   },
 
   /**
@@ -543,7 +587,7 @@ export const PouliDocuments = {
     const mergeTokens = inputBudget(tier, MERGE_REPLY_TOKENS);
     const finalTokens = inputBudget(tier, LONGEST_REPLY_TOKENS);
 
-    let fullText = textForSummary(doc.pages);
+    let fullText = summaryText(doc);
     let partial = doc.truncated;
     if (fullText.length > MAX_SUMMARY_CHARS) {
       fullText = fullText.slice(0, MAX_SUMMARY_CHARS);

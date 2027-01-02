@@ -34,6 +34,19 @@ export const edition = {
     url: "https://bilge.gov.tr/license",
   },
 
+  // TÜBİTAK's own Bilge-embedding-1B finds the passages that answer a question.
+  // The prefix is the one its model page gives; passages get none.
+  finder: {
+    port: 18452,
+    files: ["Bilge-embedding-1B-Q8_0.gguf"],
+    questionPrefix: "Yönerge: Bir soru verildiğinde, soruyu yanıtlayan pasajları getirin\nSorgu: ",
+  },
+  // On a small graphics card the long first prompt would keep the model busy
+  // for most of a minute, just when the first question comes.
+  warmUp: false,
+  // One model, and loading it again takes a while.
+  idleMinutes: 10,
+
   models: {
     bilge: {
       label: "9B",
@@ -52,6 +65,8 @@ export const edition = {
       description: "Türkçe sohbet ve özet",
       model: "bilge",
       thinks: false,
+      // Show a Stop button: on a 4 GB card an answer can take a minute.
+      slow: true,
       contextSize: 8192,
       replyTokens: 1536,
       memoryChars: 1200,
